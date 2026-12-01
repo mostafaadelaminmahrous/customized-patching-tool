@@ -647,7 +647,7 @@ function Save-ClaudeApiKey([string]$Key) {
 function Get-ClaudeApiKey {
     if (Test-Path -LiteralPath $script:ClaudeKeyPath) {
         try {
-            $s = Get-Content -LiteralPath $script:ClaudeKeyPath -Raw | ConvertTo-SecureString
+            $s = (Get-Content -LiteralPath $script:ClaudeKeyPath -Raw).Trim() | ConvertTo-SecureString
             return [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
         } catch { }
     }
