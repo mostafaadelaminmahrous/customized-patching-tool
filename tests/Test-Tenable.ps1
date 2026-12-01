@@ -309,7 +309,7 @@ function Invoke-AiHttp([string]$Provider, [string]$Uri, [hashtable]$Headers, $Bo
 }
 $aiS = Get-AiSettings
 Check 'AI providers: default is Claude, all four listed' ($aiS.Provider -eq 'Claude' -and @($script:AiProviders.Keys).Count -eq 4)
-$aiS.Provider = 'OpenAI'
+$aiS.Provider = 'OpenAI'; $aiS.WebSearch = $true   # (9b saved web search off)
 $script:HttpReplies.Enqueue([pscustomobject]@{ model = 'gpt-6.2-astra'; status = 'completed'; usage = [pscustomobject]@{ input_tokens = 50; output_tokens = 60 }
     output = @([pscustomobject]@{ type = 'web_search_call' }, [pscustomobject]@{ type = 'message'; content = @([pscustomobject]@{ type = 'output_text'; text = $good; annotations = @([pscustomobject]@{ type = 'url_citation'; url = 'https://openai.example/kb' }) }) }) })
 $o = Invoke-AiVulnFix $by['57608'] $aiS 'sk-openai'
