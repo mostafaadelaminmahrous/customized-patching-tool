@@ -512,7 +512,7 @@ function Show-VulnerabilitiesDialog {
 
 # Claude API key, model and web search (the AI mode is optional: everything else works without it).
 function Show-ClaudeApiDialog {
-    $d = New-Dialog 'Claude API (optional AI mode)' 560 330
+    $d = New-Dialog 'Claude API (optional AI mode)' 560 340
     $cs = Get-ClaudeSettings
     $add = { param($t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $d.Controls.Add($c); $c }
     & $add Label @{ Text = 'With an API key from console.anthropic.com, "Ask Claude (API)" gets the detection and fix scripts directly, without copy and paste. Only the vulnerability texts are sent, never host names or IP addresses. The key is stored encrypted for your Windows account on this PC only.'; Location = '12,10'; Size = '520,62'; ForeColor = 'Gray' } | Out-Null
@@ -523,7 +523,7 @@ function Show-ClaudeApiDialog {
     & $add Label @{ Text = 'Model:'; Location = '12,140'; AutoSize = $true } | Out-Null
     $model = & $add ComboBox @{ Location = '110,136'; Width = 200; DropDownStyle = 'DropDownList' }
     $model.Items.AddRange($script:ClaudeModels); $model.SelectedItem = $(if ($script:ClaudeModels -contains $cs.Model) { $cs.Model } else { 'claude-opus-5-5' })
-    & $add Label @{ Text = 'Opus = best fixes; Sonnet / Haiku = cheaper.'; Location = '320,140'; AutoSize = $true; ForeColor = 'Gray' } | Out-Null
+    & $add Label @{ Text = 'Opus = best fixes; Sonnet / Haiku = cheaper.'; Location = '318,136'; Size = '214,32'; ForeColor = 'Gray' } | Out-Null
     $web = & $add CheckBox @{ Text = 'Let Claude search the web for the vendor''s official fix (recommended)'; Location = '110,168'; AutoSize = $true; Checked = [bool]$cs.WebSearch }
     $test = & $add Button @{ Text = 'Test key'; Location = '12,214'; Size = '90,28' }
     $remove = & $add Button @{ Text = 'Remove key'; Location = '108,214'; Size = '100,28'; Enabled = $have }
