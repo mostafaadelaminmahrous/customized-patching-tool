@@ -147,7 +147,7 @@ function Invoke-Sccm($Conn, [scriptblock]$Block, [object[]]$ArgumentList = @()) 
     if ($Block -eq $script:SccmVulnAppRemote) { return "Application '$($a.AppName)' created" }
     if ($Block -eq $script:SccmDeployRemote) { return 'Deployed' }
     if ($Block -eq $script:SccmMembersRemote) { return [pscustomobject]@{ Collection = $a.Collection; Results = @($a.Names | ForEach-Object { [pscustomobject]@{ Name = $_; Status = 'Added' } }) } }
-    if ($Block -eq $script:SccmVulnStatusRemote) { return @([pscustomobject]@{ Key = $a.Items[0].Key; Device = 'SRV-FILE-01'; State = 'Fixed'; Error = '' }, [pscustomobject]@{ Key = $a.Items[0].Key; Device = 'SRV-SQL-01'; State = 'Failed'; Error = '0x87D00324' }) }
+    if ($Block -eq $script:SccmVulnStatusRemote) { return @([pscustomobject]@{ Key = $a.Items[0].Key; Device = 'SRV-FILE-01'; State = 'Fixed'; Error = '' }, [pscustomobject]@{ Key = $a.Items[0].Key; Device = 'SRV-APP-07'; State = 'Failed'; Error = '0x87D00324' }) }
 }
 $script:Sync = New-PatchSync; $script:LogFile = Join-Path $tmp 'run.log'
 $cfg = [pscustomobject]@{ Share = (Join-Path $tmp 'share'); DPGroup = 'All DPs'; ProfileName = 'Test'; WinUpd = $null }
@@ -219,6 +219,7 @@ try {
         Check "dialog: Test detection on this PC ($($T.Note.Text))" ($T.Note.Text -match 'exit [01] =')
         Save-Shot $dlg 'tenable-1-fixes.png'
         $T.Approve.PerformClick(); [Windows.Forms.Application]::DoEvents()
+        $smb = @($T.Lv.Items | Where-Object { $_.Text -eq '57608' })[0]   # the list is rebuilt after approval
         Check 'dialog: approval saved' ((Read-VulnState)['57608'].Status -eq 'Approved' -and $smb.SubItems[7].Text -eq 'Approved')
         $tom = @($T.Lv.Items | Where-Object { $_.Text -eq '200001' })[0]; $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
         Check 'dialog: app upgrade without a package shows read-only fix' ($T.Fix.ReadOnly)

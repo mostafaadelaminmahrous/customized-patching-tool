@@ -366,7 +366,8 @@ function Read-VulnState {
     $h
 }
 function Write-VulnState([hashtable]$State) { [pscustomobject]$State | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $script:VulnStatePath -Encoding UTF8 }
-function Read-VulnRuns { if (Test-Path -LiteralPath $script:VulnRunsPath) { try { @(Get-Content -LiteralPath $script:VulnRunsPath -Raw | ConvertFrom-Json) } catch { @() } } else { @() } }
+# ConvertFrom-Json in PowerShell 5.1 returns a JSON array as one object: ForEach-Object unrolls it.
+function Read-VulnRuns { if (Test-Path -LiteralPath $script:VulnRunsPath) { try { @(Get-Content -LiteralPath $script:VulnRunsPath -Raw | ConvertFrom-Json | ForEach-Object { $_ }) } catch { @() } } else { @() } }
 function Write-VulnRuns($List) { ConvertTo-Json -InputObject @($List) -Depth 6 | Set-Content -LiteralPath $script:VulnRunsPath -Encoding UTF8 }
 
 # ---------------------------------------------------------------- stage 2: the IP list
