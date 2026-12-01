@@ -1,0 +1,71 @@
+<?xml version="1.0" ?>
+<NessusClientData_v2><Report name="test">
+<ReportHost name="10.1.1.20"><HostProperties><tag name="host-ip">10.1.1.20</tag><tag name="host-fqdn">srv-file-01.contoso.local</tag></HostProperties>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="2" pluginID="57608" pluginName="SMB Signing not required" pluginFamily="Windows">
+<cvss3_base_score>5.3</cvss3_base_score>
+<synopsis>Signing is not required on the remote SMB server.</synopsis><description>Signing is not required on the remote SMB server 10.1.1.20 (srv-file-01.contoso.local).</description><solution>Enforce message signing in the host's configuration.</solution><see_also>https://support.microsoft.com/kb/887429</see_also><plugin_output>10.1.1.20</plugin_output></ReportItem>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="2" pluginID="104743" pluginName="TLS Version 1.0 Protocol Detection" pluginFamily="Windows">
+<cvss3_base_score>6.5</cvss3_base_score>
+<synopsis>The remote service encrypts traffic using an older version of TLS.</synopsis><description>The remote service accepts connections encrypted using TLS 1.0.</description><solution>Enable support for TLS 1.2 and 1.3, and disable support for TLS 1.0.</solution><see_also></see_also><plugin_output>10.1.1.20</plugin_output></ReportItem>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="0" pluginID="19506" pluginName="Nessus Scan Information" pluginFamily="Windows">
+<synopsis>Info</synopsis><description>Info</description><solution>n/a</solution><see_also></see_also><plugin_output>10.1.1.20</plugin_output></ReportItem>
+</ReportHost>
+<ReportHost name="10.1.1.21"><HostProperties><tag name="host-ip">10.1.1.21</tag><tag name="host-fqdn">srv-sql-01.contoso.local</tag></HostProperties>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="2" pluginID="57608" pluginName="SMB Signing not required" pluginFamily="Windows">
+<cvss3_base_score>5.3</cvss3_base_score>
+<synopsis>Signing is not required on the remote SMB server.</synopsis><description>Signing is not required on the remote SMB server 10.1.1.20 (srv-file-01.contoso.local).</description><solution>Enforce message signing in the host's configuration.</solution><see_also>https://support.microsoft.com/kb/887429</see_also><plugin_output>10.1.1.21</plugin_output></ReportItem>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="3" pluginID="166555" pluginName="WinVerifyTrust Signature Validation CVE-2013-3900 Mitigation (EnableCertPaddingCheck)" pluginFamily="Windows">
+<cve>CVE-2013-3900</cve>
+<cvss3_base_score>7.4</cvss3_base_score>
+<synopsis>A system is missing the EnableCertPaddingCheck registry value.</synopsis><description>A remote code execution vulnerability exists in the way that the WinVerifyTrust function handles Windows Authenticode signature verification.</description><solution>Set the EnableCertPaddingCheck registry value.</solution><see_also>https://msrc.microsoft.com/update-guide/vulnerability/CVE-2013-3900</see_also><plugin_output>10.1.1.21</plugin_output></ReportItem>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="3" pluginID="63155" pluginName="Microsoft Windows Unquoted Service Path Enumeration" pluginFamily="Windows">
+<cvss3_base_score>8.8</cvss3_base_score>
+<synopsis>The remote Windows host has at least one service installed that uses an unquoted service path.</synopsis><description>The remote Windows host has at least one service installed that uses an unquoted service path, which contains at least one whitespace.</description><solution>Ensure that any services that contain a space in the path enclose the path in quotes.</solution><see_also></see_also><plugin_output>10.1.1.21</plugin_output></ReportItem>
+</ReportHost>
+<ReportHost name="10.1.1.22"><HostProperties><tag name="host-ip">10.1.1.22</tag><tag name="host-fqdn">SRV-APP-07</tag></HostProperties>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="2" pluginID="57608" pluginName="SMB Signing not required" pluginFamily="Windows">
+<cvss3_base_score>5.3</cvss3_base_score>
+<synopsis>Signing is not required on the remote SMB server.</synopsis><description>Signing is not required on the remote SMB server 10.1.1.20 (srv-file-01.contoso.local).</description><solution>Enforce message signing in the host's configuration.</solution><see_also>https://support.microsoft.com/kb/887429</see_also><plugin_output>10.1.1.22</plugin_output></ReportItem>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="3" pluginID="187901" pluginName="KB5034441: Windows Server 2022 Security Update (January 2024)" pluginFamily="Windows">
+<cve>CVE-2024-20666</cve>
+<cve>CVE-2024-20674</cve>
+<cvss3_base_score>8.1</cvss3_base_score>
+<synopsis>The remote Windows host is affected by multiple vulnerabilities.</synopsis><description>The remote Windows host is missing security update 5034129.</description><solution>Apply Security Update 5034129</solution><see_also>https://support.microsoft.com/help/5034129</see_also><plugin_output>10.1.1.22</plugin_output></ReportItem>
+</ReportHost>
+<ReportHost name="10.1.1.99"><HostProperties><tag name="host-ip">10.1.1.99</tag><tag name="host-fqdn">old-server-99</tag></HostProperties>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="2" pluginID="57608" pluginName="SMB Signing not required" pluginFamily="Windows">
+<cvss3_base_score>5.3</cvss3_base_score>
+<synopsis>Signing is not required on the remote SMB server.</synopsis><description>Signing is not required on the remote SMB server 10.1.1.20 (srv-file-01.contoso.local).</description><solution>Enforce message signing in the host's configuration.</solution><see_also>https://support.microsoft.com/kb/887429</see_also><plugin_output>10.1.1.99</plugin_output></ReportItem>
+</ReportHost>
+<ReportHost name="10.1.1.23"><HostProperties><tag name="host-ip">10.1.1.23</tag><tag name="host-fqdn">srv-web-02.contoso.local</tag></HostProperties>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="2" pluginID="104743" pluginName="TLS Version 1.0 Protocol Detection" pluginFamily="Windows">
+<cvss3_base_score>6.5</cvss3_base_score>
+<synopsis>The remote service encrypts traffic using an older version of TLS.</synopsis><description>The remote service accepts connections encrypted using TLS 1.0.</description><solution>Enable support for TLS 1.2 and 1.3, and disable support for TLS 1.0.</solution><see_also></see_also><plugin_output>10.1.1.23</plugin_output></ReportItem>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="3" pluginID="187901" pluginName="KB5034441: Windows Server 2022 Security Update (January 2024)" pluginFamily="Windows">
+<cve>CVE-2024-20666</cve>
+<cve>CVE-2024-20674</cve>
+<cvss3_base_score>8.1</cvss3_base_score>
+<synopsis>The remote Windows host is affected by multiple vulnerabilities.</synopsis><description>The remote Windows host is missing security update 5034129.</description><solution>Apply Security Update 5034129</solution><see_also>https://support.microsoft.com/help/5034129</see_also><plugin_output>10.1.1.23</plugin_output></ReportItem>
+</ReportHost>
+<ReportHost name="10.1.1.24"><HostProperties><tag name="host-ip">10.1.1.24</tag><tag name="host-fqdn">ws-it-0012.contoso.local</tag></HostProperties>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="4" pluginID="201234" pluginName="Mozilla Firefox &lt; 128.0" pluginFamily="Windows">
+<cve>CVE-2024-6600</cve>
+<cvss3_base_score>9.8</cvss3_base_score>
+<synopsis>A web browser installed on the remote Windows host is affected by multiple vulnerabilities.</synopsis><description>The version of Firefox installed on the remote Windows host is prior to 128.0.</description><solution>Upgrade to Mozilla Firefox version 128.0 or later.</solution><see_also></see_also><plugin_output>10.1.1.24</plugin_output></ReportItem>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="3" pluginID="205555" pluginName="7-Zip &lt; 24.07 Code Execution" pluginFamily="Windows">
+<cve>CVE-2024-11477</cve>
+<cvss3_base_score>7.8</cvss3_base_score>
+<synopsis>7-Zip is affected by a code execution vulnerability.</synopsis><description>The version of 7-Zip installed is prior to 24.07.</description><solution>Upgrade to 7-Zip version 24.07 or later.</solution><see_also></see_also><plugin_output>10.1.1.24</plugin_output></ReportItem>
+</ReportHost>
+<ReportHost name="10.1.1.30"><HostProperties><tag name="host-ip">10.1.1.30</tag><tag name="host-fqdn">srv-tomcat-01</tag></HostProperties>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="3" pluginID="200001" pluginName="Apache Tomcat 9.0.0.M1 &lt; 9.0.90 multiple vulnerabilities" pluginFamily="Windows">
+<cve>CVE-2024-34750</cve>
+<cvss3_base_score>7.5</cvss3_base_score>
+<synopsis>The remote Apache Tomcat server is affected by a vulnerability.</synopsis><description>The version of Tomcat installed on the remote host is prior to 9.0.90.</description><solution>Upgrade to Apache Tomcat version 9.0.90 or later.</solution><see_also></see_also><plugin_output>10.1.1.30</plugin_output></ReportItem>
+</ReportHost>
+<ReportHost name="10.1.1.40"><HostProperties><tag name="host-ip">10.1.1.40</tag><tag name="host-fqdn">appliance-01</tag></HostProperties>
+<ReportItem port="445" svc_name="cifs" protocol="tcp" severity="2" pluginID="99999" pluginName="Some Vendor Appliance Misconfiguration" pluginFamily="Windows">
+<cvss3_base_score>6.1</cvss3_base_score>
+<synopsis>Something is configured badly.</synopsis><description>The vendor appliance has a weak setting.</description><solution>Contact the vendor.</solution><see_also></see_also><plugin_output>10.1.1.40</plugin_output></ReportItem>
+</ReportHost>
+</Report></NessusClientData_v2>

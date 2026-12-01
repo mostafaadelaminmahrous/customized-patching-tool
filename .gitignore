@@ -1,0 +1,11 @@
+# Test output
+tests/results/
+# Files the tool writes next to itself at run time
+*.log
+Logs/
+vulnerabilities.json
+remediation.json
+rollouts.json
+settings*.json
+sccm-settings*.json
+sccm-profiles.json

@@ -1,0 +1,170 @@
+﻿# Branding.ps1 - "Customized Patching Tool" look: company name, logo and color in a header bar,
+# and a fixed footer "Developed by Mostafa Adel Amin" on every window.
+# Branding is saved in branding.json in the tool folder, so it travels with the tool to every machine.
+
+$script:ToolName = 'Customized Patching Tool'
+$script:DeveloperCredit = 'Developed by Mostafa Adel Amin'     # fixed, not configurable
+$script:BrandFile = Join-Path $PSScriptRoot 'branding.json'
+$script:BrandHeaderHeight = 64
+$script:BrandFooterHeight = 24
+$script:BrandForms = New-Object System.Collections.ArrayList
+$script:BrandButtons = New-Object System.Collections.ArrayList
+
+function Get-Branding {
+    $b = [pscustomobject]@{ Company = ''; Logo = ''; Color = '#1F4E79' }
+    if (Test-Path -LiteralPath $script:BrandFile) {
+        try { $s = Get-Content -LiteralPath $script:BrandFile -Raw | ConvertFrom-Json; foreach ($p in 'Company', 'Logo', 'Color') { if ($s.$p) { $b.$p = $s.$p } } } catch { }
+    }
+    $b
+}
+function Save-Branding($b) { $b | ConvertTo-Json | Set-Content -LiteralPath $script:BrandFile -Encoding UTF8 }
+
+function Get-BrandColor($b) { try { [Drawing.ColorTranslator]::FromHtml($b.Color) } catch { [Drawing.ColorTranslator]::FromHtml('#1F4E79') } }
+function Get-TextColorFor([Drawing.Color]$bg) {
+    if ((0.299 * $bg.R + 0.587 * $bg.G + 0.114 * $bg.B) / 255 -gt 0.6) { [Drawing.Color]::Black } else { [Drawing.Color]::White }
+}
+function Get-LogoPath($b) {
+    if (-not $b.Logo) { return $null }
+    $p = if ([IO.Path]::IsPathRooted($b.Logo)) { $b.Logo } else { Join-Path $PSScriptRoot $b.Logo }
+    if (Test-Path -LiteralPath $p) { $p }
+}
+
+# Adds the header (logo, company, tool name) and the fixed footer to a window and moves the
+# existing controls down. $Subtitle names the window, e.g. 'Publish to SCCM'.
+# $OnCustomize: optional click action for a "Branding..." button in the header (main window only).
+function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [scriptblock]$OnCustomize = $null, [switch]$FooterOnly) {
+    $h = if ($FooterOnly) { 0 } else { $script:BrandHeaderHeight }
+    # The window's own controls go into a content panel that scrolls on small screens,
+    # so the header and the footer always stay visible.
+    $existing = @($Form.Controls)
+    $Form.AutoScroll = $false
+    $Form.SuspendLayout()
+    # Same size as the window's client area, so anchored controls keep their layout when moved.
+    $content = New-Object Windows.Forms.Panel -Property @{ Location = '0,0'; Size = $Form.ClientSize; AutoScroll = $true }
+    foreach ($c in $existing) { $Form.Controls.Remove($c); $content.Controls.Add($c) }
+    $Form.ClientSize = New-Object Drawing.Size($Form.ClientSize.Width, ($Form.ClientSize.Height + $h + $script:BrandFooterHeight))
+    $Form.Controls.Add($content)
+    $content.Dock = 'Fill'
+    # Scrolling area = the original window size, so a smaller window scrolls instead of squeezing.
+    $content.AutoScrollMinSize = New-Object Drawing.Size(0, ($Form.ClientSize.Height - $h - $script:BrandFooterHeight))
+    if ($Form.MinimumSize.Height -gt 0) { $Form.MinimumSize = New-Object Drawing.Size($Form.MinimumSize.Width, ($Form.MinimumSize.Height + $h + $script:BrandFooterHeight)) }
+
+    # Fixed footer.
+    $footer = New-Object Windows.Forms.Panel -Property @{ Dock = 'Bottom'; Height = $script:BrandFooterHeight; BackColor = [Drawing.Color]::FromArgb(45, 45, 48) }
+    $credit = New-Object Windows.Forms.Label -Property @{ Text = $script:DeveloperCredit; Dock = 'Fill'; TextAlign = 'MiddleCenter'; ForeColor = [Drawing.Color]::White
+        Font = New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold) }
+    $footer.Controls.Add($credit)
+    $Form.Controls.Add($footer)
+
+    $state = @{ Form = $Form; Subtitle = $Subtitle; Header = $null }
+    if ($h) {
+        $header = New-Object Windows.Forms.Panel -Property @{ Dock = 'Top'; Height = $h; Width = $Form.ClientSize.Width }
+        $logo = New-Object Windows.Forms.PictureBox -Property @{ Location = '10,8'; Size = '48,48'; SizeMode = 'Zoom'; BackColor = [Drawing.Color]::Transparent }
+        $lblCompany = New-Object Windows.Forms.Label -Property @{ Location = '66,8'; AutoSize = $true; Font = New-Object Drawing.Font('Segoe UI', 14, [Drawing.FontStyle]::Bold); BackColor = [Drawing.Color]::Transparent }
+        $lblTool = New-Object Windows.Forms.Label -Property @{ Location = '68,38'; AutoSize = $true; Font = New-Object Drawing.Font('Segoe UI', 9.5); BackColor = [Drawing.Color]::Transparent }
+        $header.Controls.AddRange(@($logo, $lblCompany, $lblTool))
+        if ($OnCustomize) {
+            $btn = New-Object Windows.Forms.Button -Property @{ Text = 'Branding...'; Size = '96,28'; Anchor = [Windows.Forms.AnchorStyles]'Top, Right'; FlatStyle = 'Flat'
+                Location = (New-Object Drawing.Point(($header.Width - 108), 18)) }
+            $btn.Add_Click($OnCustomize)
+            $header.Controls.Add($btn); $state.Button = $btn
+        }
+        $Form.Controls.Add($header)
+        $state.Header = $header; $state.Logo = $logo; $state.Company = $lblCompany; $state.Tool = $lblTool
+    }
+    $content.BringToFront()        # fill the space between header and footer
+    $Form.ResumeLayout()
+    # Fit small screens: the content panel scrolls instead of the window being cut off.
+    $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    if ($Form.Height -gt $wa.Height) { $Form.Height = $wa.Height; $Form.Width += 18 }   # room for the scroll bar
+    [void]$script:BrandForms.Add($state)
+    Update-Branding $state
+}
+
+# Re-applies the saved branding (after the Branding window changes it).
+function Update-Branding($State = $null) {
+    $b = Get-Branding
+    $bg = Get-BrandColor $b; $fg = Get-TextColorFor $bg
+    foreach ($btn in @($script:BrandButtons)) { if (-not $btn.IsDisposed) { $btn.BackColor = $bg; $btn.ForeColor = $fg; $btn.FlatAppearance.BorderColor = $bg } }
+    foreach ($s in @(if ($State) { $State } else { $script:BrandForms })) {
+        if ($s.Form.IsDisposed) { continue }
+        $title = $script:ToolName
+        if ($b.Company) { $title = "$($b.Company) - $title" }
+        if ($s.Subtitle) { $title += " - $($s.Subtitle)" }
+        $s.Form.Text = $title
+        if (-not $s.Header) { continue }
+        $s.Header.BackColor = $bg; $s.Logo.BackColor = $bg
+        $s.Company.ForeColor = $fg; $s.Tool.ForeColor = $fg
+        $s.Company.Text = if ($b.Company) { $b.Company } else { $script:ToolName }
+        $s.Tool.Text = if ($b.Company) { $script:ToolName + $(if ($s.Subtitle) { " - $($s.Subtitle)" }) } else { $(if ($s.Subtitle) { $s.Subtitle } else { 'Download and publish the latest installers' }) }
+        # Fixed credit in the header as well (not part of the editable branding).
+        $s.Tool.Text += "     |     $($script:DeveloperCredit)"
+        $lp = Get-LogoPath $b
+        if ($s.Logo.Image) { $s.Logo.Image.Dispose(); $s.Logo.Image = $null }
+        if ($lp) {
+            try { $bytes = [IO.File]::ReadAllBytes($lp); $s.Logo.Image = [Drawing.Image]::FromStream((New-Object IO.MemoryStream(, $bytes))) } catch { }
+        }
+        $hasLogo = [bool]$s.Logo.Image       # (Visible reads False until the window is shown)
+        $s.Logo.Visible = $hasLogo
+        $x = if ($hasLogo) { 66 } else { 12 }
+        $s.Company.Left = $x; $s.Tool.Left = $x + 2
+        if ($s.Button) { $s.Button.BackColor = [Drawing.Color]::White; $s.Button.ForeColor = $bg }
+    }
+}
+
+# Colors a main action button with the brand color.
+function Set-BrandButton([Windows.Forms.Button]$Button) {
+    $bg = Get-BrandColor (Get-Branding)
+    $Button.FlatStyle = 'Flat'; $Button.BackColor = $bg; $Button.ForeColor = Get-TextColorFor $bg
+    $Button.FlatAppearance.BorderColor = $bg
+    [void]$script:BrandButtons.Add($Button)
+}
+
+# The Branding window: company name, logo and color.
+function Show-BrandingDialog([Windows.Forms.Form]$Owner) {
+    $b = Get-Branding
+    $dlg = New-Object Windows.Forms.Form -Property @{ Text = "$($script:ToolName) - Settings"; Size = New-Object Drawing.Size(560, 330); StartPosition = 'CenterParent'
+        Font = $Owner.Font; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false }
+    $add = { param($t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $dlg.Controls.Add($c); $c }
+    & $add Label @{ Text = 'Company name:'; Location = '14,20'; AutoSize = $true } | Out-Null
+    $txtCo = & $add TextBox @{ Location = '130,16'; Width = 400; Text = $b.Company }
+    & $add Label @{ Text = 'Logo (PNG/JPG):'; Location = '14,56'; AutoSize = $true } | Out-Null
+    $txtLogo = & $add TextBox @{ Location = '130,52'; Width = 300; Text = $(if (Get-LogoPath $b) { Get-LogoPath $b } else { '' }) }
+    $btnLogo = & $add Button @{ Text = 'Browse...'; Location = '436,51'; Width = 94 }
+    $pic = & $add PictureBox @{ Location = '130,84'; Size = '64,64'; SizeMode = 'Zoom'; BorderStyle = 'FixedSingle' }
+    $btnNoLogo = & $add Button @{ Text = 'No logo'; Location = '204,84'; Width = 80 }
+    & $add Label @{ Text = 'Color:'; Location = '14,166'; AutoSize = $true } | Out-Null
+    $swatch = & $add Panel @{ Location = '130,160'; Size = '64,28'; BorderStyle = 'FixedSingle'; BackColor = (Get-BrandColor $b) }
+    $btnColor = & $add Button @{ Text = 'Choose color...'; Location = '204,160'; Width = 120 }
+    $btnReset = & $add Button @{ Text = 'Default'; Location = '330,160'; Width = 80 }
+    & $add Label @{ Text = "The footer always shows: $($script:DeveloperCredit)"; Location = '14,204'; AutoSize = $true; ForeColor = 'Gray' } | Out-Null
+    $btnSave = & $add Button @{ Text = 'Save'; Location = '334,244'; Size = '95,30' }
+    $btnCancel = & $add Button @{ Text = 'Cancel'; Location = '435,244'; Size = '95,30'; DialogResult = 'Cancel' }
+    $dlg.CancelButton = $btnCancel
+    $loadPic = { if ($pic.Image) { $pic.Image.Dispose(); $pic.Image = $null }; if ($txtLogo.Text -and (Test-Path -LiteralPath $txtLogo.Text)) { try { $pic.Image = [Drawing.Image]::FromStream((New-Object IO.MemoryStream(, [IO.File]::ReadAllBytes($txtLogo.Text)))) } catch { } } }
+    & $loadPic
+    $btnLogo.Add_Click({ $d = New-Object Windows.Forms.OpenFileDialog -Property @{ Filter = 'Images (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico)|*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.ico' }; if ($d.ShowDialog() -eq 'OK') { $txtLogo.Text = $d.FileName; & $loadPic } })
+    $btnNoLogo.Add_Click({ $txtLogo.Text = ''; & $loadPic })
+    $btnColor.Add_Click({ $cd = New-Object Windows.Forms.ColorDialog -Property @{ Color = $swatch.BackColor; FullOpen = $true }; if ($cd.ShowDialog() -eq 'OK') { $swatch.BackColor = $cd.Color } })
+    $btnReset.Add_Click({ $swatch.BackColor = [Drawing.ColorTranslator]::FromHtml('#1F4E79') })
+    $btnSave.Add_Click({
+        $logoRel = ''
+        if ($txtLogo.Text) {
+            if (-not (Test-Path -LiteralPath $txtLogo.Text)) { [Windows.Forms.MessageBox]::Show('The logo file was not found.', $script:ToolName, 'OK', 'Warning') | Out-Null; return }
+            # Copy the logo into the tool folder so it travels with the tool.
+            $ext = [IO.Path]::GetExtension($txtLogo.Text).ToLowerInvariant()
+            $logoRel = "branding-logo$ext"
+            $dest = Join-Path $PSScriptRoot $logoRel
+            if ((Resolve-Path -LiteralPath $txtLogo.Text).ProviderPath -ne $dest) {
+                Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'branding-logo.*' | Remove-Item -Force -ErrorAction SilentlyContinue
+                Copy-Item -LiteralPath $txtLogo.Text -Destination $dest -Force
+            }
+        }
+        $c = $swatch.BackColor
+        Save-Branding ([pscustomobject]@{ Company = $txtCo.Text.Trim(); Logo = $logoRel; Color = ('#{0:X2}{1:X2}{2:X2}' -f $c.R, $c.G, $c.B) })
+        $dlg.DialogResult = 'OK'; $dlg.Close()
+    })
+    Set-Branding $dlg 'Settings' -FooterOnly
+    if ($dlg.ShowDialog($Owner) -eq 'OK') { Update-Branding; return $true }
+    $false
+}
