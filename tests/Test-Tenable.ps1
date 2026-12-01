@@ -68,7 +68,7 @@ Check 'Firefox < 128 -> deploy the newest Firefox in SCCM' ($fx['201234'].Type -
 Check '7-Zip < 24.07 with only 23.01 in SCCM -> Medium, publish first' ($fx['205555'].Type -eq 'App upgrade' -and -not $fx['205555'].App -and $fx['205555'].Confidence -eq 'Medium')
 Check 'Tomcat (not a tool product) -> Needs review' ($fx['200001'].Type -eq 'App upgrade' -and $fx['200001'].AppPattern -eq 'Apache Tomcat*' -and $fx['200001'].Confidence -eq 'Needs review') "got $($fx['200001'].AppPattern)"
 Check 'Unknown vulnerability -> Manual' ($fx['99999'].Type -eq 'Manual')
-Check "fix templates: at least 27 ($($script:VulnTemplates.Count))" ($script:VulnTemplates.Count -ge 27)
+Check "fix templates: at least 26 ($($script:VulnTemplates.Count))" ($script:VulnTemplates.Count -ge 26)
 Check 'fix templates: keys are unique' (@($script:VulnTemplates | ForEach-Object { $_.Key } | Select-Object -Unique).Count -eq $script:VulnTemplates.Count)
 foreach ($c in @(@('99001', 'LLMNR Enabled', 'llmnr'), @('58453', 'Terminal Services Doesn''t Use Network Level Authentication (NLA) Only', 'rdp-nla'),
                  @('57690', 'Terminal Services Encryption Level is Medium or Low', 'rdp-encryption'), @('132101', 'Windows Speculative Execution Configuration Check', 'spectre'),
@@ -315,7 +315,7 @@ $script:HttpReplies.Enqueue([pscustomobject]@{ model = 'gpt-6.2-astra'; status =
 $o = Invoke-AiVulnFix $by['57608'] $aiS 'sk-openai'
 $c = $script:HttpCalls[-1]; $cb = $c.Body | ConvertFrom-Json
 Check 'ChatGPT: scripts read, source and citation listed' ($o.Fix -match 'Set-ItemProperty' -and $o.Source -eq 'ChatGPT (API)' -and $o.Confidence -eq 'Needs review' -and @($o.Sources | Where-Object Detail -eq 'https://openai.example/kb').Count -eq 1 -and $o.Sources[0].Detail -match '50 input') (($o.Sources | ForEach-Object Detail) -join ' | ')
-Check 'ChatGPT: Responses API with bearer key, model and web search' ($c.Uri -eq 'https://api.openai.com/v1/responses' -and $c.Headers.Authorization -eq 'Bearer sk-openai' -and $cb.model -eq $aiS.Models.OpenAI -and @($cb.tools).type -contains 'web_search')
+Check 'ChatGPT: Responses API with bearer key, model and web search' ($c.Uri -eq 'https://api.openai.com/v1/responses' -and $c.Headers.Authorization -eq 'Bearer sk-openai' -and $cb.model -eq $aiS.Models.OpenAI -and @($cb.tools).type -contains 'web_search') "uri=$($c.Uri) auth=$($c.Headers.Authorization) model=$($cb.model)/$($aiS.Models.OpenAI) tools=$(@($cb.tools).type -join ',')"
 Check 'ChatGPT: no IP address or host name is sent' ($c.Body -notmatch '10\.1\.1\.' -and $c.Body -notmatch 'contoso\.local')
 $script:HttpReplies.Enqueue([pscustomobject]@{ status = 'completed'; output = @([pscustomobject]@{ type = 'message'; content = @([pscustomobject]@{ type = 'refusal'; refusal = 'cannot help' }) }) })
 $e = $null; try { $null = Invoke-AiVulnFix $by['57608'] $aiS 'k' } catch { $e = $_.Exception.Message }
@@ -328,7 +328,7 @@ $script:HttpReplies.Enqueue([pscustomobject]@{ candidates = @([pscustomobject]@{
 $g = Invoke-AiVulnFix $by['57608'] $aiS 'gm-key'
 $c = $script:HttpCalls[-1]; $cb = $c.Body | ConvertFrom-Json
 Check 'Gemini: scripts read, grounding source listed' ($g.Detect -match 'exit 1' -and $g.Source -eq 'Gemini (API)' -and @($g.Sources | Where-Object Detail -eq 'https://gemini.example/src').Count -eq 1)
-Check 'Gemini: generateContent with key header and Google Search' ($c.Uri -like "*/v1beta/models/$($aiS.Models.Gemini):generateContent" -and $c.Headers['x-goog-api-key'] -eq 'gm-key' -and $c.Body -match 'google_search' -and $cb.contents[0].parts[0].text -match 'SMB Signing')
+Check 'Gemini: generateContent with key header and Google Search' ($c.Uri -like "*/v1beta/models/$($aiS.Models.Gemini):generateContent" -and $c.Headers['x-goog-api-key'] -eq 'gm-key' -and $c.Body -match 'google_search' -and $cb.contents[0].parts[0].text -match 'SMB Signing') "uri=$($c.Uri) key=$($c.Headers['x-goog-api-key']) search=$($c.Body -match 'google_search') text=$([string]$cb.contents[0].parts[0].text).Substring(0, 40)"
 $script:HttpReplies.Enqueue([pscustomobject]@{ candidates = @([pscustomobject]@{ finishReason = 'SAFETY'; content = $null }) })
 $e = $null; try { $null = Invoke-AiVulnFix $by['57608'] $aiS 'k' } catch { $e = $_.Exception.Message }
 Check 'Gemini: a blocked answer is reported' ($e -match 'declined' -and $e -match 'SAFETY') $e

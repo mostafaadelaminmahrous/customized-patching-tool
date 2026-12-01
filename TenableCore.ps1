@@ -1154,13 +1154,13 @@ function Invoke-AiVulnFix($Vuln, $Settings, [string]$ApiKey) {
 function ConvertTo-AiFix($Vuln, [string]$Text, $Urls, [string]$Source, [string]$Detail) {
     $p = Read-VulnScriptsFromText $Text
     if (-not $p.Detect -and -not $p.Fix) { throw "The answer from $Source has no detect and fix code blocks. Try again, or use Copy prompt." }
-    $urls = New-Object System.Collections.ArrayList
-    foreach ($u in @($Urls)) { if ($u -and -not $urls.Contains([string]$u)) { [void]$urls.Add([string]$u) } }
+    $links = New-Object System.Collections.ArrayList   # (not $urls: PowerShell names ignore case, that is the parameter)
+    foreach ($u in @($Urls)) { if ($u -and -not $links.Contains([string]$u)) { [void]$links.Add([string]$u) } }
     $notes = ([regex]::Replace($Text, '```[\s\S]*?```', '')).Trim()
-    foreach ($u in [regex]::Matches($notes, 'https?://[^\s\)\]>"]+')) { $x = $u.Value.TrimEnd('.', ',', ';', ':'); if (-not $urls.Contains($x)) { [void]$urls.Add($x) } }
+    foreach ($u in [regex]::Matches($notes, 'https?://[^\s\)\]>"]+')) { $x = $u.Value.TrimEnd('.', ',', ';', ':'); if (-not $links.Contains($x)) { [void]$links.Add($x) } }
     $sources = New-Object System.Collections.ArrayList
     [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = $Source; Detail = $Detail })
-    foreach ($u in @($urls | Select-Object -First 6)) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Source'; Detail = $u }) }
+    foreach ($u in @($links | Select-Object -First 6)) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Source'; Detail = $u }) }
     if ($notes.Length -gt 1200) { $notes = $notes.Substring(0, 1200) + ' ...' }
     $who = $Source -replace ' \(API\)$', ''
     [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = "Run the fix script from $who (application in SCCM)"; Detect = $p.Detect; Fix = $p.Fix; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''

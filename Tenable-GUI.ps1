@@ -597,10 +597,11 @@ function Show-AiSettingsDialog {
     & $add Button @{ Text = 'Cancel'; Location = '524,290'; Size = '86,28'; DialogResult = 'Cancel' } | Out-Null
     $d.AcceptButton = $ok
     $keys = @($script:AiProviders.Keys)
-    $D = @{ Dlg = $d; Prov = $prov; Key = $key; State = $state; Model = $model; Url = $url; LblKey = $lblKey; LblUrl = $lblUrl; Web = $web; Remove = $remove; Site = $site; Keys = $keys
+    # (not $D: PowerShell names ignore case, so $D would replace the window $d)
+    $state0 = @{ Dlg = $d; Prov = $prov; Key = $key; State = $state; Model = $model; Url = $url; LblKey = $lblKey; LblUrl = $lblUrl; Web = $web; Remove = $remove; Site = $site; Keys = $keys
             Models = @{}; Typed = @{}; Current = '' }
-    foreach ($k in $keys) { $D.Models[$k] = [string]$ai.Models.$k; $D.Typed[$k] = '' }
-    $script:AiDlg = $D
+    foreach ($k in $keys) { $state0.Models[$k] = [string]$ai.Models.$k; $state0.Typed[$k] = '' }
+    $script:AiDlg = $state0
     $script:AiDlgShow = {
         $D = $script:AiDlg
         if ($D.Current) { $D.Models[$D.Current] = $D.Model.Text.Trim(); $D.Typed[$D.Current] = $D.Key.Text }
