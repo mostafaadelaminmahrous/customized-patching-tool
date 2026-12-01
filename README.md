@@ -229,22 +229,31 @@ compares `12.1.0` with `13.0.5`. Nothing changes in SCCM until you click **Creat
 
 ## Vulnerabilities from Tenable (SCCM tab)
 
-**Vulnerabilities (Tenable)...** turns a Tenable report into fixes and deploys them with SCCM. No API or internet
-access is needed. Nothing runs on a server until you approve the fix of that vulnerability.
+**Vulnerabilities (Tenable)...** turns a Tenable report into fixes and deploys them with SCCM. No API, key or
+internet access is needed (Microsoft lookup and the AI options are extras). Nothing runs on a server until you approve the fix of that vulnerability.
 
 1. **Find the fixes** (report without IPs): import the Tenable export (`.csv` or `.nessus`). Host and IP
    columns are not read. Each vulnerability (Low and above) gets a fix from:
-   - the built-in library: SMB signing, SMBv1, TLS 1.0/1.1, SSL 2/3, Triple DES (SWEET32), RC4,
-     WinVerifyTrust (CVE-2013-3900) and unquoted service paths;
+   - **your fix library** (`fix-library\*.json`): fixes you saved (**Fix library... > Save the selected approved
+     fix**) or imported from a colleague (**Export** / **Import**: scripts only, no hosts or IPs; imported scripts
+     are checked and still need Approve);
+   - the built-in templates (27): SMB signing, SMBv1, TLS 1.0/1.1, SSL 2/3, Triple DES (SWEET32), RC4, NULL/DES/RC2
+     ciphers, Diffie-Hellman < 2048, WinVerifyTrust (CVE-2013-3900), unquoted service paths, LLMNR, NetBIOS,
+     WDigest, LM/NTLMv1, null sessions, Spectre/Meltdown, PrintNightmare (Point and Print), RDP NLA, RDP
+     encryption, .NET strong crypto, PowerShell 2.0, AutoRun, WinRM Basic/unencrypted, SIGRed and SMBGhost
+     workarounds, LDAP signing (domain controllers only);
    - the KB numbers in the report: a software update group with every OS version of that KB;
    - an application upgrade: "Firefox < 128.0" deploys the newest Firefox package already in SCCM;
-   - otherwise **Copy prompt for Claude**: a text without host names or IPs to paste into Claude in your
-     browser. Copy the whole answer and click **Paste Claude's answer**.
+   - **Microsoft lookup** (internet, no key): asks api.msrc.microsoft.com which updates fix the vulnerability's
+     CVEs; the detection compares the server's Windows build with the build that has the fix;
+   - **Copy prompt for...** (no key): copies a text without host names or IPs and opens ChatGPT, Gemini, Claude or
+     Microsoft Copilot in your browser. Copy the whole answer and click **Paste AI answer**.
 
-   - optional AI mode: **Claude API...** stores an Anthropic API key (encrypted for your Windows account) and
-     picks the model; **Ask Claude (API)** sends the selected vulnerabilities (Ctrl/Shift to select several) and
-     fills in Claude's scripts, with web search for the vendor's fix. Same text as Copy prompt: no hosts or IPs.
-     The answer is marked *Needs review* and must be tested and approved like any other fix.
+   - optional AI with an API key: **AI settings...** picks the provider (Claude, ChatGPT, Gemini, or a local
+     model with Ollama that needs no key and no internet), stores the key encrypted for your Windows account,
+     and the model (type it, or **Refresh list** from the provider). **Ask ... (API)** sends the selected
+     vulnerabilities (Ctrl/Shift to select several), with web search for the vendor's fix. Same text as Copy
+     prompt: no hosts or IPs. The answer is marked *Needs review* and must be tested and approved like any other fix.
 
    Every fix has a detection script (exit 1 = affected, exit 0 = not affected). **Test detection on this PC**
    runs it here, and **Check scripts** blocks restarts, downloads, `Invoke-Expression` and deletions.

@@ -9,3 +9,4 @@ rollouts.json
 settings*.json
 sccm-settings*.json
 sccm-profiles.json
+fix-library/

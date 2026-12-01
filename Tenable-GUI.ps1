@@ -1,8 +1,9 @@
 # Tenable-GUI.ps1 - the "Vulnerabilities (Tenable)..." window on the "Publish to SCCM" tab.
 # Dot-sourced by SccmExtras-GUI.ps1 (same scope: it uses that screen's form, settings, lists and Start-SccmJob).
 #
-#   1. Find the fixes   : Tenable report without IPs -> the fix for every vulnerability (built-in, no API), or a prompt
-#                         for Claude in the browser and its answer pasted back. Test the detection here, then approve.
+#   1. Find the fixes   : Tenable report without IPs -> the fix for every vulnerability: built-in templates, your own fix
+#                         library, KBs in the report, Microsoft lookup by CVE (no key), a prompt for an AI chat in the
+#                         browser (no key), or an AI API (Claude, ChatGPT, Gemini, local Ollama). Test, then approve.
 #   2. Remediate        : the IP list (.xlsx/.csv/.nessus) -> SCCM devices -> one collection per vulnerability (pilot
 #                         servers first) -> the approved fix (script application, Windows update group, or app upgrade).
 #   3. Results          : before / after per server, and adding the remaining servers after the pilot.
@@ -46,10 +47,11 @@ function Show-VulnerabilitiesDialog {
     $mk = { param($parent, $t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $parent.Controls.Add($c); $c }
 
     # ============================================================ tab 1: find the fixes
-    & $mk $pA Label @{ Text = 'Import the Tenable report (CSV or .nessus). Host names and IP addresses in it are not read. Each vulnerability gets a fix from the built-in library, the KB numbers in the report, or the applications this tool packages; for the rest, Copy prompt asks Claude in your browser. Nothing runs on a server until you approve the fix.'; Location = '10,6'; Size = '1124,34'; ForeColor = 'Gray' } | Out-Null
+    & $mk $pA Label @{ Text = 'Import the Tenable report (CSV or .nessus). Host names and IP addresses in it are not read. Fixes come from the built-in templates, your fix library, the KBs in the report and the applications this tool packages. For the rest: Microsoft lookup (CVE), Copy prompt for ChatGPT / Gemini / Claude / Copilot in your browser, or Ask AI. Nothing runs on a server until you approve the fix.'; Location = '10,6'; Size = '1124,34'; ForeColor = 'Gray' } | Out-Null
     $T.Import = & $mk $pA Button @{ Text = 'Import Tenable report...'; Location = '10,44'; Size = '170,28' }
-    $T.File = & $mk $pA Label @{ Text = 'No report imported yet.'; Location = '188,50'; Size = '418,18'; AutoEllipsis = $true }
-    $T.ApiSet = & $mk $pA Button @{ Text = 'Claude API...'; Location = '612,44'; Size = '110,28' }
+    $T.File = & $mk $pA Label @{ Text = 'No report imported yet.'; Location = '188,50'; Size = '306,18'; AutoEllipsis = $true }
+    $T.Lib = & $mk $pA Button @{ Text = 'Fix library...'; Location = '500,44'; Size = '106,28' }
+    $T.ApiSet = & $mk $pA Button @{ Text = 'AI settings...'; Location = '612,44'; Size = '110,28' }
     & $mk $pA Label @{ Text = 'Search:'; Location = '736,50'; AutoSize = $true } | Out-Null
     $T.Search = & $mk $pA TextBox @{ Location = '790,46'; Width = 226 }
     $T.ExportA = & $mk $pA Button @{ Text = 'Export CSV...'; Location = '1024,44'; Size = '110,28'; Enabled = $false }
@@ -62,14 +64,19 @@ function Show-VulnerabilitiesDialog {
     & $mk $pA Label @{ Text = 'Fix script (runs as SYSTEM through SCCM; exit 0, or 3010 = restart needed):'; Location = '578,396'; AutoSize = $true } | Out-Null
     $T.Detect = & $mk $pA TextBox @{ Location = '10,414'; Size = '556,170'; Multiline = $true; ScrollBars = 'Both'; WordWrap = $false; Font = $script:VulnMono; AcceptsTab = $true }
     $T.Fix = & $mk $pA TextBox @{ Location = '578,414'; Size = '556,170'; Multiline = $true; ScrollBars = 'Both'; WordWrap = $false; Font = $script:VulnMono; AcceptsTab = $true }
-    $T.TestHere = & $mk $pA Button @{ Text = 'Test detection on this PC'; Location = '10,590'; Size = '170,28'; Enabled = $false }
-    $T.Prompt = & $mk $pA Button @{ Text = 'Copy prompt for Claude'; Location = '186,590'; Size = '160,28'; Enabled = $false }
-    $T.Paste = & $mk $pA Button @{ Text = "Paste Claude's answer"; Location = '352,590'; Size = '160,28'; Enabled = $false }
-    $T.Check = & $mk $pA Button @{ Text = 'Check scripts'; Location = '518,590'; Size = '110,28'; Enabled = $false }
-    $T.Reset = & $mk $pA Button @{ Text = 'Back to suggested fix'; Location = '634,590'; Size = '150,28'; Enabled = $false }
-    $T.AskAi = & $mk $pA Button @{ Text = 'Ask Claude (API)'; Location = '790,590'; Size = '114,28'; Enabled = $false }
-    $T.Reject = & $mk $pA Button @{ Text = 'Reject'; Location = '910,590'; Size = '90,28'; Enabled = $false }
-    $T.Approve = & $mk $pA Button @{ Text = 'Approve fix'; Location = '1006,590'; Size = '128,28'; Enabled = $false; Font = $bold }
+    $T.TestHere = & $mk $pA Button @{ Text = 'Test detection here'; Location = '10,590'; Size = '136,28'; Enabled = $false }
+    $T.Prompt = & $mk $pA Button @{ Text = 'Copy prompt for...'; Location = '152,590'; Size = '128,28'; Enabled = $false }
+    $T.Paste = & $mk $pA Button @{ Text = 'Paste AI answer'; Location = '286,590'; Size = '118,28'; Enabled = $false }
+    $T.Check = & $mk $pA Button @{ Text = 'Check scripts'; Location = '410,590'; Size = '100,28'; Enabled = $false }
+    $T.Reset = & $mk $pA Button @{ Text = 'Back to suggested'; Location = '516,590'; Size = '122,28'; Enabled = $false }
+    $T.MsLookup = & $mk $pA Button @{ Text = 'Microsoft lookup'; Location = '644,590'; Size = '120,28'; Enabled = $false }
+    $T.AskAi = & $mk $pA Button @{ Text = 'Ask Claude (API)'; Location = '770,590'; Size = '138,28'; Enabled = $false }
+    $T.Reject = & $mk $pA Button @{ Text = 'Reject'; Location = '914,590'; Size = '80,28'; Enabled = $false }
+    $T.Approve = & $mk $pA Button @{ Text = 'Approve fix'; Location = '1000,590'; Size = '134,28'; Enabled = $false; Font = $bold }
+    $tipA = New-Object Windows.Forms.ToolTip
+    $tipA.SetToolTip($T.MsLookup, 'Asks Microsoft (api.msrc.microsoft.com, no key) which updates fix the CVEs of the selected vulnerabilities')
+    $tipA.SetToolTip($T.Prompt, 'Copies the question (no host names or IPs) and opens ChatGPT, Gemini, Claude or Copilot in your browser: no API key needed')
+    $tipA.SetToolTip($T.Lib, 'Your own fixes: save an approved fix, or share the library with colleagues (export / import)')
     $T.Note = & $mk $pA Label @{ Text = ''; Location = '10,624'; Size = '1124,46'; ForeColor = 'Gray' }
 
     # ============================================================ tab 2: remediate
@@ -139,8 +146,10 @@ function Show-VulnerabilitiesDialog {
         $T = $script:VulnDlg
         $on = $T.Lv.SelectedItems.Count -gt 0
         foreach ($b in @($T.TestHere, $T.Prompt, $T.Paste, $T.Check, $T.Reset, $T.Reject, $T.Approve)) { $b.Enabled = $on }
-        $T.AskAi.Enabled = $on -and -not ($script:AiSync -and -not $script:AiSync.Done)
-        $T.AskAi.Text = if ($T.Lv.SelectedItems.Count -gt 1) { "Ask Claude ($($T.Lv.SelectedItems.Count))" } else { 'Ask Claude (API)' }
+        $idle = -not ($script:AiSync -and -not $script:AiSync.Done)
+        $T.AskAi.Enabled = $on -and $idle; $T.MsLookup.Enabled = $on -and $idle
+        $who = Get-AiShortName (Get-AiSettings).Provider
+        $T.AskAi.Text = if ($T.Lv.SelectedItems.Count -gt 1) { "Ask $who ($($T.Lv.SelectedItems.Count))" } else { "Ask $who (API)" }
         if (-not $on) { $T.Current = $null; return }
         $v = $T.Lv.SelectedItems[0].Tag; $T.Current = $v
         $f = Get-VulnFixFor $v
@@ -176,22 +185,30 @@ function Show-VulnerabilitiesDialog {
     $T.Search.Add_TextChanged({ & $script:VulnFillA })
     $T.Lv.Add_SelectedIndexChanged({ & $script:VulnShowA })
     $T.ExportA.Add_Click({ Export-ListViewCsv $script:VulnDlg.Lv "tenable-fixes-$(Get-Date -Format 'yyyyMMdd-HHmm').csv" })
-    $T.Prompt.Add_Click({
+    # Copy prompt (no API, no key): copy the question, open an AI chat in the browser, paste the answer back.
+    $script:VulnCopyPrompt = {
+        param([string]$Site)
         $T = $script:VulnDlg; if (-not $T.Current) { return }
         [Windows.Forms.Clipboard]::SetText((New-VulnPrompt $T.Current))
-        $T.Note.Text = 'Prompt copied (no host names or IP addresses in it). Paste it into Claude in your browser, copy the whole answer, then click "Paste Claude''s answer".'
+        if ($Site -and $script:AiChatSites.Contains($Site)) { try { Start-Process $script:AiChatSites[$Site] } catch { } }
+        $T.Note.Text = "Prompt copied (no host names or IP addresses in it).$(if ($Site) { " $Site is opening in your browser:" }) paste it there, copy the whole answer, then click Paste AI answer."
         $T.Note.ForeColor = [Drawing.SystemColors]::ControlText
-    })
+    }
+    $T.PromptMenu = New-Object Windows.Forms.ContextMenuStrip
+    foreach ($site in @($script:AiChatSites.Keys)) { $mi = $T.PromptMenu.Items.Add("Copy and open $site"); $mi.Tag = $site; $mi.Add_Click({ & $script:VulnCopyPrompt ([string]$this.Tag) }) }
+    [void]$T.PromptMenu.Items.Add('-')
+    [void]$T.PromptMenu.Items.Add('Copy only (paste it into any AI chat)', $null, { & $script:VulnCopyPrompt '' })
+    $T.Prompt.Add_Click({ $T = $script:VulnDlg; $T.PromptMenu.Show($T.Prompt, (New-Object Drawing.Point(0, $T.Prompt.Height))) })
     $T.Paste.Add_Click({
         $T = $script:VulnDlg; if (-not $T.Current) { return }
         $txt = [Windows.Forms.Clipboard]::GetText()
         $r = Read-VulnScriptsFromText $txt
-        if (-not $r.Detect -and -not $r.Fix) { [Windows.Forms.MessageBox]::Show('The clipboard has no code blocks marked detect and fix. Copy the whole answer from Claude and try again.', 'Tenable', 'OK', 'Information') | Out-Null; return }
+        if (-not $r.Detect -and -not $r.Fix) { [Windows.Forms.MessageBox]::Show('The clipboard has no code blocks marked detect and fix. Copy the whole answer from the AI chat and try again.', 'Tenable', 'OK', 'Information') | Out-Null; return }
         $T.Detect.Text = $r.Detect -replace "(?<!`r)`n", "`r`n"; $T.Fix.ReadOnly = $false; $T.Fix.BackColor = [Drawing.SystemColors]::Window
         $T.Fix.Text = $r.Fix -replace "(?<!`r)`n", "`r`n"
         $T.PastedFor = [string]$T.Current.PluginId
-        $T.Action.Text = "$($T.Current.PluginId)  $($T.Current.Name):  scripts from Claude (pasted) - review them before approving"
-        $T.Note.Text = 'Scripts pasted from Claude. Read them, click Check scripts and Test detection, then Approve fix.'
+        $T.Action.Text = "$($T.Current.PluginId)  $($T.Current.Name):  scripts from an AI chat (pasted) - review them before approving"
+        $T.Note.Text = 'Scripts pasted from the AI chat. Read them, click Check scripts and Test detection, then Approve fix.'
         $T.Note.ForeColor = $script:VulnColors.Orange
     })
     $script:VulnCheck = {
@@ -239,7 +256,7 @@ function Show-VulnerabilitiesDialog {
         if (-not $T.Fix.ReadOnly) {
             $fix.Fix = $T.Fix.Text
             if ($fix.Type -in 'Manual', '') { $fix.Type = 'Script'; $fix.Action = 'Run the fix script (application in SCCM)'; $fix.Reboot = $T.Fix.Text -match 'exit\s+3010' }
-            if ($T.PastedFor -eq $id) { $fix.Source = 'Claude (pasted)'; $fix.Type = 'Script'; $fix.Action = 'Run the fix script from Claude (application in SCCM)'; $fix.Reboot = $T.Fix.Text -match 'exit\s+3010' }
+            if ($T.PastedFor -eq $id) { $fix.Source = 'AI chat (pasted)'; $fix.Type = 'Script'; $fix.Action = 'Run the fix script from the AI chat (application in SCCM)'; $fix.Reboot = $T.Fix.Text -match 'exit\s+3010' }
         }
         if ($Status -eq 'Approved') {
             $m = & $script:VulnCheck
@@ -255,51 +272,91 @@ function Show-VulnerabilitiesDialog {
     $T.Approve.Add_Click({ & $script:VulnApprove 'Approved' })
     $T.Reject.Add_Click({ & $script:VulnApprove 'Rejected' })
 
-    # ------------------------------------------------------------ tab 1: Claude API (optional, AI mode)
-    $T.ApiSet.Add_Click({ Show-ClaudeApiDialog })
+    # ------------------------------------------------------------ tab 1: your fix library (no API)
+    $T.LibMenu = New-Object Windows.Forms.ContextMenuStrip
+    [void]$T.LibMenu.Items.Add('Save the selected approved fix to my library', $null, {
+        $T = $script:VulnDlg; $v = $T.Current
+        if (-not $v) { return }
+        $st = $T.State[[string]$v.PluginId]
+        if (-not $st -or $st.Status -ne 'Approved') { [Windows.Forms.MessageBox]::Show('Approve the fix first: only approved fixes go into the library.', 'Fix library', 'OK', 'Information') | Out-Null; return }
+        try { $f = Save-VulnLibraryEntry $st.Fix $v; $T.Note.Text = "Saved to your fix library: $f. Next time this vulnerability gets this fix automatically (still to approve)."; $T.Note.ForeColor = $script:VulnColors.Green }
+        catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Fix library', 'OK', 'Warning') | Out-Null }
+    })
+    [void]$T.LibMenu.Items.Add('Export the library (to share)...', $null, {
+        $T = $script:VulnDlg
+        $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'Fix library (*.json)|*.json'; FileName = "fix-library-$(Get-Date -Format 'yyyyMMdd').json" }
+        if ($d.ShowDialog() -ne 'OK') { return }
+        try { $n = Export-VulnLibrary $d.FileName $T.State; $T.Note.Text = "$n fix(es) exported to $($d.FileName) (scripts only: no host names or IP addresses)."; $T.Note.ForeColor = $script:VulnColors.Green }
+        catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Fix library', 'OK', 'Warning') | Out-Null }
+    })
+    [void]$T.LibMenu.Items.Add('Import a library file...', $null, {
+        $T = $script:VulnDlg
+        $d = New-Object Windows.Forms.OpenFileDialog -Property @{ Filter = 'Fix library (*.json)|*.json' }
+        if ($d.ShowDialog() -ne 'OK') { return }
+        try {
+            $r = Import-VulnLibrary $d.FileName
+            $T.Suggested = @{}; & $script:VulnFillA; & $script:VulnShowA
+            $T.Note.Text = "$($r.Imported) fix(es) imported. Each still needs Approve before it is used.$(if ($r.Skipped) { "  Skipped (failed the safety check): $($r.Skipped -join ' | ')" })"
+            $T.Note.ForeColor = if ($r.Skipped) { $script:VulnColors.Orange } else { $script:VulnColors.Green }
+        } catch { [Windows.Forms.MessageBox]::Show("Not imported: $($_.Exception.Message)", 'Fix library', 'OK', 'Warning') | Out-Null }
+    })
+    [void]$T.LibMenu.Items.Add('Open the library folder', $null, { New-Item -ItemType Directory -Force -Path $script:VulnLibraryPath | Out-Null; Start-Process explorer.exe $script:VulnLibraryPath })
+    $T.Lib.Add_Click({ $T = $script:VulnDlg; $T.LibMenu.Show($T.Lib, (New-Object Drawing.Point(0, $T.Lib.Height))) })
+
+    # ------------------------------------------------------------ tab 1: Microsoft lookup (no key) and AI API (optional)
+    $T.ApiSet.Add_Click({ Show-AiSettingsDialog; & $script:VulnShowA })
     $script:VulnApplyAi = {
         param([string]$Id, $Fix)
         $T = $script:VulnDlg
         $T.Suggested[$Id] = $Fix
         if ($T.State.ContainsKey($Id) -and $T.State[$Id].Status -ne 'Approved') { $T.State.Remove($Id); Write-VulnState $T.State }
     }
-    $T.AskAi.Add_Click({
+    # Runs Microsoft lookup ('MSRC') or the AI provider for the selected vulnerabilities in the background.
+    $script:VulnStartLookup = {
+        param([string]$Mode)
         $T = $script:VulnDlg
-        $key = Get-ClaudeApiKey
-        if (-not $key) { Show-ClaudeApiDialog; $key = Get-ClaudeApiKey; if (-not $key) { return } }
         $vulns = @($T.Lv.SelectedItems | ForEach-Object { $_.Tag } | Where-Object { (Get-VulnApproval ([string]$_.PluginId)) -ne 'Approved' })
-        if (-not $vulns) { $T.Note.Text = 'Approved fixes are not sent again. Click Back to suggested fix first to ask Claude about an approved one.'; return }
-        $cs = Get-ClaudeSettings
-        $msg = "Send $($vulns.Count) vulnerability description(s) to Claude ($($cs.Model)$(if ($cs.WebSearch) { ', with web search' }))?`n`nOnly the Tenable texts (name, CVE, synopsis, description, solution) are sent, with IP addresses and host names removed. Claude's scripts must still be reviewed, tested and approved before anything runs."
-        if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show($msg, 'Claude API', 'YesNo', 'Question') -ne 'Yes') { return }
-        $script:AiSync = [hashtable]::Synchronized(@{ Done = $false; Index = 0; Total = $vulns.Count; Current = ''; Results = @{}; Errors = @{} })
+        if (-not $vulns) { $T.Note.Text = 'Approved fixes are not looked up again. Click Back to suggested first to look up an approved one.'; return }
+        $ai = Get-AiSettings; $key = ''
+        if ($Mode -eq 'AI') {
+            $name = $script:AiProviders[$ai.Provider].Name
+            $key = Get-AiApiKey $ai.Provider
+            if ($ai.Provider -ne 'Ollama' -and -not $key) { Show-AiSettingsDialog; $ai = Get-AiSettings; $key = Get-AiApiKey $ai.Provider; $name = $script:AiProviders[$ai.Provider].Name; if ($ai.Provider -ne 'Ollama' -and -not $key) { return } }
+            $where = if ($ai.Provider -eq 'Ollama') { "the local model on $($ai.OllamaUrl)" } else { $name }
+            $msg = "Send $($vulns.Count) vulnerability description(s) to $where ($($ai.Models.($ai.Provider))$(if ($ai.WebSearch -and $ai.Provider -ne 'Ollama') { ', with web search' }))?`n`nOnly the Tenable texts (name, CVE, synopsis, description, solution) are sent, with IP addresses and host names removed. The scripts must still be reviewed, tested and approved before anything runs."
+            if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show($msg, 'AI', 'YesNo', 'Question') -ne 'Yes') { return }
+        }
+        $script:AiSync = [hashtable]::Synchronized(@{ Done = $false; Index = 0; Total = $vulns.Count; Current = ''; Results = @{}; Errors = @{}; Mode = $Mode; Who = $(if ($Mode -eq 'AI') { Get-AiShortName $ai.Provider } else { 'Microsoft' }) })
         $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
         $script:AiPs = [powershell]::Create(); $script:AiPs.Runspace = $rs
         [void]$script:AiPs.AddScript({
-            param($CorePath, $Sync, $Vulns, $Key, $Model, $Web)
+            param($CorePath, $Sync, $Vulns, $Key, $Ai, $Paths)
             try {
                 . $CorePath
+                foreach ($k in $Paths.Keys) { Set-Variable -Scope Script -Name $k -Value $Paths[$k] }
                 foreach ($v in $Vulns) {
                     $Sync.Index++; $Sync.Current = "$($v.PluginId) $($v.Name)"
-                    try { $Sync.Results[[string]$v.PluginId] = Invoke-ClaudeVulnFix $v $Key $Model $Web } catch { $Sync.Errors[[string]$v.PluginId] = $_.Exception.Message }
+                    try { $Sync.Results[[string]$v.PluginId] = if ($Sync.Mode -eq 'MSRC') { Find-MsrcFix $v } else { Invoke-AiVulnFix $v $Ai $Key } } catch { $Sync.Errors[[string]$v.PluginId] = $_.Exception.Message }
                 }
             } finally { $Sync.Done = $true }
-        }).AddArgument((Join-Path $PSScriptRoot 'TenableCore.ps1')).AddArgument($script:AiSync).AddArgument($vulns).AddArgument($key).AddArgument($cs.Model).AddArgument([bool]$cs.WebSearch)
+        }).AddArgument((Join-Path $PSScriptRoot 'TenableCore.ps1')).AddArgument($script:AiSync).AddArgument($vulns).AddArgument($key).AddArgument($ai).AddArgument(@{ ClaudeKeyPath = $script:ClaudeKeyPath; ClaudeSettingsPath = $script:ClaudeSettingsPath; AiSettingsPath = $script:AiSettingsPath })
         $script:AiHandle = $script:AiPs.BeginInvoke()
-        $T.AskAi.Enabled = $false
+        $T.AskAi.Enabled = $false; $T.MsLookup.Enabled = $false
         $script:AiTimer.Start()
-    })
+    }
+    $T.AskAi.Add_Click({ & $script:VulnStartLookup 'AI' })
+    $T.MsLookup.Add_Click({ & $script:VulnStartLookup 'MSRC' })
     $script:AiTimer = New-Object Windows.Forms.Timer -Property @{ Interval = 500 }
     $script:AiTimer.Add_Tick({
         $T = $script:VulnDlg; $s = $script:AiSync
         try { if ($T.Lv.IsDisposed) { $script:AiTimer.Stop(); return } } catch { return }
-        if (-not $s.Done) { $T.Note.Text = "Asking Claude: $($s.Index) of $($s.Total) ($($s.Current)). This can take a minute or two each..."; $T.Note.ForeColor = [Drawing.SystemColors]::ControlText; return }
+        if (-not $s.Done) { $T.Note.Text = "Asking $($s.Who): $($s.Index) of $($s.Total) ($($s.Current))$(if ($s.Mode -eq 'AI') { '. This can take a minute or two each' })..."; $T.Note.ForeColor = [Drawing.SystemColors]::ControlText; return }
         $script:AiTimer.Stop()
         try { $script:AiPs.EndInvoke($script:AiHandle) | Out-Null; $script:AiPs.Runspace.Close(); $script:AiPs.Dispose() } catch { }
         foreach ($k in @($s.Results.Keys)) { & $script:VulnApplyAi $k $s.Results[$k] }
         & $script:VulnFillA; & $script:VulnShowA
         $err = @($s.Errors.Keys | ForEach-Object { "$_ - $($s.Errors[$_])" })
-        $T.Note.Text = "Claude answered $($s.Results.Count) of $($s.Total). Read each fix, Test detection, then Approve.$(if ($err) { "  Failed: $($err -join ' | ')" })"
+        $T.Note.Text = "$($s.Who) answered $($s.Results.Count) of $($s.Total). Read each fix, Test detection, then Approve.$(if ($err) { "  Failed: $($err -join ' | ')" })"
         $T.Note.ForeColor = if ($err) { $script:VulnColors.Red } else { $script:VulnColors.Orange }
     })
 
@@ -510,42 +567,97 @@ function Show-VulnerabilitiesDialog {
     [void]$dlg.ShowDialog((Get-OwnerForm))
 }
 
-# Claude API key, model and web search (the AI mode is optional: everything else works without it).
-function Show-ClaudeApiDialog {
-    $d = New-Dialog 'Claude API (optional AI mode)' 560 340
-    $cs = Get-ClaudeSettings
+# Short provider name for buttons: "Ask ChatGPT (API)".
+function Get-AiShortName([string]$Provider) { switch ($Provider) { 'OpenAI' { 'ChatGPT' } 'Gemini' { 'Gemini' } 'Ollama' { 'local AI' } default { 'Claude' } } }
+
+# AI settings: provider (Claude, ChatGPT, Gemini, local Ollama), its key, model and web search. All optional:
+# everything else in the window works without AI, and Copy prompt uses AI chats in the browser without any key.
+function Show-AiSettingsDialog {
+    $d = New-Dialog 'AI settings (optional)' 640 430
+    $ai = Get-AiSettings
     $add = { param($t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $d.Controls.Add($c); $c }
-    & $add Label @{ Text = 'With an API key from console.anthropic.com, "Ask Claude (API)" gets the detection and fix scripts directly, without copy and paste. Only the vulnerability texts are sent, never host names or IP addresses. The key is stored encrypted for your Windows account on this PC only.'; Location = '12,10'; Size = '520,62'; ForeColor = 'Gray' } | Out-Null
-    & $add Label @{ Text = 'API key:'; Location = '12,86'; AutoSize = $true } | Out-Null
-    $key = & $add TextBox @{ Location = '110,82'; Width = 420; UseSystemPasswordChar = $true }
-    $have = [bool](Get-ClaudeApiKey)
-    $state = & $add Label @{ Text = $(if ($have) { 'A key is saved. Leave the box empty to keep it.' } else { 'No key saved yet.' }); Location = '110,108'; Size = '420,18'; ForeColor = $(if ($have) { 'DarkGreen' } else { 'Gray' }) }
-    & $add Label @{ Text = 'Model:'; Location = '12,140'; AutoSize = $true } | Out-Null
-    $model = & $add ComboBox @{ Location = '110,136'; Width = 200; DropDownStyle = 'DropDownList' }
-    $model.Items.AddRange($script:ClaudeModels); $model.SelectedItem = $(if ($script:ClaudeModels -contains $cs.Model) { $cs.Model } else { 'claude-opus-5-5' })
-    & $add Label @{ Text = 'Opus = best fixes; Sonnet / Haiku = cheaper.'; Location = '318,136'; Size = '214,32'; ForeColor = 'Gray' } | Out-Null
-    $web = & $add CheckBox @{ Text = 'Let Claude search the web for the vendor''s official fix (recommended)'; Location = '110,168'; AutoSize = $true; Checked = [bool]$cs.WebSearch }
-    $test = & $add Button @{ Text = 'Test key'; Location = '12,214'; Size = '90,28' }
-    $remove = & $add Button @{ Text = 'Remove key'; Location = '108,214'; Size = '100,28'; Enabled = $have }
-    $ok = & $add Button @{ Text = 'Save'; Location = '352,214'; Size = '86,28'; DialogResult = 'OK' }
-    & $add Button @{ Text = 'Cancel'; Location = '444,214'; Size = '86,28'; DialogResult = 'Cancel' } | Out-Null
+    & $add Label @{ Text = 'With an API key, "Ask ... (API)" gets the detection and fix scripts directly, without copy and paste. Only the vulnerability texts are sent, never host names or IP addresses. Keys are stored encrypted for your Windows account on this PC only. Without any key, use "Copy prompt for..." (AI chat in the browser), Microsoft lookup, or a local model with Ollama.'; Location = '12,10'; Size = '600,62'; ForeColor = 'Gray' } | Out-Null
+    & $add Label @{ Text = 'AI provider:'; Location = '12,86'; AutoSize = $true } | Out-Null
+    $prov = & $add ComboBox @{ Location = '120,82'; Width = 300; DropDownStyle = 'DropDownList' }
+    foreach ($k in $script:AiProviders.Keys) { [void]$prov.Items.Add($script:AiProviders[$k].Name) }
+    $lblKey = & $add Label @{ Text = 'API key:'; Location = '12,122'; AutoSize = $true }
+    $key = & $add TextBox @{ Location = '120,118'; Width = 490; UseSystemPasswordChar = $true }
+    $state = & $add Label @{ Text = ''; Location = '120,144'; Size = '490,34' }
+    $lblUrl = & $add Label @{ Text = 'Ollama address:'; Location = '12,122'; AutoSize = $true; Visible = $false }
+    $url = & $add TextBox @{ Location = '120,118'; Width = 300; Text = $ai.OllamaUrl; Visible = $false }
+    & $add Label @{ Text = 'Model:'; Location = '12,186'; AutoSize = $true } | Out-Null
+    $model = & $add ComboBox @{ Location = '120,182'; Width = 300; DropDownStyle = 'DropDown' }
+    $refresh = & $add Button @{ Text = 'Refresh list'; Location = '428,181'; Size = '100,26' }
+    & $add Label @{ Text = 'Type a model name, or click Refresh list to get the current models from the provider.'; Location = '120,210'; Size = '490,18'; ForeColor = 'Gray' } | Out-Null
+    $web = & $add CheckBox @{ Text = 'Let the AI search the web for the vendor''s official fix (recommended)'; Location = '120,236'; AutoSize = $true; Checked = [bool]$ai.WebSearch }
+    $test = & $add Button @{ Text = 'Test'; Location = '12,290'; Size = '90,28' }
+    $remove = & $add Button @{ Text = 'Remove key'; Location = '108,290'; Size = '100,28' }
+    $site = & $add LinkLabel @{ Text = ''; Location = '218,297'; Size = '200,18' }
+    $ok = & $add Button @{ Text = 'Save'; Location = '432,290'; Size = '86,28' }
+    & $add Button @{ Text = 'Cancel'; Location = '524,290'; Size = '86,28'; DialogResult = 'Cancel' } | Out-Null
     $d.AcceptButton = $ok
-    $script:ClaudeDlg = @{ Key = $key; State = $state; Model = $model }
-    $test.Add_Click({
-        $D = $script:ClaudeDlg
-        $k = if ($D.Key.Text.Trim()) { $D.Key.Text.Trim() } else { Get-ClaudeApiKey }
-        if (-not $k) { $D.State.Text = 'Type the key first.'; return }
-        $D.State.Text = 'Testing...'; $D.State.ForeColor = [Drawing.SystemColors]::ControlText; $D.State.Refresh()
+    $keys = @($script:AiProviders.Keys)
+    $D = @{ Dlg = $d; Prov = $prov; Key = $key; State = $state; Model = $model; Url = $url; LblKey = $lblKey; LblUrl = $lblUrl; Web = $web; Remove = $remove; Site = $site; Keys = $keys
+            Models = @{}; Typed = @{}; Current = '' }
+    foreach ($k in $keys) { $D.Models[$k] = [string]$ai.Models.$k; $D.Typed[$k] = '' }
+    $script:AiDlg = $D
+    $script:AiDlgShow = {
+        $D = $script:AiDlg
+        if ($D.Current) { $D.Models[$D.Current] = $D.Model.Text.Trim(); $D.Typed[$D.Current] = $D.Key.Text }
+        $p = $D.Keys[[Math]::Max(0, $D.Prov.SelectedIndex)]; $D.Current = $p
+        $local = $p -eq 'Ollama'
+        $D.Key.Visible = -not $local; $D.LblKey.Visible = -not $local; $D.Url.Visible = $local; $D.LblUrl.Visible = $local
+        $D.Key.Text = $D.Typed[$p]
+        $D.Model.Items.Clear(); $D.Model.Items.AddRange([object[]]@($script:AiProviders[$p].Models)); $D.Model.Text = $D.Models[$p]
+        $D.Web.Enabled = -not $local
+        $have = [bool](Get-AiApiKey $p)
+        $D.Remove.Enabled = $have -and -not $local
+        $D.State.Text = if ($local) { 'No key and no internet: the model runs on this PC (or the address above). Install Ollama from ollama.com, then run: ollama pull <model>. Local models write weaker scripts: review them carefully.' }
+                        elseif ($have) { 'A key is saved. Leave the box empty to keep it.' } else { "No key saved yet. Get one at $($script:AiProviders[$p].Site)." }
+        $D.State.ForeColor = if ($have -and -not $local) { [Drawing.Color]::DarkGreen } else { [Drawing.Color]::Gray }
+        $D.Site.Text = $script:AiProviders[$p].Site
+    }
+    $prov.Add_SelectedIndexChanged({ & $script:AiDlgShow })
+    $site.Add_LinkClicked({ try { Start-Process "https://$($script:AiDlg.Site.Text)" } catch { } })
+    $script:AiDlgCollect = {
+        $D = $script:AiDlg
+        $D.Models[$D.Current] = $D.Model.Text.Trim(); $D.Typed[$D.Current] = $D.Key.Text
+        $m = [pscustomobject]@{}; foreach ($k in $D.Keys) { $m | Add-Member -NotePropertyName $k -NotePropertyValue $(if ($D.Models[$k]) { $D.Models[$k] } else { $script:AiProviders[$k].Models[0] }) }
+        [pscustomobject]@{ Provider = $D.Current; Models = $m; WebSearch = [bool]$D.Web.Checked; OllamaUrl = $(if ($D.Url.Text.Trim()) { $D.Url.Text.Trim() } else { 'http://localhost:11434' }) }
+    }
+    $refresh.Add_Click({
+        $D = $script:AiDlg; $s = & $script:AiDlgCollect; $p = $s.Provider
+        $k = if ($D.Key.Text.Trim()) { $D.Key.Text.Trim() } else { Get-AiApiKey $p }
+        if ($p -ne 'Ollama' -and -not $k) { $D.State.Text = 'Type the key first.'; return }
+        $D.State.Text = 'Getting the model list...'; $D.State.Refresh()
         try {
-            $r = Invoke-ClaudeApi ([ordered]@{ model = [string]$D.Model.SelectedItem; max_tokens = 64; output_config = @{ effort = 'low' }; messages = @(@{ role = 'user'; content = 'Reply with the word OK.' }) }) $k
-            $D.State.Text = "The key works ($($r.model))."; $D.State.ForeColor = [Drawing.Color]::DarkGreen
+            $l = @(Get-AiModelList $p $k $s)
+            if (-not $l) { throw 'The provider returned no models.' }
+            $cur = $D.Model.Text; $D.Model.Items.Clear(); $D.Model.Items.AddRange([object[]]$l); $D.Model.Text = if ($l -contains $cur) { $cur } else { $l[0] }
+            $D.State.Text = "$($l.Count) model(s) available. Pick one."; $D.State.ForeColor = [Drawing.Color]::DarkGreen
         } catch { $D.State.Text = $_.Exception.Message; $D.State.ForeColor = [Drawing.Color]::Red }
     })
-    $remove.Add_Click({ Remove-ClaudeApiKey; $script:ClaudeDlg.State.Text = 'Key removed.'; $this.Enabled = $false })
-    Set-Branding $d 'Claude API' -FooterOnly
-    if ($script:DialogProbe) { & $script:DialogProbe $d 'claudeapi'; return }
-    if ($d.ShowDialog((Get-OwnerForm)) -eq 'OK') {
-        if ($key.Text.Trim()) { Save-ClaudeApiKey $key.Text.Trim() }
-        Save-ClaudeSettings ([pscustomobject]@{ Model = [string]$model.SelectedItem; WebSearch = $web.Checked })
-    }
+    $test.Add_Click({
+        $D = $script:AiDlg; $s = & $script:AiDlgCollect; $p = $s.Provider
+        $k = if ($D.Key.Text.Trim()) { $D.Key.Text.Trim() } else { Get-AiApiKey $p }
+        if ($p -ne 'Ollama' -and -not $k) { $D.State.Text = 'Type the key first.'; return }
+        $D.State.Text = 'Testing...'; $D.State.ForeColor = [Drawing.SystemColors]::ControlText; $D.State.Refresh()
+        try { $D.State.Text = Test-AiKey $p $k $s; $D.State.ForeColor = [Drawing.Color]::DarkGreen } catch { $D.State.Text = $_.Exception.Message; $D.State.ForeColor = [Drawing.Color]::Red }
+    })
+    $remove.Add_Click({ $D = $script:AiDlg; Remove-AiApiKey $D.Current; $D.State.Text = 'Key removed.'; $this.Enabled = $false })
+    $ok.Add_Click({
+        $D = $script:AiDlg; $s = & $script:AiDlgCollect
+        try {
+            foreach ($k in $D.Keys) { if ($k -ne 'Ollama' -and ([string]$D.Typed[$k]).Trim()) { Save-AiApiKey $k ([string]$D.Typed[$k]).Trim() } }
+            Save-AiSettings $s
+            $D.Dlg.DialogResult = 'OK'; $D.Dlg.Close()
+        } catch { $D.State.Text = "Not saved: $($_.Exception.Message)"; $D.State.ForeColor = [Drawing.Color]::Red }
+    })
+    $prov.SelectedIndex = [Math]::Max(0, [array]::IndexOf($keys, [string]$ai.Provider))
+    & $script:AiDlgShow
+    Set-Branding $d 'AI settings' -FooterOnly
+    if ($script:DialogProbe) { & $script:DialogProbe $d 'aisettings'; return }
+    [void]$d.ShowDialog((Get-OwnerForm))
 }
+# Kept for the old button name: the Claude settings are now part of AI settings.
+function Show-ClaudeApiDialog { Show-AiSettingsDialog }

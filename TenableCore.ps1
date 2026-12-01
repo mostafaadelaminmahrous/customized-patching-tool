@@ -206,7 +206,117 @@ $script:VulnTemplates += @{ Key = 'sweet32'; Ids = @('42873'); Match = 'SWEET32|
 $t = New-SchannelTemplate 'RC4 off' @() @('RC4 128/128', 'RC4 64/128', 'RC4 56/128', 'RC4 40/128')
 $script:VulnTemplates += @{ Key = 'rc4'; Ids = @('65821'); Match = '\bRC4\b'; Type = 'Config hardening'; Action = 'Turn off the RC4 ciphers'
     Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix }
-Remove-Variable t
+
+# More templates (registry settings): each setting is @(Key under HKLM, Name, Value, Kind).
+# $Guard: optional code that ends the detection early (for example "not a domain controller").
+# $After: optional code run after the settings are written (for example restarting one service).
+function New-RegTemplate([string]$Title, $Settings, [bool]$Reboot, [string]$Guard = '', [string]$After = '') {
+    $want = '$want = New-Object System.Collections.ArrayList' + "`n" + (@(foreach ($s in $Settings) {
+        $v = if ($s[2] -is [string]) { "'" + ($s[2] -replace "'", "''") + "'" } else { [string]$s[2] }
+        "[void]`$want.Add(@('$($s[0])', '$($s[1])', $v, '$(if ($s.Count -gt 3) { $s[3] } else { 'DWord' })'))"
+    }) -join "`n")
+    $detect = $script:RegHelper + "`n" + $(if ($Guard) { "$Guard`n" }) + $want + "`n" + @'
+$bad = foreach ($w in $want) { $v = Get-RegValue $w[0] $w[1]; if ("$v" -ne "$($w[2])") { "$($w[1]) = '$v' (should be $($w[2]))" } }
+if ($bad) { "AFFECTED: $(@($bad) -join '; ')"; exit 1 }
+'NOT AFFECTED: all settings are in place'; exit 0
+'@
+    $fix = $script:RegHelper + "`n" + $want + "`n" + 'foreach ($w in $want) { Set-RegValue $w[0] $w[1] $w[2] $w[3] }' + "`n" + $(if ($After) { "$After`n" }) +
+        "'$($Title -replace "'", "''"): done.$(if ($Reboot) { ' A restart is needed before it takes effect.' })'`nexit $(if ($Reboot) { 3010 } else { 0 })`n"
+    @{ Detect = $detect; Fix = $fix; Reboot = $Reboot }
+}
+$lsa = 'SYSTEM\CurrentControlSet\Control\Lsa'
+$rdp = 'SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
+$net4 = 'SOFTWARE\Microsoft\.NETFramework\v4.0.30319'; $net4w = 'SOFTWARE\Wow6432Node\Microsoft\.NETFramework\v4.0.30319'
+$net2 = 'SOFTWARE\Microsoft\.NETFramework\v2.0.50727'; $net2w = 'SOFTWARE\Wow6432Node\Microsoft\.NETFramework\v2.0.50727'
+$dcGuard = "if (-not (Get-Service NTDS -ErrorAction SilentlyContinue)) { 'NOT AFFECTED: not a domain controller'; exit 0 }"
+$dnsGuard = "if (-not (Get-Service DNS -ErrorAction SilentlyContinue)) { 'NOT AFFECTED: no DNS Server role'; exit 0 }"
+foreach ($d in @(
+    @{ Key = 'llmnr'; Ids = @(); Match = 'LLMNR|Link-Local Multicast'; Type = 'Config hardening'; Action = 'Turn off LLMNR (multicast name resolution)'; Reboot = $false
+       Note = 'Names are then resolved by DNS only. A Group Policy that sets this wins.'
+       Set = @(, @('SOFTWARE\Policies\Microsoft\Windows NT\DNSClient', 'EnableMulticast', 0)) }
+    @{ Key = 'wdigest'; Ids = @(); Match = 'WDigest'; Type = 'Config hardening'; Action = 'Stop WDigest from keeping passwords in memory'; Reboot = $false
+       Note = 'Takes effect at the next sign-in.'
+       Set = @(, @('SYSTEM\CurrentControlSet\Control\SecurityProviders\WDigest', 'UseLogonCredential', 0)) }
+    @{ Key = 'ntlmv1'; Ids = @(); Match = 'NTLMv1|NTLM version 1|LM Hash|LAN Manager|LmCompatibilityLevel'; Type = 'Config hardening'; Action = 'Allow NTLMv2 only (no LM or NTLMv1)'; Reboot = $true
+       Note = 'Very old clients or appliances that only speak LM or NTLMv1 can no longer sign in. Test on the pilot first.'
+       Set = @(@($lsa, 'LmCompatibilityLevel', 5), @($lsa, 'NoLMHash', 1)) }
+    @{ Key = 'null-session'; Ids = @('26920'); Match = 'NULL Session|Null Session|Anonymous (SID|Enumeration|Access)|RestrictAnonymous'; Type = 'Config hardening'; Action = 'Block anonymous (null session) access'; Reboot = $true
+       Note = 'Very old systems that list shares or users anonymously stop working.'
+       Set = @(@($lsa, 'RestrictAnonymous', 1), @($lsa, 'RestrictAnonymousSAM', 1), @($lsa, 'EveryoneIncludesAnonymous', 0), @('SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', 'RestrictNullSessAccess', 1)) }
+    @{ Key = 'spectre'; Ids = @('132101'); Match = 'Speculative Execution|Spectre|Meltdown|CVE-2017-5715|CVE-2017-5754|CVE-2018-3639'; Type = 'Config hardening'; Action = 'Turn on the CPU side-channel mitigations (Spectre / Meltdown)'; Reboot = $true
+       Note = 'Microsoft guidance KB4072698 (values for Intel CPUs). Costs some CPU performance. AMD/ARM servers and Hyper-V hosts need other values: check the KB before approving.'
+       Set = @(@('SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management', 'FeatureSettingsOverride', 72), @('SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management', 'FeatureSettingsOverrideMask', 3)) }
+    @{ Key = 'printnightmare'; Ids = @(); Match = 'PrintNightmare|Point and Print|Print Spooler|CVE-2021-34527|CVE-2021-1675'; Type = 'Config hardening'; Action = 'Only administrators can install printer drivers (Point and Print)'; Reboot = $false
+       Note = 'Microsoft guidance KB5005652. On servers that never print, also consider turning off the Print Spooler service.'
+       Set = @(@('SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint', 'RestrictDriverInstallationToAdministrators', 1), @('SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint', 'NoWarningNoElevationOnInstall', 0), @('SOFTWARE\Policies\Microsoft\Windows NT\Printers\PointAndPrint', 'UpdatePromptSettings', 0)) }
+    @{ Key = 'rdp-nla'; Ids = @('58453'); Match = 'Network Level Authentication'; Type = 'Config hardening'; Action = 'Require Network Level Authentication for Remote Desktop'; Reboot = $false
+       Note = 'All current Windows clients support NLA.'
+       Set = @(, @($rdp, 'UserAuthentication', 1)) }
+    @{ Key = 'rdp-encryption'; Ids = @('57690', '30218', '18405'); Match = 'Terminal Services Encryption Level|Remote Desktop Protocol Server Man-in-the-Middle|RDP.*(Weak|Medium|Low).*Encryption'; Type = 'Config hardening'; Action = 'Remote Desktop: high encryption over TLS'; Reboot = $false
+       Note = 'RDP then uses TLS with the server''s certificate (self-signed unless you deploy one). New sessions only.'
+       Set = @(@($rdp, 'MinEncryptionLevel', 3), @($rdp, 'SecurityLayer', 2)) }
+    @{ Key = 'dh-weak'; Ids = @('106459', '83875'); Match = 'Diffie-Hellman|Logjam'; Type = 'Config hardening'; Action = 'Diffie-Hellman keys of at least 2048 bits (SCHANNEL)'; Reboot = $true
+       Note = 'Very old clients that only support small DH keys stop connecting.'
+       Set = @(@('SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\KeyExchangeAlgorithms\Diffie-Hellman', 'ServerMinKeyBitLength', 2048), @('SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\KeyExchangeAlgorithms\Diffie-Hellman', 'ClientMinKeyBitLength', 2048)) }
+    @{ Key = 'dotnet-tls'; Ids = @(); Match = 'SchUseStrongCrypto|\.NET.*(TLS|SSL|Strong Crypto)|SystemDefaultTlsVersions'; Type = 'Config hardening'; Action = '.NET Framework: strong crypto and the system TLS versions'; Reboot = $true
+       Note = '.NET applications then use TLS 1.2+ like Windows. Restart the applications (or the server).'
+       Set = @(@($net4, 'SchUseStrongCrypto', 1), @($net4, 'SystemDefaultTlsVersions', 1), @($net4w, 'SchUseStrongCrypto', 1), @($net4w, 'SystemDefaultTlsVersions', 1),
+               @($net2, 'SchUseStrongCrypto', 1), @($net2, 'SystemDefaultTlsVersions', 1), @($net2w, 'SchUseStrongCrypto', 1), @($net2w, 'SystemDefaultTlsVersions', 1)) }
+    @{ Key = 'autorun'; Ids = @(); Match = 'Autorun|AutoPlay'; Type = 'Config hardening'; Action = 'Turn off AutoRun and AutoPlay for all drives'; Reboot = $false; Note = ''
+       Set = @(@('SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer', 'NoDriveTypeAutoRun', 255), @('SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer', 'NoAutorun', 1)) }
+    @{ Key = 'winrm'; Ids = @(); Match = 'WinRM|Windows Remote Management'; Type = 'Config hardening'; Action = 'WinRM: no unencrypted traffic and no Basic authentication'; Reboot = $false
+       Note = 'Tools that connect to WinRM with Basic authentication or plain HTTP without Kerberos/NTLM stop working.'
+       Set = @(@('SOFTWARE\Policies\Microsoft\Windows\WinRM\Service', 'AllowUnencryptedTraffic', 0), @('SOFTWARE\Policies\Microsoft\Windows\WinRM\Service', 'AllowBasic', 0))
+       After = "try { Restart-Service WinRM -Force -ErrorAction Stop; 'WinRM service restarted.' } catch { 'WinRM service not restarted: ' + `$_.Exception.Message }" }
+    @{ Key = 'sigred'; Ids = @(); Match = 'SIGRed|CVE-2020-1350'; Type = 'Config hardening'; Action = 'DNS Server: SIGRed workaround (TcpReceivePacketSize)'; Reboot = $false
+       Note = 'Microsoft workaround KB4569509. The real fix is the July 2020 (or newer) cumulative update.'; Guard = $dnsGuard
+       Set = @(, @('SYSTEM\CurrentControlSet\Services\DNS\Parameters', 'TcpReceivePacketSize', 65280))
+       After = "try { Restart-Service DNS -Force -ErrorAction Stop; 'DNS Server service restarted.' } catch { 'DNS Server service not restarted: ' + `$_.Exception.Message }" }
+    @{ Key = 'smbghost'; Ids = @('134428'); Match = 'SMBGhost|CVE-2020-0796|SMBv3 Compression'; Type = 'Config hardening'; Action = 'SMBv3: turn off compression (SMBGhost workaround)'; Reboot = $false
+       Note = 'Microsoft workaround ADV200005. The real fix is the March 2020 (or newer) cumulative update.'
+       Set = @(, @('SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', 'DisableCompression', 1)) }
+    @{ Key = 'ldap-signing'; Ids = @(); Match = 'LDAP Signing|LDAP Channel Binding|LDAP.*(signing|binding)'; Type = 'Config hardening'; Action = 'Domain controller: require LDAP signing and channel binding when supported'; Reboot = $false
+       Note = 'Domain controllers only. Applications that use simple LDAP binds without TLS stop working: check event 2889 on the DCs first.'; Guard = $dcGuard
+       Set = @(@('SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LDAPServerIntegrity', 2), @('SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LdapEnforceChannelBinding', 1)) }
+)) {
+    $t = New-RegTemplate $d.Action $d.Set $d.Reboot ([string]$d.Guard) ([string]$d.After)
+    $script:VulnTemplates += @{ Key = $d.Key; Ids = $d.Ids; Match = $d.Match; Type = $d.Type; Action = $d.Action; Reboot = $d.Reboot; Note = $d.Note; Detect = $t.Detect; Fix = $t.Fix }
+}
+$t = New-SchannelTemplate 'Weak ciphers off' @() @('NULL', 'DES 56/56', 'RC2 40/128', 'RC2 56/128', 'RC2 128/128')
+$script:VulnTemplates += @{ Key = 'weak-ciphers'; Ids = @('26928'); Match = 'NULL Cipher|Weak Cipher Suites|EXPORT Cipher|Low Strength Cipher|Anonymous Cipher'; Type = 'Config hardening'; Action = 'Turn off the NULL, DES and RC2 ciphers (SCHANNEL)'
+    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix }
+$script:VulnTemplates += @{ Key = 'powershell-v2'; Ids = @(); Match = 'PowerShell (2\.0|v2|Version 2)'; Type = 'Config hardening'; Action = 'Remove Windows PowerShell 2.0'; Reboot = $true
+    Note = 'Old scripts that start powershell.exe -Version 2 stop working (rare).'
+    Detect = @'
+$on = @(foreach ($n in 'MicrosoftWindowsPowerShellV2Root', 'MicrosoftWindowsPowerShellV2') { try { $f = Get-WindowsOptionalFeature -Online -FeatureName $n -ErrorAction Stop; if ($f.State -eq 'Enabled') { $n } } catch { } })
+if ($on) { "AFFECTED: $($on -join ', ') enabled"; exit 1 }
+'NOT AFFECTED: PowerShell 2.0 is not installed'; exit 0
+'@
+    Fix = @'
+foreach ($n in 'MicrosoftWindowsPowerShellV2', 'MicrosoftWindowsPowerShellV2Root') {
+    try { $f = Get-WindowsOptionalFeature -Online -FeatureName $n -ErrorAction Stop; if ($f.State -eq 'Enabled') { Disable-WindowsOptionalFeature -Online -FeatureName $n -NoRestart -ErrorAction Stop | Out-Null; "$n turned off." } } catch { "$($n): $($_.Exception.Message)" }
+}
+'PowerShell 2.0 removed. A restart may be needed.'
+exit 3010
+'@ }
+$script:VulnTemplates += @{ Key = 'netbios'; Ids = @(); Match = 'NetBIOS over TCP|NetBIOS Name Service|NBT-NS'; Type = 'Disable protocol'; Action = 'Turn off NetBIOS over TCP/IP on all network adapters'; Reboot = $true
+    Note = 'Old programs that find computers by NetBIOS name only (no DNS) stop finding this server.'
+    Detect = @'
+$bad = foreach ($i in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction SilentlyContinue) {
+    if ((Get-ItemProperty -LiteralPath $i.PSPath -Name NetbiosOptions -ErrorAction SilentlyContinue).NetbiosOptions -ne 2) { $i.PSChildName }
+}
+if ($bad) { "AFFECTED: NetBIOS on for $(@($bad).Count) adapter(s)"; exit 1 }
+'NOT AFFECTED: NetBIOS over TCP/IP is off'; exit 0
+'@
+    Fix = @'
+$n = 0
+foreach ($i in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction SilentlyContinue) {
+    Set-ItemProperty -LiteralPath $i.PSPath -Name NetbiosOptions -Value 2 -Type DWord; $n++
+}
+"NetBIOS over TCP/IP turned off on $n adapter(s). A restart makes sure it applies everywhere."
+exit 3010
+'@ }
+Remove-Variable t, d, lsa, rdp, net4, net4w, net2, net2w, dcGuard, dnsGuard
 
 # Detection for "<application> older than <version>" from Programs and Features (32 and 64 bit).
 function New-AppVersionDetect([string]$Pattern, [string]$Version) {
@@ -248,6 +358,16 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
     $fix = [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Manual'; Action = ''; Detect = ''; Fix = ''; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
         Reboot = $false; Note = ''; Confidence = 'Needs review'; Source = 'Built-in'; Sources = $sources }
 
+    # 0. Your own fix library (fix-library folder): saved or imported fixes win over the built-in ones.
+    $own = @(Get-VulnLibrary)
+    $lib = @($own | Where-Object { @($_.Ids) -contains [string]$Vuln.PluginId })[0]
+    if (-not $lib) { $lib = @($own | Where-Object { $_.Match -and $Vuln.Name -match $_.Match })[0] }
+    if ($lib) {
+        $fix.Type = [string]$lib.Type; $fix.Action = [string]$lib.Action; $fix.Detect = [string]$lib.Detect; $fix.Fix = [string]$lib.Fix; $fix.Kbs = @($lib.Kbs | Where-Object { $_ })
+        $fix.Reboot = [bool]$lib.Reboot; $fix.Note = [string]$lib.Note; $fix.Confidence = 'High'; $fix.Source = 'Your fix library'
+        & $src $true "Your fix library: $($lib.Key)" "$($lib.Action)$(if ($lib.SavedBy) { " (saved by $($lib.SavedBy) $($lib.Saved))" })"
+        return $fix
+    }
     # 1. A template from the library (by plugin ID first, then by name).
     $tpl = @($script:VulnTemplates | Where-Object { $_.Ids -contains [string]$Vuln.PluginId })[0]
     if (-not $tpl) { $tpl = @($script:VulnTemplates | Where-Object { $Vuln.Name -match $_.Match })[0] }
@@ -303,7 +423,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
         return $fix
     }
     & $src $false 'Fix templates' 'No template matches this vulnerability'
-    $fix.Action = 'Read the Tenable solution, or use Copy prompt to ask Claude'
+    $fix.Action = 'Try Microsoft lookup (CVE), Copy prompt for an AI chat in your browser, or Ask AI'
     $fix
 }
 
@@ -734,4 +854,325 @@ function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-o
     if ($notes.Length -gt 1200) { $notes = $notes.Substring(0, 1200) + ' ...' }
     [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = 'Run the fix script from Claude (application in SCCM)'; Detect = $p.Detect; Fix = $p.Fix; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
         Reboot = ($p.Fix -match 'exit\s+3010'); Note = ($notes -replace '\s+', ' '); Confidence = 'Needs review'; Source = 'Claude (API)'; Sources = @($sources) }
+}
+
+# ---------------------------------------------------------------- stage 1: your own fix library (no API)
+# fix-library\*.json in the tool folder: one fix per file, saved from an approved fix or imported from a colleague.
+# Find-VulnFix checks it first. Imported fixes still need Approve like every other fix.
+$script:VulnLibraryPath = Join-Path $PSScriptRoot 'fix-library'
+$script:VulnLibraryCache = $null; $script:VulnLibraryStamp = ''
+function Get-VulnLibrary {
+    if (-not (Test-Path -LiteralPath $script:VulnLibraryPath)) { return @() }
+    $files = @(Get-ChildItem -LiteralPath $script:VulnLibraryPath -Filter '*.json' -File -ErrorAction SilentlyContinue)
+    $stamp = "$script:VulnLibraryPath|" + (@($files | ForEach-Object { "$($_.Name):$($_.LastWriteTimeUtc.Ticks)" }) -join ';')
+    if ($stamp -eq $script:VulnLibraryStamp -and $null -ne $script:VulnLibraryCache) { return $script:VulnLibraryCache }
+    $list = foreach ($f in $files) {
+        try { $j = Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json; if ($j.Key -and ($j.Detect -or $j.Kbs)) { $j | Add-Member -NotePropertyName File -NotePropertyValue $f.FullName -Force; $j } } catch { }
+    }
+    $script:VulnLibraryCache = @($list); $script:VulnLibraryStamp = $stamp
+    $script:VulnLibraryCache
+}
+function ConvertTo-VulnLibraryEntry($Fix, $Vuln) {
+    $id = [string]$(if ($Vuln) { $Vuln.PluginId } else { $Fix.PluginId })
+    $name = if ($Vuln) { [string]$Vuln.Name } else { '' }
+    [pscustomobject][ordered]@{ Key = "plugin-$id"; Ids = @($id); Match = ''; Name = $name; Type = [string]$Fix.Type; Action = [string]$Fix.Action
+        Detect = [string]$Fix.Detect; Fix = [string]$Fix.Fix; Kbs = @($Fix.Kbs | Where-Object { $_ }); Reboot = [bool]$Fix.Reboot; Note = [string]$Fix.Note
+        Origin = [string]$Fix.Source; SavedBy = "$env:USERDOMAIN\$env:USERNAME"; Saved = (Get-Date).ToString('yyyy-MM-dd HH:mm') }
+}
+# Saves one fix (normally an approved one) to the library. App upgrades are not saved: they depend on what is in SCCM.
+function Save-VulnLibraryEntry($Fix, $Vuln) {
+    if ($Fix.Type -eq 'App upgrade') { throw 'Application upgrades are found automatically from the downloaded versions; they are not saved to the library.' }
+    if ($Fix.Type -eq 'Windows update') { if (-not @($Fix.Kbs).Count) { throw 'This fix has no KB number.' } }
+    elseif (-not ([string]$Fix.Detect).Trim() -or -not ([string]$Fix.Fix).Trim()) { throw 'Only a fix with both a detection script and a fix script can be saved.' }
+    $e = ConvertTo-VulnLibraryEntry $Fix $Vuln
+    foreach ($s in @($e.Detect, $e.Fix)) { if ($s) { $p = @(Test-VulnScript $s); if ($p) { throw "Not saved: $($p -join ' ')" } } }
+    New-Item -ItemType Directory -Force -Path $script:VulnLibraryPath | Out-Null
+    $file = Join-Path $script:VulnLibraryPath ("$($e.Key).json")
+    $e | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
+    $script:VulnLibraryStamp = ''
+    $file
+}
+# One file to share: every library entry plus the approved script/update fixes in vulnerabilities.json.
+function Export-VulnLibrary([string]$Path, [hashtable]$State = @{}) {
+    $all = [ordered]@{}
+    foreach ($e in @(Get-VulnLibrary)) { $x = $e.PSObject.Copy(); $x.PSObject.Properties.Remove('File'); $all[[string]$e.Key] = $x }
+    foreach ($k in @($State.Keys)) {
+        $s = $State[$k]
+        if ($s.Status -ne 'Approved' -or -not $s.Fix -or $s.Fix.Type -eq 'App upgrade') { continue }
+        if ($s.Fix.Type -ne 'Windows update' -and -not ([string]$s.Fix.Fix).Trim()) { continue }
+        $e = ConvertTo-VulnLibraryEntry $s.Fix ([pscustomobject]@{ PluginId = $k; Name = $s.Name })
+        if (-not $all.Contains($e.Key)) { $all[$e.Key] = $e }
+    }
+    [pscustomobject]@{ Format = 'CustomizedPatchingTool-FixLibrary/1'; Exported = (Get-Date).ToString('yyyy-MM-dd HH:mm'); By = "$env:USERDOMAIN\$env:USERNAME"; Fixes = @($all.Values) } |
+        ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $Path -Encoding UTF8
+    $all.Count
+}
+# Imports a shared library file. Every script is checked (syntax and blocked commands); bad ones are skipped.
+function Import-VulnLibrary([string]$Path) {
+    $j = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    if ([string]$j.Format -notlike 'CustomizedPatchingTool-FixLibrary/*') { throw 'This is not a fix library file exported by the Customized Patching Tool.' }
+    New-Item -ItemType Directory -Force -Path $script:VulnLibraryPath | Out-Null
+    $ok = 0; $skipped = New-Object System.Collections.Generic.List[string]
+    foreach ($e in @($j.Fixes)) {
+        $key = ([string]$e.Key) -replace '[^\w\-\.]', '_'
+        if (-not $key) { continue }
+        $p = @(foreach ($s in @($e.Detect, $e.Fix)) { if ($s) { Test-VulnScript $s } })
+        if (-not $e.Detect -and -not @($e.Kbs).Count) { $p += 'no detection script' }
+        if ($p) { $skipped.Add("$($key): $($p -join ' ')"); continue }
+        $e.Key = $key
+        $e | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $script:VulnLibraryPath "$key.json") -Encoding UTF8
+        $ok++
+    }
+    $script:VulnLibraryStamp = ''
+    [pscustomobject]@{ Imported = $ok; Skipped = @($skipped) }
+}
+
+# ---------------------------------------------------------------- stage 1: Microsoft lookup by CVE (internet, no key)
+# api.msrc.microsoft.com (public, no account): which updates fix the CVEs of the vulnerability, and the fixed OS builds.
+$script:MsrcDocs = @{}
+function Get-MsrcDoc([string]$Id) {
+    if (-not $script:MsrcDocs.ContainsKey($Id)) { $script:MsrcDocs[$Id] = Invoke-RestMethod -Uri "https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/$Id" -Headers @{ Accept = 'application/json' } -UseBasicParsing -TimeoutSec 120 }
+    $script:MsrcDocs[$Id]
+}
+function Find-MsrcFix($Vuln) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch { }
+    $cves = @([regex]::Matches("$($Vuln.CveText) $($Vuln.Name)", '(?i)CVE-\d{4}-\d{4,7}') | ForEach-Object { $_.Value.ToUpper() } | Select-Object -Unique | Select-Object -First 15)
+    if (-not $cves) { throw 'This vulnerability lists no CVE, so Microsoft cannot be asked. Use Copy prompt or Ask AI.' }
+    $kbs = [ordered]@{}; $builds = New-Object System.Collections.Generic.HashSet[string]; $found = @(); $notMs = @()
+    foreach ($cve in $cves) {
+        $u = $null
+        try { $u = Invoke-RestMethod -Uri "https://api.msrc.microsoft.com/cvrf/v3.0/updates('$cve')" -Headers @{ Accept = 'application/json' } -UseBasicParsing -TimeoutSec 60 }
+        catch {
+            $err = $_; $code = 0
+            try { $code = [int]$err.Exception.Response.StatusCode } catch { }
+            if ($code -eq 404) { $notMs += $cve; continue }
+            throw "api.msrc.microsoft.com could not be reached ($($err.Exception.Message)). The PC needs internet access to that site."
+        }
+        if (-not @($u.value).Count) { $notMs += $cve; continue }
+        foreach ($doc in @($u.value | ForEach-Object { [string]$_.ID } | Where-Object { $_ } | Select-Object -Unique)) {
+            $d = Get-MsrcDoc $doc
+            $names = @{}; foreach ($p in @($d.ProductTree.FullProductName)) { $names[[string]$p.ProductID] = [string]$p.Value }
+            foreach ($v in @($d.Vulnerability | Where-Object { [string]$_.CVE -eq $cve })) {
+                $found += $cve
+                foreach ($r in @($v.Remediations | Where-Object { $_.Type -eq 2 })) {
+                    $kb = [string]$r.Description.Value
+                    if ($kb -notmatch '^\d{6,8}$') { continue }
+                    $prods = @(@($r.ProductID) | ForEach-Object { $names[[string]$_] } | Where-Object { $_ })
+                    if (-not $kbs.Contains($kb)) { $kbs[$kb] = New-Object System.Collections.Generic.HashSet[string] }
+                    foreach ($p in $prods) { [void]$kbs[$kb].Add($p) }
+                    if ($r.FixedBuild -and [string]$r.FixedBuild -match '^10\.0\.\d+\.\d+$' -and ($prods -match 'Windows')) { [void]$builds.Add([string]$r.FixedBuild) }
+                }
+            }
+        }
+    }
+    if (-not $kbs.Count) {
+        $why = if ($notMs -and -not $found) { "Microsoft does not know $($notMs -join ', '): this is not a Microsoft product. Use Copy prompt or Ask AI." } else { 'Microsoft lists no update (KB) for these CVEs.' }
+        throw $why
+    }
+    # Server and client Windows first; keep the list short enough for one update group.
+    $ordered = @($kbs.Keys | Sort-Object { if (@($kbs[$_]) -match 'Windows Server') { 0 } elseif (@($kbs[$_]) -match 'Windows') { 1 } else { 2 } })
+    $list = @($ordered | Select-Object -First 40)
+    $sources = New-Object System.Collections.ArrayList
+    [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Microsoft (MSRC)'; Detail = "$(@($found | Select-Object -Unique).Count) of $($cves.Count) CVE(s) found: $(@($found | Select-Object -Unique) -join ', ')" })
+    foreach ($k in @($list | Select-Object -First 8)) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = "KB$k"; Detail = ((@($kbs[$k]) | Select-Object -First 3) -join '; ') + $(if (@($kbs[$k]).Count -gt 3) { " and $(@($kbs[$k]).Count - 3) more" }) }) }
+    if ($list.Count -gt 8) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'More'; Detail = "$($list.Count - 8) more KBs" }) }
+    if ($notMs) { [void]$sources.Add([pscustomobject]@{ Ok = $false; Source = 'Not Microsoft'; Detail = ($notMs -join ', ') }) }
+    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Windows update'; Action = "Install the Microsoft update for this CVE ($(@($list | Select-Object -First 4 | ForEach-Object { "KB$_" }) -join ', ')$(if ($list.Count -gt 4) { ', ...' }))"
+        Detect = (New-MsrcDetect @($list) @($builds)); Fix = ''; Kbs = @($list); App = ''; AppPattern = ''; FixedVersion = ''; Reboot = $true
+        Note = 'SCCM deploys the KBs as a software update group; each server installs only the one for its Windows version. A newer cumulative update also contains the fix.'
+        Confidence = 'High'; Source = 'Microsoft (MSRC)'; Sources = @($sources) }
+}
+# Detection: Windows build (with UBR) at least the fixed build for this OS; otherwise one of the KBs installed.
+function New-MsrcDetect([string[]]$Kbs, [string[]]$Builds) {
+    $kbList = ($Kbs | ForEach-Object { "'KB$_'" }) -join ', '
+    $bList = ($Builds | Sort-Object -Unique | ForEach-Object { "'$_'" }) -join ', '
+    @"
+# Affected when this Windows build is older than the build that has the fix (from Microsoft's security data),
+# or, for other products, when none of the updates is installed.
+`$fixed = @($bList)
+`$kbs = @($kbList)
+`$cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+`$build = "10.0.`$(`$cv.CurrentBuildNumber).`$(`$cv.UBR)"
+`$same = @(`$fixed | Where-Object { `$_ -like "10.0.`$(`$cv.CurrentBuildNumber).*" })
+if (`$same) {
+    `$need = @(`$same | Sort-Object { [version]`$_ } | Select-Object -First 1)[0]
+    if ([version]`$build -ge [version]`$need) { "NOT AFFECTED: build `$build (fixed in `$need)"; exit 0 }
+    "AFFECTED: build `$build is older than `$need"; exit 1
+}
+`$have = @(Get-HotFix -ErrorAction SilentlyContinue | Where-Object { `$kbs -contains `$_.HotFixID })
+if (`$have) { "NOT AFFECTED: `$(`$have.HotFixID -join ', ') installed"; exit 0 }
+if (`$fixed -and -not (`$kbs.Count)) { "NOT AFFECTED: no fix listed for build `$build"; exit 0 }
+"AFFECTED: none of `$(`$kbs.Count) update(s) installed (build `$build)"; exit 1
+"@
+}
+
+# ---------------------------------------------------------------- stage 1, AI: several providers (all optional)
+# Claude (Anthropic), ChatGPT (OpenAI), Gemini (Google) with an API key, or a local model with Ollama (no key, no internet).
+# Keys are stored per Windows user with DPAPI, like the Claude key. Model names can be typed, or listed from the provider.
+$script:AiProviders = [ordered]@{
+    Claude = @{ Name = 'Claude (Anthropic)'; Short = 'Claude'; Models = @('claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'); Env = 'ANTHROPIC_API_KEY'; Site = 'console.anthropic.com'; Chat = 'https://claude.ai/new' }
+    OpenAI = @{ Name = 'ChatGPT (OpenAI)'; Short = 'ChatGPT'; Models = @('gpt-6.2-astra', 'gpt-6.2-sol'); Env = 'OPENAI_API_KEY'; Site = 'platform.openai.com'; Chat = 'https://chatgpt.com/' }
+    Gemini = @{ Name = 'Gemini (Google)'; Short = 'Gemini'; Models = @('gemini-4-hydrogen', 'gemini-3.8-flash'); Env = 'GEMINI_API_KEY'; Site = 'aistudio.google.com'; Chat = 'https://gemini.google.com/app' }
+    Ollama = @{ Name = 'Local AI on this PC (Ollama, no key)'; Short = 'Local AI (Ollama)'; Models = @('llama3.1', 'qwen2.5-coder'); Env = ''; Site = 'ollama.com'; Chat = '' }
+}
+# Browser chats for Copy prompt (no API, no key): the prompt is copied, the site opens, the answer is pasted back.
+$script:AiChatSites = [ordered]@{ 'ChatGPT' = 'https://chatgpt.com/'; 'Gemini' = 'https://gemini.google.com/app'; 'Claude' = 'https://claude.ai/new'; 'Microsoft Copilot' = 'https://copilot.microsoft.com/' }
+$script:AiSettingsPath = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'CustomizedPatchingTool\ai-settings.json'
+function Get-AiKeyPath([string]$Provider) {
+    if ($Provider -eq 'Claude') { return $script:ClaudeKeyPath }
+    Join-Path (Split-Path $script:ClaudeKeyPath) ("$($Provider.ToLower())-api.key")
+}
+function Save-AiApiKey([string]$Provider, [string]$Key) {
+    $p = Get-AiKeyPath $Provider
+    New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+    ConvertTo-SecureString $Key.Trim() -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $p -Encoding ASCII
+}
+function Get-AiApiKey([string]$Provider) {
+    if ($Provider -eq 'Ollama') { return '' }
+    $p = Get-AiKeyPath $Provider
+    if (Test-Path -LiteralPath $p) {
+        try { $s = (Get-Content -LiteralPath $p -Raw).Trim() | ConvertTo-SecureString; return [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) } catch { }
+    }
+    $e = $script:AiProviders[$Provider].Env
+    if ($e) { $v = [Environment]::GetEnvironmentVariable($e); if ($v) { return $v } }
+    ''
+}
+function Remove-AiApiKey([string]$Provider) { Remove-Item -LiteralPath (Get-AiKeyPath $Provider) -Force -ErrorAction SilentlyContinue }
+function Get-AiSettings {
+    $cs = Get-ClaudeSettings
+    $s = [pscustomobject]@{ Provider = 'Claude'; Models = [pscustomobject]@{ Claude = $cs.Model; OpenAI = $script:AiProviders.OpenAI.Models[0]; Gemini = $script:AiProviders.Gemini.Models[0]; Ollama = $script:AiProviders.Ollama.Models[0] }
+        WebSearch = [bool]$cs.WebSearch; OllamaUrl = 'http://localhost:11434' }
+    if (Test-Path -LiteralPath $script:AiSettingsPath) {
+        try {
+            $j = Get-Content -LiteralPath $script:AiSettingsPath -Raw | ConvertFrom-Json
+            if ($script:AiProviders.Contains([string]$j.Provider)) { $s.Provider = [string]$j.Provider }
+            foreach ($k in $script:AiProviders.Keys) { if ($j.Models.$k) { $s.Models.$k = [string]$j.Models.$k } }
+            if ($null -ne $j.WebSearch) { $s.WebSearch = [bool]$j.WebSearch }
+            if ($j.OllamaUrl) { $s.OllamaUrl = [string]$j.OllamaUrl }
+        } catch { }
+    }
+    $s
+}
+function Save-AiSettings($Settings) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $script:AiSettingsPath) | Out-Null
+    $Settings | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:AiSettingsPath -Encoding UTF8
+    Save-ClaudeSettings ([pscustomobject]@{ Model = [string]$Settings.Models.Claude; WebSearch = [bool]$Settings.WebSearch })   # the Claude-only settings stay in step
+}
+# One HTTPS call to any provider. Returns the parsed JSON; throws a readable error.
+function Invoke-AiHttp([string]$Provider, [string]$Uri, [hashtable]$Headers, $Body, [string]$Method = 'Post', [int]$TimeoutSec = 600) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch { }
+    $p = @{ Uri = $Uri; Method = $Method; Headers = $Headers; UseBasicParsing = $true; TimeoutSec = $TimeoutSec }
+    if ($null -ne $Body) { $p.ContentType = 'application/json'; $p.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 30 -Compress)) }
+    $name = $script:AiProviders[$Provider].Name; $hostName = ([Uri]$Uri).Host
+    try {
+        $r = Invoke-WebRequest @p
+        return ([Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) | ConvertFrom-Json)
+    } catch [System.Net.WebException] {
+        $code = 0; $msg = $_.Exception.Message
+        $resp = $_.Exception.Response
+        if ($resp) {
+            $code = [int]$resp.StatusCode
+            try { $sr = New-Object IO.StreamReader($resp.GetResponseStream()); $t = $sr.ReadToEnd(); $e = $t | ConvertFrom-Json; if ($e.error.message) { $msg = [string]$e.error.message } elseif ($e.error) { $msg = [string]$e.error } } catch { }
+        }
+        $why = switch ($code) {
+            400 { "$name did not accept the request. If the model name is wrong, click Refresh list in AI settings." }
+            401 { "The $name API key is not valid. Set it again in AI settings." }
+            403 { "The $name API key has no access to this model or feature." }
+            404 { "The model was not found at $name. Click Refresh list in AI settings and pick one." }
+            407 { "The company proxy needs a login and refused the request to $hostName." }
+            413 { 'The vulnerability text is too long for one request.' }
+            429 { "The $name rate limit or quota was reached. Wait a minute, or check the account's billing." }
+            { $_ -ge 500 } { "$name is busy or unavailable. Try again in a few minutes." }
+            0 { if ($Provider -eq 'Ollama') { "Ollama is not running at $Uri. Install it from ollama.com, run 'ollama pull <model>', and try again." } else { "This PC could not reach $hostName (no internet, proxy or firewall)." } }
+            default { "$name returned HTTP $code." }
+        }
+        throw "$why ($msg)"
+    }
+}
+# Model names offered by the provider (for the list in AI settings).
+function Get-AiModelList([string]$Provider, [string]$ApiKey, $Settings) {
+    switch ($Provider) {
+        'Claude' { $r = Invoke-AiHttp $Provider 'https://api.anthropic.com/v1/models?limit=100' @{ 'x-api-key' = $ApiKey; 'anthropic-version' = '2026-10-21' } $null 'Get' 60; @($r.data | ForEach-Object { [string]$_.id }) }
+        'OpenAI' { $r = Invoke-AiHttp $Provider 'https://api.openai.com/v1/models' @{ Authorization = "Bearer $ApiKey" } $null 'Get' 60; @($r.data | ForEach-Object { [string]$_.id } | Where-Object { $_ -match '^(gpt|o\d|chatgpt)' -and $_ -notmatch 'audio|realtime|image|tts|transcribe|embedding|search-preview' } | Sort-Object -Descending) }
+        'Gemini' { $r = Invoke-AiHttp $Provider 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200' @{ 'x-goog-api-key' = $ApiKey } $null 'Get' 60
+                   @($r.models | Where-Object { @($_.supportedGenerationMethods) -contains 'generateContent' } | ForEach-Object { ([string]$_.name) -replace '^models/', '' } | Where-Object { $_ -match '^gemini' } | Sort-Object -Descending) }
+        'Ollama' { $r = Invoke-AiHttp $Provider "$($Settings.OllamaUrl.TrimEnd('/'))/api/tags" @{} $null 'Get' 20; @($r.models | ForEach-Object { [string]$_.name }) }
+    }
+}
+$script:AiSystemPrompt = 'You write Windows PowerShell 5.1 scripts for server administrators. Follow the vendor''s official remediation. Keep scripts short, idempotent and non-interactive.'
+# Asks the chosen provider for the detection and fix scripts of one vulnerability. Same result shape as Find-VulnFix.
+function Invoke-AiVulnFix($Vuln, $Settings, [string]$ApiKey) {
+    $prov = [string]$Settings.Provider; $model = [string]$Settings.Models.$prov; $web = [bool]$Settings.WebSearch
+    $name = $script:AiProviders[$prov].Name
+    if ($prov -eq 'Claude') { return Invoke-ClaudeVulnFix $Vuln $ApiKey $model $web }
+    if ($prov -ne 'Ollama' -and -not $ApiKey) { throw "No $name API key. Set it in AI settings." }
+    $prompt = New-VulnPrompt $Vuln
+    $urls = New-Object System.Collections.ArrayList; $text = ''; $usage = ''
+    switch ($prov) {
+        'OpenAI' {
+            $body = [ordered]@{ model = $model; instructions = $script:AiSystemPrompt; input = $prompt; max_output_tokens = 16000 }
+            if ($web) { $body.tools = @(@{ type = 'web_search' }) }
+            $r = Invoke-AiHttp $prov 'https://api.openai.com/v1/responses' @{ Authorization = "Bearer $ApiKey" } $body
+            foreach ($o in @($r.output | Where-Object { $_.type -eq 'message' })) {
+                foreach ($c in @($o.content)) {
+                    if ($c.type -eq 'refusal') { throw "ChatGPT declined this request ($($c.refusal)). Use Copy prompt, or write the fix yourself." }
+                    if ($c.text) { $text += [string]$c.text }
+                    foreach ($a in @($c.annotations)) { if ($a.url -and -not $urls.Contains([string]$a.url)) { [void]$urls.Add([string]$a.url) } }
+                }
+            }
+            if (-not $text -and $r.output_text) { $text = [string]$r.output_text }
+            if ($r.status -eq 'incomplete' -and -not $text) { throw "ChatGPT stopped early ($($r.incomplete_details.reason)). Try again." }
+            if ($r.usage) { $usage = "$($r.usage.input_tokens) input + $($r.usage.output_tokens) output tokens" }
+            if ($r.model) { $model = [string]$r.model }
+        }
+        'Gemini' {
+            $body = [ordered]@{ systemInstruction = @{ parts = @(@{ text = $script:AiSystemPrompt }) }; contents = @(@{ role = 'user'; parts = @(@{ text = $prompt }) }); generationConfig = @{ maxOutputTokens = 16000 } }
+            if ($web) { $body.tools = @(@{ google_search = @{} }) }
+            $r = Invoke-AiHttp $prov "https://generativelanguage.googleapis.com/v1beta/models/$([Uri]::EscapeDataString($model)):generateContent" @{ 'x-goog-api-key' = $ApiKey } $body
+            if ($r.promptFeedback.blockReason) { throw "Gemini declined this request ($($r.promptFeedback.blockReason)). Use Copy prompt, or write the fix yourself." }
+            $cand = @($r.candidates)[0]
+            if (-not $cand) { throw 'Gemini returned no answer. Try again.' }
+            if ([string]$cand.finishReason -in 'SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT') { throw "Gemini declined this request ($($cand.finishReason)). Use Copy prompt, or write the fix yourself." }
+            foreach ($p in @($cand.content.parts)) { if ($p.text -and -not $p.thought) { $text += [string]$p.text } }
+            foreach ($g in @($cand.groundingMetadata.groundingChunks)) { if ($g.web.uri -and -not $urls.Contains([string]$g.web.uri)) { [void]$urls.Add([string]$g.web.uri) } }
+            if ($r.usageMetadata) { $usage = "$($r.usageMetadata.promptTokenCount) input + $($r.usageMetadata.candidatesTokenCount) output tokens" }
+        }
+        'Ollama' {
+            $body = [ordered]@{ model = $model; stream = $false; messages = @(@{ role = 'system'; content = $script:AiSystemPrompt }, @{ role = 'user'; content = $prompt }) }
+            $r = Invoke-AiHttp $prov "$($Settings.OllamaUrl.TrimEnd('/'))/api/chat" @{} $body 'Post' 1800
+            if ($r.error) { throw "Ollama: $($r.error)" }
+            $text = [string]$r.message.content
+            $usage = 'local model, no web search'
+            $web = $false
+        }
+    }
+    ConvertTo-AiFix $Vuln $text @($urls) "$($script:AiProviders[$prov].Short) (API)" "$model$(if ($usage) { ", $usage" })$(if ($web) { ', with web search' })"
+}
+# Turns an AI answer (text with ```detect and ```fix blocks) into a fix object for review.
+function ConvertTo-AiFix($Vuln, [string]$Text, $Urls, [string]$Source, [string]$Detail) {
+    $p = Read-VulnScriptsFromText $Text
+    if (-not $p.Detect -and -not $p.Fix) { throw "The answer from $Source has no detect and fix code blocks. Try again, or use Copy prompt." }
+    $urls = New-Object System.Collections.ArrayList
+    foreach ($u in @($Urls)) { if ($u -and -not $urls.Contains([string]$u)) { [void]$urls.Add([string]$u) } }
+    $notes = ([regex]::Replace($Text, '```[\s\S]*?```', '')).Trim()
+    foreach ($u in [regex]::Matches($notes, 'https?://[^\s\)\]>"]+')) { $x = $u.Value.TrimEnd('.', ',', ';', ':'); if (-not $urls.Contains($x)) { [void]$urls.Add($x) } }
+    $sources = New-Object System.Collections.ArrayList
+    [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = $Source; Detail = $Detail })
+    foreach ($u in @($urls | Select-Object -First 6)) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Source'; Detail = $u }) }
+    if ($notes.Length -gt 1200) { $notes = $notes.Substring(0, 1200) + ' ...' }
+    $who = $Source -replace ' \(API\)$', ''
+    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = "Run the fix script from $who (application in SCCM)"; Detect = $p.Detect; Fix = $p.Fix; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
+        Reboot = ($p.Fix -match 'exit\s+3010'); Note = ($notes -replace '\s+', ' '); Confidence = 'Needs review'; Source = $Source; Sources = @($sources) }
+}
+# Quick key check: a tiny request to the provider.
+function Test-AiKey([string]$Provider, [string]$ApiKey, $Settings) {
+    $m = [string]$Settings.Models.$Provider
+    switch ($Provider) {
+        'Claude' { $r = Invoke-ClaudeApi ([ordered]@{ model = $m; max_tokens = 64; output_config = @{ effort = 'low' }; messages = @(@{ role = 'user'; content = 'Reply with the word OK.' }) }) $ApiKey; "The key works ($($r.model))." }
+        'OpenAI' { $r = Invoke-AiHttp $Provider 'https://api.openai.com/v1/responses' @{ Authorization = "Bearer $ApiKey" } ([ordered]@{ model = $m; input = 'Reply with the word OK.'; max_output_tokens = 64 }) 'Post' 120; "The key works ($($r.model))." }
+        'Gemini' { [void](Invoke-AiHttp $Provider "https://generativelanguage.googleapis.com/v1beta/models/$([Uri]::EscapeDataString($m)):generateContent" @{ 'x-goog-api-key' = $ApiKey } ([ordered]@{ contents = @(@{ role = 'user'; parts = @(@{ text = 'Reply with the word OK.' }) }); generationConfig = @{ maxOutputTokens = 64 } }) 'Post' 120); "The key works ($m)." }
+        'Ollama' { $l = @(Get-AiModelList 'Ollama' '' $Settings); if ($l -notcontains $m -and $l -notcontains "$($m):latest") { "Ollama is running, but model '$m' is not installed. Installed: $($l -join ', '). Run: ollama pull $m" } else { "Ollama is running and has $m." } }
+    }
 }
