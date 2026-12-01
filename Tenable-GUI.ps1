@@ -141,7 +141,7 @@ function Show-VulnerabilitiesDialog {
         $v = $T.Lv.SelectedItems[0].Tag; $T.Current = $v
         $f = Get-VulnFixFor $v
         $T.Action.Text = "$($v.PluginId)  $($v.Name):  $(if ($f.Action) { $f.Action } else { 'no fix found' })"
-        $lines = @(foreach ($s in @($f.Sources)) { "$(if ($s.Ok) { '[found]' } else { '[none] ' })  $($s.Source): $($s.Detail)" })
+        $lines = @(foreach ($s in $f.Sources) { "$(if ($s.Ok) { '[found]' } else { '[none] ' })  $($s.Source): $($s.Detail)" })
         if ($f.Note) { $lines += "Note: $($f.Note)" }
         if ($f.Reboot) { $lines += 'A restart is needed after the fix (SCCM restarts according to the deployment settings).' }
         $T.Sources.Text = $lines -join "`r`n"
@@ -231,7 +231,7 @@ function Show-VulnerabilitiesDialog {
         $id = [string]$v.PluginId
         $base = Get-VulnFixFor $v
         $fix = [pscustomobject]@{ PluginId = $id; Type = $base.Type; Action = $base.Action; Detect = $T.Detect.Text; Fix = ''; Kbs = @($base.Kbs); App = $base.App; AppPattern = $base.AppPattern
-            FixedVersion = $base.FixedVersion; Reboot = [bool]$base.Reboot; Note = $base.Note; Confidence = $base.Confidence; Source = $base.Source; Sources = @($base.Sources) }
+            FixedVersion = $base.FixedVersion; Reboot = [bool]$base.Reboot; Note = $base.Note; Confidence = $base.Confidence; Source = $base.Source; Sources = @(foreach ($x in $base.Sources) { $x }) }
         if (-not $T.Fix.ReadOnly) {
             $fix.Fix = $T.Fix.Text
             if ($fix.Type -in 'Manual', '') { $fix.Type = 'Script'; $fix.Action = 'Run the fix script (application in SCCM)'; $fix.Reboot = $T.Fix.Text -match 'exit\s+3010' }

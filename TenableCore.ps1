@@ -463,7 +463,7 @@ function Resolve-VulnHosts($HostRows, $Devices) {
     foreach ($h in @($HostRows)) {
         $dev = $null; $how = ''
         if ($h.IP -and $byIp.ContainsKey($h.IP)) {
-            $c = @($byIp[$h.IP])
+            $c = $byIp[$h.IP].ToArray()   # @() around a List of objects fails in PowerShell 5.1
             if ($c.Count -eq 1) { $dev = $c[0]; $how = 'IP' }
             elseif ($h.Name) { $dev = @($c | Where-Object { (Get-ShortHostName $_.Name) -eq (Get-ShortHostName $h.Name) })[0]; if ($dev) { $how = 'IP + name' } }
             if (-not $dev) { $dev = $c[0]; $how = "IP ($($c.Count) devices share it)" }
