@@ -178,6 +178,47 @@ function Publish-SccmWindowsUpdates($Session, $Cfg, $Spec) { $script:WuSpec = $S
 $res2 = @(Invoke-VulnRemediation $null $cfg $wuSpec)
 Check 'run: Windows update with every OS version of the KBs' ($res2[0].Result -eq 'Deployed' -and @($script:WuSpec.Items).Count -eq 2 -and $script:WuSpec.Items[0].All -and $script:WuSpec.Collection -like 'VULN-187901*')
 
+
+# 9b. AI mode (Claude API) with the API simulated: request shape, pause_turn, refusal, key storage.
+$script:ApiCalls = New-Object System.Collections.Generic.List[object]
+$script:ApiReplies = New-Object System.Collections.Queue
+function Invoke-ClaudeApi($Body, [string]$ApiKey) { $script:ApiCalls.Add(($Body | ConvertTo-Json -Depth 30 -Compress)); $script:ApiReplies.Dequeue() }
+$fence = '```'
+$good = "Here is the fix.`n`n${fence}detect`n`$v = 1`nif (`$v) { 'AFFECTED'; exit 1 }`n${fence}`n`n${fence}fix`nSet-ItemProperty -Path 'HKLM:\SOFTWARE\Vendor' -Name Safe -Value 1`nexit 3010`n${fence}`n`nSource: https://vendor.example.com/advisory-123. A restart is needed."
+$script:ApiReplies.Enqueue(([pscustomobject]@{ model = 'claude-opus-5-5'; stop_reason = 'pause_turn'; usage = [pscustomobject]@{ input_tokens = 100; output_tokens = 10 }; content = @([pscustomobject]@{ type = 'text'; text = 'Searching the vendor site. ' }) }))
+$script:ApiReplies.Enqueue(([pscustomobject]@{ model = 'claude-opus-5-5'; stop_reason = 'end_turn'; usage = [pscustomobject]@{ input_tokens = 200; output_tokens = 300 }; content = @([pscustomobject]@{ type = 'text'; text = $good }) }))
+$ai = Invoke-ClaudeVulnFix $by['57608'] 'test-key' 'claude-opus-5-5' $true
+Check 'AI: scripts read from the answer' ($ai.Detect -match "exit 1" -and $ai.Fix -match 'Set-ItemProperty' -and $ai.Type -eq 'Script' -and $ai.Reboot -and $ai.Source -eq 'Claude (API)' -and $ai.Confidence -eq 'Needs review')
+Check 'AI: source URL and token use listed' (@($ai.Sources | Where-Object { $_.Detail -eq 'https://vendor.example.com/advisory-123.' -or $_.Detail -eq 'https://vendor.example.com/advisory-123' }).Count -eq 1 -and $ai.Sources[0].Detail -match '300 input \+ 310 output') (($ai.Sources | ForEach-Object Detail) -join ' | ')
+Check 'AI: pause_turn continued (2 calls, answer sent back)' ($script:ApiCalls.Count -eq 2 -and ($script:ApiCalls[1] | ConvertFrom-Json).messages.Count -eq 2)
+$b0 = $script:ApiCalls[0] | ConvertFrom-Json
+Check 'AI: request has model, web search/fetch, fallbacks, effort' ($b0.model -eq 'claude-opus-5-5' -and @($b0.tools).type -contains 'web_search_20260209' -and @($b0.tools).type -contains 'web_fetch_20260209' -and $b0.fallbacks -eq 'default' -and $b0.output_config.effort -eq 'high' -and -not $b0.thinking -and -not $b0.temperature)
+Check 'AI: no IP address or host name is sent' ($script:ApiCalls[0] -notmatch '10\.1\.1\.' -and $script:ApiCalls[0] -notmatch 'contoso\.local')
+$script:ApiCalls.Clear()
+$script:ApiReplies.Enqueue(([pscustomobject]@{ model = 'claude-haiku-5-5'; stop_reason = 'end_turn'; content = @([pscustomobject]@{ type = 'text'; text = $good }) }))
+$null = Invoke-ClaudeVulnFix $by['57608'] 'test-key' 'claude-haiku-5-5' $false
+$b1 = $script:ApiCalls[0] | ConvertFrom-Json
+Check 'AI: without web search no tools; Haiku without fallbacks' (-not $b1.tools -and -not $b1.fallbacks)
+$script:ApiReplies.Enqueue(([pscustomobject]@{ model = 'claude-opus-5-5'; stop_reason = 'refusal'; stop_details = [pscustomobject]@{ category = 'cyber' }; content = @() }))
+$e = $null; try { $null = Invoke-ClaudeVulnFix $by['57608'] 'k' } catch { $e = $_.Exception.Message }
+Check 'AI: a refusal is reported' ($e -match 'declined' -and $e -match 'cyber') $e
+$script:ApiReplies.Enqueue(([pscustomobject]@{ model = 'claude-opus-5-5'; stop_reason = 'end_turn'; content = @([pscustomobject]@{ type = 'text'; text = 'No scripts here.' }) }))
+$e = $null; try { $null = Invoke-ClaudeVulnFix $by['57608'] 'k' } catch { $e = $_.Exception.Message }
+Check 'AI: an answer without scripts is reported' ($e -match 'no detect and fix') $e
+$e = $null; try { $null = Invoke-ClaudeVulnFix $by['57608'] '' } catch { $e = $_.Exception.Message }
+Check 'AI: no key = clear message' ($e -match 'No Claude API key') $e
+$script:ClaudeKeyPath = Join-Path $tmp 'claude-api.key'; $script:ClaudeSettingsPath = Join-Path $tmp 'claude-api.json'
+$envKey = $env:ANTHROPIC_API_KEY; $env:ANTHROPIC_API_KEY = $null
+Save-ClaudeApiKey 'sk-ant-test-1234567890'
+Check 'AI: key stored encrypted and read back' ((Get-ClaudeApiKey) -eq 'sk-ant-test-1234567890' -and (Get-Content -LiteralPath $script:ClaudeKeyPath -Raw) -notmatch 'sk-ant')
+Remove-ClaudeApiKey
+Check 'AI: key removed' (-not (Get-ClaudeApiKey))
+$env:ANTHROPIC_API_KEY = $envKey
+Save-ClaudeSettings ([pscustomobject]@{ Model = 'claude-sonnet-5-5'; WebSearch = $false })
+$cs = Get-ClaudeSettings
+Check 'AI: model and web search setting saved' ($cs.Model -eq 'claude-sonnet-5-5' -and -not $cs.WebSearch)
+$aiFix = $ai
+
 # 10. The window.
 . (Join-Path $root 'PatchingCore.ps1'); . (Join-Path $root 'SccmCore.ps1')   # real functions again
 $script:VulnStatePath = Join-Path $tmp 'vulnerabilities.json'; $script:VulnRunsPath = Join-Path $tmp 'remediation.json'
@@ -197,6 +238,7 @@ function Save-Shot($ctl, [string]$name) {
 try {
     . (Join-Path $root 'SccmPublisher-GUI.ps1') -HostPage $page
     $script:VulnStatePath = Join-Path $tmp 'vulnerabilities.json'; $script:VulnRunsPath = Join-Path $tmp 'remediation.json'
+    $script:ClaudeKeyPath = Join-Path $tmp 'claude-api.key'; $script:ClaudeSettingsPath = Join-Path $tmp 'claude-api.json'
     Check 'Vulnerabilities button is on the tab' ($btnVuln.Parent -eq $form -and $btnVuln.Text -eq 'Vulnerabilities (Tenable)...')
     $row = @($script:ExtraButtons | Sort-Object Left)
     $overlap = @(for ($i = 1; $i -lt $row.Count; $i++) { if ($row[$i].Left -lt $row[$i - 1].Right) { $row[$i].Text } })
@@ -207,13 +249,18 @@ try {
     $script:VulnNoConfirm = $true
     $script:DialogProbe = {
         param($dlg, $name)
+        if ($name -eq 'claudeapi') {
+            $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object Drawing.Point(-3000, 0); $dlg.Show(); [Windows.Forms.Application]::DoEvents()
+            Check 'Claude API window opens with the model list' ($script:ClaudeDlg.Model.Items.Count -eq 3)
+            Save-Shot $dlg 'tenable-claude-api.png'; $dlg.Close(); $dlg.Dispose(); return
+        }
         $T = $script:VulnDlg
         $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object Drawing.Point(-3000, 0)
         $dlg.Show(); [Windows.Forms.Application]::DoEvents()
         & $script:VulnLoadReport (Join-Path $data 'tenable-sample.csv'); [Windows.Forms.Application]::DoEvents()
         Check 'dialog: 9 vulnerabilities listed' ($T.Lv.Items.Count -eq 9) "got $($T.Lv.Items.Count)"
         $smb = @($T.Lv.Items | Where-Object { $_.Text -eq '57608' })[0]
-        $smb.Selected = $true; [Windows.Forms.Application]::DoEvents()
+        $T.Lv.SelectedItems.Clear(); $smb.Selected = $true; [Windows.Forms.Application]::DoEvents()
         Check 'dialog: detection and fix scripts shown' ($T.Detect.Text -match 'RequireSecuritySignature' -and $T.Fix.Text -match 'Set-RegValue' -and $T.Approve.Enabled)
         $T.TestHere.PerformClick(); [Windows.Forms.Application]::DoEvents()
         Check "dialog: Test detection on this PC ($($T.Note.Text))" ($T.Note.Text -match 'exit [01] =')
@@ -221,13 +268,20 @@ try {
         $T.Approve.PerformClick(); [Windows.Forms.Application]::DoEvents()
         $smb = @($T.Lv.Items | Where-Object { $_.Text -eq '57608' })[0]   # the list is rebuilt after approval
         Check 'dialog: approval saved' ((Read-VulnState)['57608'].Status -eq 'Approved' -and $smb.SubItems[7].Text -eq 'Approved')
-        $tom = @($T.Lv.Items | Where-Object { $_.Text -eq '200001' })[0]; $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
+        $tom = @($T.Lv.Items | Where-Object { $_.Text -eq '200001' })[0]; $T.Lv.SelectedItems.Clear(); $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
         Check 'dialog: app upgrade without a package shows read-only fix' ($T.Fix.ReadOnly)
-        $man = @($T.Lv.Items | Where-Object { $_.Text -eq '99999' })[0]; $man.Selected = $true; [Windows.Forms.Application]::DoEvents()
+        $man = @($T.Lv.Items | Where-Object { $_.Text -eq '99999' })[0]; $T.Lv.SelectedItems.Clear(); $man.Selected = $true; [Windows.Forms.Application]::DoEvents()
         [Windows.Forms.Clipboard]::SetText($answer); $T.Paste.PerformClick(); [Windows.Forms.Application]::DoEvents()
         Check 'dialog: pasted answer fills the scripts' ($T.Detect.Text -match 'exit 1' -and $T.Fix.Text -match 'Set-ItemProperty')
         $T.Approve.PerformClick(); [Windows.Forms.Application]::DoEvents()
         Check 'dialog: pasted fix approved as a script from Claude' ((Read-VulnState)['99999'].Fix.Source -eq 'Claude (pasted)' -and (Read-VulnState)['99999'].Fix.Type -eq 'Script')
+        & $script:VulnApplyAi '200001' $aiFix
+        $tom = @($T.Lv.Items | Where-Object { $_.Text -eq '200001' })[0]; $T.Lv.SelectedItems.Clear(); $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
+        Check 'dialog: Claude fix shown for review (editable, Needs review)' (-not $T.Fix.ReadOnly -and $T.Fix.Text -match 'Set-ItemProperty' -and $T.Action.Text -match 'Claude' -and $tom.SubItems[6].Text -eq 'Needs review' -and $T.Sources.Text -match 'vendor.example.com')
+        $T.Lv.SelectedItems.Clear(); foreach ($x in @($T.Lv.Items | Select-Object -First 3)) { $x.Selected = $true }; [Windows.Forms.Application]::DoEvents()
+        Check 'dialog: Ask Claude counts the selected rows' ($T.AskAi.Text -eq 'Ask Claude (3)') $T.AskAi.Text
+        $T.Lv.SelectedItems.Clear(); $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
+        Save-Shot $dlg 'tenable-1b-claude.png'
         $T.Tabs.SelectedIndex = 1; [Windows.Forms.Application]::DoEvents()
         & $script:VulnLoadHosts (Join-Path $data 'hosts-sample.xlsx')
         Check 'dialog: 9 vulnerability groups from the IP list' ($T.Groups.Items.Count -eq 9) "got $($T.Groups.Items.Count)"
@@ -251,6 +305,7 @@ try {
         $dlg.Close(); $dlg.Dispose()
     }
     Show-VulnerabilitiesDialog
+    Show-ClaudeApiDialog
 } catch {
     $script:fail++; Say "FAIL  GUI: $($_.Exception.Message) at $($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber)"
 } finally { try { $host1.Close() } catch { } }

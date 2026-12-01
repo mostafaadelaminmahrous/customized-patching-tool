@@ -241,6 +241,11 @@ access is needed. Nothing runs on a server until you approve the fix of that vul
    - otherwise **Copy prompt for Claude**: a text without host names or IPs to paste into Claude in your
      browser. Copy the whole answer and click **Paste Claude's answer**.
 
+   - optional AI mode: **Claude API...** stores an Anthropic API key (encrypted for your Windows account) and
+     picks the model; **Ask Claude (API)** sends the selected vulnerabilities (Ctrl/Shift to select several) and
+     fills in Claude's scripts, with web search for the vendor's fix. Same text as Copy prompt: no hosts or IPs.
+     The answer is marked *Needs review* and must be tested and approved like any other fix.
+
    Every fix has a detection script (exit 1 = affected, exit 0 = not affected). **Test detection on this PC**
    runs it here, and **Check scripts** blocks restarts, downloads, `Invoke-Expression` and deletions.
    **Approve fix** saves it in `vulnerabilities.json`.

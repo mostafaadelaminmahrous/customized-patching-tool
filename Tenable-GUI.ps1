@@ -48,11 +48,12 @@ function Show-VulnerabilitiesDialog {
     # ============================================================ tab 1: find the fixes
     & $mk $pA Label @{ Text = 'Import the Tenable report (CSV or .nessus). Host names and IP addresses in it are not read. Each vulnerability gets a fix from the built-in library, the KB numbers in the report, or the applications this tool packages; for the rest, Copy prompt asks Claude in your browser. Nothing runs on a server until you approve the fix.'; Location = '10,6'; Size = '1124,34'; ForeColor = 'Gray' } | Out-Null
     $T.Import = & $mk $pA Button @{ Text = 'Import Tenable report...'; Location = '10,44'; Size = '170,28' }
-    $T.File = & $mk $pA Label @{ Text = 'No report imported yet.'; Location = '190,50'; Size = '520,18'; AutoEllipsis = $true }
-    & $mk $pA Label @{ Text = 'Search:'; Location = '730,50'; AutoSize = $true } | Out-Null
-    $T.Search = & $mk $pA TextBox @{ Location = '786,46'; Width = 230 }
+    $T.File = & $mk $pA Label @{ Text = 'No report imported yet.'; Location = '188,50'; Size = '418,18'; AutoEllipsis = $true }
+    $T.ApiSet = & $mk $pA Button @{ Text = 'Claude API...'; Location = '612,44'; Size = '110,28' }
+    & $mk $pA Label @{ Text = 'Search:'; Location = '736,50'; AutoSize = $true } | Out-Null
+    $T.Search = & $mk $pA TextBox @{ Location = '790,46'; Width = 226 }
     $T.ExportA = & $mk $pA Button @{ Text = 'Export CSV...'; Location = '1024,44'; Size = '110,28'; Enabled = $false }
-    $T.Lv = & $mk $pA ListView @{ Location = '10,80'; Size = '1124,226'; View = 'Details'; FullRowSelect = $true; GridLines = $true; HideSelection = $false; MultiSelect = $false }
+    $T.Lv = & $mk $pA ListView @{ Location = '10,80'; Size = '1124,226'; View = 'Details'; FullRowSelect = $true; GridLines = $true; HideSelection = $false; MultiSelect = $true }
     foreach ($c in @(@('Plugin', 66), @('Vulnerability', 350), @('Severity', 70), @('CVSS', 46), @('Found', 50), @('Fix', 120), @('Confidence', 90), @('Approval', 100), @('CVE', 205))) { [void]$T.Lv.Columns.Add($c[0], $c[1]) }
     $T.Lv.ShowItemToolTips = $true
     $T.Action = & $mk $pA Label @{ Text = 'Select a vulnerability to see its fix.'; Location = '10,312'; Size = '1124,20'; Font = $bold; AutoEllipsis = $true }
@@ -66,6 +67,7 @@ function Show-VulnerabilitiesDialog {
     $T.Paste = & $mk $pA Button @{ Text = "Paste Claude's answer"; Location = '352,590'; Size = '160,28'; Enabled = $false }
     $T.Check = & $mk $pA Button @{ Text = 'Check scripts'; Location = '518,590'; Size = '110,28'; Enabled = $false }
     $T.Reset = & $mk $pA Button @{ Text = 'Back to suggested fix'; Location = '634,590'; Size = '150,28'; Enabled = $false }
+    $T.AskAi = & $mk $pA Button @{ Text = 'Ask Claude (API)'; Location = '790,590'; Size = '114,28'; Enabled = $false }
     $T.Reject = & $mk $pA Button @{ Text = 'Reject'; Location = '910,590'; Size = '90,28'; Enabled = $false }
     $T.Approve = & $mk $pA Button @{ Text = 'Approve fix'; Location = '1006,590'; Size = '128,28'; Enabled = $false; Font = $bold }
     $T.Note = & $mk $pA Label @{ Text = ''; Location = '10,624'; Size = '1124,46'; ForeColor = 'Gray' }
@@ -137,6 +139,8 @@ function Show-VulnerabilitiesDialog {
         $T = $script:VulnDlg
         $on = $T.Lv.SelectedItems.Count -gt 0
         foreach ($b in @($T.TestHere, $T.Prompt, $T.Paste, $T.Check, $T.Reset, $T.Reject, $T.Approve)) { $b.Enabled = $on }
+        $T.AskAi.Enabled = $on -and -not ($script:AiSync -and -not $script:AiSync.Done)
+        $T.AskAi.Text = if ($T.Lv.SelectedItems.Count -gt 1) { "Ask Claude ($($T.Lv.SelectedItems.Count))" } else { 'Ask Claude (API)' }
         if (-not $on) { $T.Current = $null; return }
         $v = $T.Lv.SelectedItems[0].Tag; $T.Current = $v
         $f = Get-VulnFixFor $v
@@ -161,7 +165,7 @@ function Show-VulnerabilitiesDialog {
         $T.Vulns = @($r.Vulnerabilities); $T.Suggested = @{}
         & $script:VulnFillA
         $auto = @($T.Vulns | Where-Object { (Get-VulnFixFor $_).Confidence -eq 'High' }).Count
-        $T.File.Text = "$([IO.Path]::GetFileName($Path)): $($T.Vulns.Count) vulnerabilities (Low and above) in $($r.Findings) finding(s); $auto with a fix found automatically"
+        $T.File.Text = "$([IO.Path]::GetFileName($Path)): $($T.Vulns.Count) vulnerabilities, $($r.Findings) findings, $auto fixed automatically"
         if ($T.Lv.Items.Count) { $T.Lv.Items[0].Selected = $true }
     }
     $T.Import.Add_Click({
@@ -250,6 +254,54 @@ function Show-VulnerabilitiesDialog {
     }
     $T.Approve.Add_Click({ & $script:VulnApprove 'Approved' })
     $T.Reject.Add_Click({ & $script:VulnApprove 'Rejected' })
+
+    # ------------------------------------------------------------ tab 1: Claude API (optional, AI mode)
+    $T.ApiSet.Add_Click({ Show-ClaudeApiDialog })
+    $script:VulnApplyAi = {
+        param([string]$Id, $Fix)
+        $T = $script:VulnDlg
+        $T.Suggested[$Id] = $Fix
+        if ($T.State.ContainsKey($Id) -and $T.State[$Id].Status -ne 'Approved') { $T.State.Remove($Id); Write-VulnState $T.State }
+    }
+    $T.AskAi.Add_Click({
+        $T = $script:VulnDlg
+        $key = Get-ClaudeApiKey
+        if (-not $key) { Show-ClaudeApiDialog; $key = Get-ClaudeApiKey; if (-not $key) { return } }
+        $vulns = @($T.Lv.SelectedItems | ForEach-Object { $_.Tag } | Where-Object { (Get-VulnApproval ([string]$_.PluginId)) -ne 'Approved' })
+        if (-not $vulns) { $T.Note.Text = 'Approved fixes are not sent again. Click Back to suggested fix first to ask Claude about an approved one.'; return }
+        $cs = Get-ClaudeSettings
+        $msg = "Send $($vulns.Count) vulnerability description(s) to Claude ($($cs.Model)$(if ($cs.WebSearch) { ', with web search' }))?`n`nOnly the Tenable texts (name, CVE, synopsis, description, solution) are sent, with IP addresses and host names removed. Claude's scripts must still be reviewed, tested and approved before anything runs."
+        if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show($msg, 'Claude API', 'YesNo', 'Question') -ne 'Yes') { return }
+        $script:AiSync = [hashtable]::Synchronized(@{ Done = $false; Index = 0; Total = $vulns.Count; Current = ''; Results = @{}; Errors = @{} })
+        $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
+        $script:AiPs = [powershell]::Create(); $script:AiPs.Runspace = $rs
+        [void]$script:AiPs.AddScript({
+            param($CorePath, $Sync, $Vulns, $Key, $Model, $Web)
+            try {
+                . $CorePath
+                foreach ($v in $Vulns) {
+                    $Sync.Index++; $Sync.Current = "$($v.PluginId) $($v.Name)"
+                    try { $Sync.Results[[string]$v.PluginId] = Invoke-ClaudeVulnFix $v $Key $Model $Web } catch { $Sync.Errors[[string]$v.PluginId] = $_.Exception.Message }
+                }
+            } finally { $Sync.Done = $true }
+        }).AddArgument((Join-Path $PSScriptRoot 'TenableCore.ps1')).AddArgument($script:AiSync).AddArgument($vulns).AddArgument($key).AddArgument($cs.Model).AddArgument([bool]$cs.WebSearch)
+        $script:AiHandle = $script:AiPs.BeginInvoke()
+        $T.AskAi.Enabled = $false
+        $script:AiTimer.Start()
+    })
+    $script:AiTimer = New-Object Windows.Forms.Timer -Property @{ Interval = 500 }
+    $script:AiTimer.Add_Tick({
+        $T = $script:VulnDlg; $s = $script:AiSync
+        try { if ($T.Lv.IsDisposed) { $script:AiTimer.Stop(); return } } catch { return }
+        if (-not $s.Done) { $T.Note.Text = "Asking Claude: $($s.Index) of $($s.Total) ($($s.Current)). This can take a minute or two each..."; $T.Note.ForeColor = [Drawing.SystemColors]::ControlText; return }
+        $script:AiTimer.Stop()
+        try { $script:AiPs.EndInvoke($script:AiHandle) | Out-Null; $script:AiPs.Runspace.Close(); $script:AiPs.Dispose() } catch { }
+        foreach ($k in @($s.Results.Keys)) { & $script:VulnApplyAi $k $s.Results[$k] }
+        & $script:VulnFillA; & $script:VulnShowA
+        $err = @($s.Errors.Keys | ForEach-Object { "$_ - $($s.Errors[$_])" })
+        $T.Note.Text = "Claude answered $($s.Results.Count) of $($s.Total). Read each fix, Test detection, then Approve.$(if ($err) { "  Failed: $($err -join ' | ')" })"
+        $T.Note.ForeColor = if ($err) { $script:VulnColors.Red } else { $script:VulnColors.Orange }
+    })
 
     # ------------------------------------------------------------ tab 2 logic
     $script:VulnFillB = {
@@ -456,4 +508,44 @@ function Show-VulnerabilitiesDialog {
     Set-Branding $dlg 'Vulnerabilities' -FooterOnly
     if ($script:DialogProbe) { & $script:DialogProbe $dlg 'tenable'; return }
     [void]$dlg.ShowDialog((Get-OwnerForm))
+}
+
+# Claude API key, model and web search (the AI mode is optional: everything else works without it).
+function Show-ClaudeApiDialog {
+    $d = New-Dialog 'Claude API (optional AI mode)' 560 330
+    $cs = Get-ClaudeSettings
+    $add = { param($t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $d.Controls.Add($c); $c }
+    & $add Label @{ Text = 'With an API key from console.anthropic.com, "Ask Claude (API)" gets the detection and fix scripts directly, without copy and paste. Only the vulnerability texts are sent, never host names or IP addresses. The key is stored encrypted for your Windows account on this PC only.'; Location = '12,10'; Size = '520,62'; ForeColor = 'Gray' } | Out-Null
+    & $add Label @{ Text = 'API key:'; Location = '12,86'; AutoSize = $true } | Out-Null
+    $key = & $add TextBox @{ Location = '110,82'; Width = 420; UseSystemPasswordChar = $true }
+    $have = [bool](Get-ClaudeApiKey)
+    $state = & $add Label @{ Text = $(if ($have) { 'A key is saved. Leave the box empty to keep it.' } else { 'No key saved yet.' }); Location = '110,108'; Size = '420,18'; ForeColor = $(if ($have) { 'DarkGreen' } else { 'Gray' }) }
+    & $add Label @{ Text = 'Model:'; Location = '12,140'; AutoSize = $true } | Out-Null
+    $model = & $add ComboBox @{ Location = '110,136'; Width = 200; DropDownStyle = 'DropDownList' }
+    $model.Items.AddRange($script:ClaudeModels); $model.SelectedItem = $(if ($script:ClaudeModels -contains $cs.Model) { $cs.Model } else { 'claude-opus-5-5' })
+    & $add Label @{ Text = 'Opus = best fixes; Sonnet / Haiku = cheaper.'; Location = '320,140'; AutoSize = $true; ForeColor = 'Gray' } | Out-Null
+    $web = & $add CheckBox @{ Text = 'Let Claude search the web for the vendor''s official fix (recommended)'; Location = '110,168'; AutoSize = $true; Checked = [bool]$cs.WebSearch }
+    $test = & $add Button @{ Text = 'Test key'; Location = '12,214'; Size = '90,28' }
+    $remove = & $add Button @{ Text = 'Remove key'; Location = '108,214'; Size = '100,28'; Enabled = $have }
+    $ok = & $add Button @{ Text = 'Save'; Location = '352,214'; Size = '86,28'; DialogResult = 'OK' }
+    & $add Button @{ Text = 'Cancel'; Location = '444,214'; Size = '86,28'; DialogResult = 'Cancel' } | Out-Null
+    $d.AcceptButton = $ok
+    $script:ClaudeDlg = @{ Key = $key; State = $state; Model = $model }
+    $test.Add_Click({
+        $D = $script:ClaudeDlg
+        $k = if ($D.Key.Text.Trim()) { $D.Key.Text.Trim() } else { Get-ClaudeApiKey }
+        if (-not $k) { $D.State.Text = 'Type the key first.'; return }
+        $D.State.Text = 'Testing...'; $D.State.ForeColor = [Drawing.SystemColors]::ControlText; $D.State.Refresh()
+        try {
+            $r = Invoke-ClaudeApi ([ordered]@{ model = [string]$D.Model.SelectedItem; max_tokens = 64; output_config = @{ effort = 'low' }; messages = @(@{ role = 'user'; content = 'Reply with the word OK.' }) }) $k
+            $D.State.Text = "The key works ($($r.model))."; $D.State.ForeColor = [Drawing.Color]::DarkGreen
+        } catch { $D.State.Text = $_.Exception.Message; $D.State.ForeColor = [Drawing.Color]::Red }
+    })
+    $remove.Add_Click({ Remove-ClaudeApiKey; $script:ClaudeDlg.State.Text = 'Key removed.'; $this.Enabled = $false })
+    Set-Branding $d 'Claude API' -FooterOnly
+    if ($script:DialogProbe) { & $script:DialogProbe $d 'claudeapi'; return }
+    if ($d.ShowDialog((Get-OwnerForm)) -eq 'OK') {
+        if ($key.Text.Trim()) { Save-ClaudeApiKey $key.Text.Trim() }
+        Save-ClaudeSettings ([pscustomobject]@{ Model = [string]$model.SelectedItem; WebSearch = $web.Checked })
+    }
 }

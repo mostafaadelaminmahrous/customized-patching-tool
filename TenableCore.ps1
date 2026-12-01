@@ -633,3 +633,105 @@ function Get-VulnResults($Session, $Cfg) {
         }
     }
 }
+
+# ---------------------------------------------------------------- stage 1, AI mode: Claude API (optional)
+# The key is kept per Windows user, encrypted with DPAPI (only this user on this PC can read it).
+# What is sent: the same text as Copy prompt (New-VulnPrompt): vulnerability details only, no host names or IPs.
+$script:ClaudeKeyPath = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'CustomizedPatchingTool\claude-api.key'
+$script:ClaudeSettingsPath = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'CustomizedPatchingTool\claude-api.json'
+$script:ClaudeModels = @('claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5')
+function Save-ClaudeApiKey([string]$Key) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $script:ClaudeKeyPath) | Out-Null
+    ConvertTo-SecureString $Key.Trim() -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $script:ClaudeKeyPath -Encoding ASCII
+}
+function Get-ClaudeApiKey {
+    if (Test-Path -LiteralPath $script:ClaudeKeyPath) {
+        try {
+            $s = Get-Content -LiteralPath $script:ClaudeKeyPath -Raw | ConvertTo-SecureString
+            return [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+        } catch { }
+    }
+    if ($env:ANTHROPIC_API_KEY) { return $env:ANTHROPIC_API_KEY }
+    ''
+}
+function Remove-ClaudeApiKey { Remove-Item -LiteralPath $script:ClaudeKeyPath -Force -ErrorAction SilentlyContinue }
+function Get-ClaudeSettings {
+    $s = [pscustomobject]@{ Model = 'claude-opus-5-5'; WebSearch = $true }
+    if (Test-Path -LiteralPath $script:ClaudeSettingsPath) {
+        try { $j = Get-Content -LiteralPath $script:ClaudeSettingsPath -Raw | ConvertFrom-Json; if ($j.Model) { $s.Model = [string]$j.Model }; if ($null -ne $j.WebSearch) { $s.WebSearch = [bool]$j.WebSearch } } catch { }
+    }
+    $s
+}
+function Save-ClaudeSettings($Settings) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $script:ClaudeSettingsPath) | Out-Null
+    $Settings | ConvertTo-Json | Set-Content -LiteralPath $script:ClaudeSettingsPath -Encoding UTF8
+}
+# One HTTPS call to the Messages API. Returns the parsed response; throws a readable error.
+function Invoke-ClaudeApi($Body, [string]$ApiKey) {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch { }
+    $json = $Body | ConvertTo-Json -Depth 30 -Compress
+    $headers = @{ 'x-api-key' = $ApiKey; 'anthropic-version' = '2026-10-21'; 'anthropic-beta' = 'server-side-fallback-2026-07-01' }
+    try {
+        $r = Invoke-WebRequest -Uri 'https://api.anthropic.com/v1/messages' -Method Post -Headers $headers -ContentType 'application/json' `
+            -Body ([Text.Encoding]::UTF8.GetBytes($json)) -UseBasicParsing -TimeoutSec 600
+        return ([Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) | ConvertFrom-Json)
+    } catch [System.Net.WebException] {
+        $code = 0; $msg = $_.Exception.Message
+        $resp = $_.Exception.Response
+        if ($resp) {
+            $code = [int]$resp.StatusCode
+            try { $sr = New-Object IO.StreamReader($resp.GetResponseStream()); $e = $sr.ReadToEnd() | ConvertFrom-Json; if ($e.error.message) { $msg = $e.error.message } } catch { }
+        }
+        $why = switch ($code) {
+            401 { 'The Claude API key is not valid. Set it again with "Claude API...".' }
+            403 { 'The API key has no access to this model or feature.' }
+            404 { 'The model was not found. Pick another model under "Claude API...".' }
+            407 { 'The company proxy needs a login and refused the request to api.anthropic.com.' }
+            413 { 'The vulnerability text is too long for one request.' }
+            429 { 'The Claude API rate limit was reached. Wait a minute and try again.' }
+            { $_ -in 500, 502, 503, 529 } { 'The Claude API is busy or unavailable. Try again in a few minutes.' }
+            0 { 'This PC could not reach api.anthropic.com (no internet, proxy or firewall).' }
+            default { "The Claude API returned HTTP $code." }
+        }
+        throw "$why ($msg)"
+    }
+}
+# Asks Claude for the detection and fix scripts of one vulnerability. Returns a fix object like Find-VulnFix
+# (Source 'Claude (API)', Confidence 'Needs review': the admin reads, tests and approves it like any other fix).
+function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-opus-5-5', [bool]$WebSearch = $true) {
+    if (-not $ApiKey) { throw 'No Claude API key. Set it with "Claude API...".' }
+    $prompt = New-VulnPrompt $Vuln
+    $messages = New-Object System.Collections.ArrayList
+    [void]$messages.Add(@{ role = 'user'; content = $prompt })
+    $body = [ordered]@{ model = $Model; max_tokens = 16000; output_config = @{ effort = 'high' }; messages = $messages
+        system = 'You write Windows PowerShell 5.1 scripts for server administrators. Follow the vendor''s official remediation. Keep scripts short, idempotent and non-interactive.' }
+    if ($Model -ne 'claude-haiku-5-5') { $body.fallbacks = 'default' }
+    if ($WebSearch) { $body.tools = @(@{ type = 'web_search_20260209'; name = 'web_search'; max_uses = 5 }, @{ type = 'web_fetch_20260209'; name = 'web_fetch'; max_uses = 5 }) }
+    $text = New-Object System.Text.StringBuilder
+    $urls = New-Object System.Collections.ArrayList
+    $inTok = 0; $outTok = 0; $served = $Model
+    for ($round = 0; $round -lt 4; $round++) {
+        $r = Invoke-ClaudeApi $body $ApiKey
+        if ($r.usage) { $inTok += [int]$r.usage.input_tokens; $outTok += [int]$r.usage.output_tokens }
+        if ($r.model) { $served = [string]$r.model }
+        foreach ($b in @($r.content)) {
+            if ($b.type -eq 'text') { [void]$text.Append([string]$b.text); foreach ($c in @($b.citations)) { if ($c.url -and -not $urls.Contains([string]$c.url)) { [void]$urls.Add([string]$c.url) } } }
+        }
+        if ($r.stop_reason -eq 'refusal') { throw "Claude declined this request$(if ($r.stop_details.category) { " ($($r.stop_details.category))" }). Use Copy prompt, or write the fix yourself." }
+        if ($r.stop_reason -ne 'pause_turn') { break }
+        # Long web research: send the answer so far back and let the server continue.
+        [void]$messages.Add(@{ role = 'assistant'; content = $r.content })
+    }
+    $all = $text.ToString()
+    $p = Read-VulnScriptsFromText $all
+    if (-not $p.Detect -and -not $p.Fix) { throw 'Claude''s answer has no detect and fix code blocks. Try again, or use Copy prompt.' }
+    $notes = ([regex]::Replace($all, '```[\s\S]*?```', '')).Trim()
+    foreach ($u in [regex]::Matches($notes, 'https?://[^\s\)\]>"]+')) { $x = $u.Value.TrimEnd('.', ',', ';', ':'); if (-not $urls.Contains($x)) { [void]$urls.Add($x) } }
+    $sources = New-Object System.Collections.ArrayList
+    [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Claude (API)'; Detail = "$served, $inTok input + $outTok output tokens$(if ($WebSearch) { ', with web search' })" })
+    foreach ($u in @($urls | Select-Object -First 6)) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Source'; Detail = $u }) }
+    if ($notes.Length -gt 1200) { $notes = $notes.Substring(0, 1200) + ' ...' }
+    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = 'Run the fix script from Claude (application in SCCM)'; Detect = $p.Detect; Fix = $p.Fix; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
+        Reboot = ($p.Fix -match 'exit\s+3010'); Note = ($notes -replace '\s+', ' '); Confidence = 'Needs review'; Source = 'Claude (API)'; Sources = @($sources) }
+}
