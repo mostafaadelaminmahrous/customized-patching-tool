@@ -329,22 +329,22 @@ function Set-ToolTable([string]$Title, $Columns, $Rows) {
 function Read-JsonFile([string]$Path) { if (Test-Path -LiteralPath $Path) { try { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json } catch { $null } } }
 $script:ToolPages = [ordered]@{
     NavScan = @{ Title = 'Version scan'; Sub = 'Find the devices in SCCM that still run an older version of an application you downloaded, then make a collection of them (fixed list or automatic) and deploy the new version to it.'
-        Buttons = @(@('Open Version scan...', { Invoke-Sccm { Show-VersionScanDialog } }, $true))
+        Buttons = @(, @('Open Version scan...', { Invoke-Sccm { Show-VersionScanDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page (once per session).', 'Open Version scan and pick an application: the tool reads the SCCM hardware inventory and shows each device with its installed version.', 'Red rows run an older version than the one downloaded. Leave servers out if you want.', 'Create a collection: a fixed list of these devices, or an automatic one (installed version lower than the latest).', 'Optionally create and deploy the package to that collection in the same step.') }
     NavStatus = @{ Title = 'Deployment status'; Sub = 'How each deployment is doing: installed, in progress, failed, with the failed devices and their error.'
-        Buttons = @(@('Open deployment status...', { Invoke-Sccm { Show-DeploymentStatusDialog } }, $true))
+        Buttons = @(, @('Open deployment status...', { Invoke-Sccm { Show-DeploymentStatusDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page.', 'Open Deployment status and pick an application or a collection.', 'Failed devices are listed with the error message, ready to export to CSV.') }
     NavPilot = @{ Title = 'Pilot rollouts'; Sub = 'New versions go to a pilot collection first. After the waiting days, if the pilot is healthy, the tool promotes them to the target collections. Old versions can be retired.'
-        Buttons = @(@('Open pilot rollouts...', { Invoke-Sccm { Show-RolloutsDialog; Update-ExtraLabel } }, $true))
+        Buttons = @(, @('Open pilot rollouts...', { Invoke-Sccm { Show-RolloutsDialog; Update-ExtraLabel } }, $true))
         Steps = @('Set the pilot collection, waiting days and allowed failure percentage in the SCCM screen''s settings.', 'Publish with option 2: each deployment goes to the pilot first and is added to this list.', 'Each scheduled run (or Check now) promotes healthy pilots and holds the others, with a report.') }
     NavMembers = @{ Title = 'Collection members'; Sub = 'Paste a list of server or PC names to add them to a collection, or remove them. Names that SCCM does not know are listed.'
-        Buttons = @(@('Open collection members...', { Invoke-Sccm { Show-CollectionMembersDialog } }, $true))
+        Buttons = @(, @('Open collection members...', { Invoke-Sccm { Show-CollectionMembersDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page.', 'Pick the collection, paste the names (one per line, or from a text file).', 'Click Add or Remove. The result shows each name: added, already a member, or not found in SCCM.') }
     NavVuln = @{ Title = 'Tenable remediation'; Sub = 'Import a Tenable report, review a fix for each vulnerability (built-in templates, your fix library, Microsoft lookup, an AI chat or AI with an API key), approve it, then remediate through SCCM with a pilot first. Host names and IP addresses never leave this PC.'
         Buttons = @(@('AI settings...', { Invoke-Sccm { Show-AiSettingsDialog }; Show-ToolPage 'NavVuln' }, $false), @('Open Tenable remediation...', { Invoke-Sccm { Show-VulnerabilitiesDialog }; Show-ToolPage 'NavVuln' }, $true))
         Steps = @('Tab 1: import the Tenable CSV. Only the vulnerability texts are used; the IP addresses stay on this PC.', 'For each vulnerability, read the detection and fix scripts, test the detection on this PC, then Approve fix (or Reject).', 'No fix yet? Microsoft lookup (CVE), Copy prompt for ChatGPT, Gemini, Claude or Copilot in the browser, or Ask AI with a key.', 'Tab 2: import the Excel list of affected servers, make a collection per vulnerability and run the fix on a pilot first, then on all.', 'Before and after: the detection runs again and shows what is fixed.') }
     NavSchedule = @{ Title = 'Schedule and alerts'; Sub = 'Run the tool unattended (daily, weekly or once): download what is new, optionally publish it to SCCM, write a report and send it by email or Teams.'
-        Buttons = @(@('Open reports folder', { Open-Folder (Get-ReportsFolder) }, $false), @('Reports and alerts...', { Show-NotifyDialog; Show-ToolPage 'NavSchedule' }, $false), @('Change schedule...', { Show-ScheduleDialog; Show-ToolPage 'NavSchedule' }, $true))
+        Buttons = @(, @('Open reports folder', { Open-Folder (Get-ReportsFolder) }, $false), @('Reports and alerts...', { Show-NotifyDialog; Show-ToolPage 'NavSchedule' }, $false), @('Change schedule...', { Show-ScheduleDialog; Show-ToolPage 'NavSchedule' }, $true))
         Steps = @('The schedule downloads the products ticked on the Third-party apps page (and the Windows updates if you tick that).', 'With "publish to SCCM", new versions are published with the SCCM screen''s saved settings.', 'Every run writes a report (HTML and CSV) to the Reports folder and sends the alerts set up in Reports and alerts.') }
 }
 function Show-ToolPage([string]$Nav) {
