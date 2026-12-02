@@ -322,7 +322,7 @@ function Set-ToolTable([string]$Title, $Columns, $Rows) {
         $g.Columns.Add($col)
     }
     $script:ToolRows = @($Rows)
-    $g.ItemsSource = $script:ToolRows
+    $g.ItemsSource = @($script:ToolRows)
     $El.ToolTableTitle.Text = $Title
     $El.ToolTableCard.Visibility = if ($script:ToolRows) { 'Visible' } else { 'Collapsed' }
 }
@@ -452,7 +452,7 @@ function Update-WinGrid {
         ($El.SevAll.IsChecked -or ($El.SevCritical.IsChecked -and $_.Severity -eq 'Critical') -or ($El.SevImportant.IsChecked -and $_.Severity -eq 'Important') -or
          ($El.SevOther.IsChecked -and $_.Severity -notin 'Critical', 'Important') -or ($El.SevExploited.IsChecked -and $_.Exploited)) -and
         (-not $q -or $_.Key -like "*$q*" -or $_.Title -like "*$q*" -or $_.Product -like "*$q*" -or $_.Item.Cves -like "*$q*") })
-    $El.WinGrid.ItemsSource = $rows
+    $El.WinGrid.ItemsSource = @($rows)
     $El.WinEmpty.Visibility = if ($rows) { 'Collapsed' } else { 'Visible' }
     if ($script:WinRows -and -not $rows) { $El.WinEmpty.Text = 'No update matches the filter.' }
     elseif (-not $script:WinRows -and $script:WinChecked) { $El.WinEmpty.Text = 'Microsoft has no update for the ticked items in that month. Pick another month or other items.' }
@@ -541,7 +541,7 @@ function Update-ListGrid {
         $o = [pscustomobject]@{ Name = $h.Name; Publisher = $h.Publisher; Format = $h.Format; Item = $h }
         if ($h.WingetId) { Set-Pill $o "Official download$(if ($h.Source -eq 'Link') { ' (vendor link)' })" 'good' } elseif ($h.Source -eq 'Page') { Set-Pill $o 'Vendor page only' 'warn' } else { Set-Pill $o 'No official download now' 'none' }
         $o })
-    $El.ListGrid.ItemsSource = $script:ListRows
+    $El.ListGrid.ItemsSource = @($script:ListRows)
     $El.ListInfo.Text = "$($allRows.Count) Windows applications in your list, $($catalogRows.Count) with an official download. Showing $($script:ListRows.Count). Double-click or select several and click Add selected."
 }
 $El.ListFind.Add_TextChanged({ Update-ListGrid }); $El.ListFormat.Add_SelectionChanged({ Update-ListGrid })
@@ -561,7 +561,7 @@ function Update-AppsTabs {
     if ($list) { $El.AddedEmpty.Visibility = 'Collapsed'; if (-not $script:ListRows) { Update-ListGrid } }
     else {
         $rows = if ($added) { @($script:Added) } else { @($script:StdRows) }
-        $El.AppsGrid.ItemsSource = $rows
+        $El.AppsGrid.ItemsSource = @($rows)
         $El.AddedEmpty.Visibility = if ($added -and -not $rows) { 'Visible' } else { 'Collapsed' }
     }
     $El.TabAdded.Content = "Added by you ($($script:Added.Count))"
@@ -751,7 +751,7 @@ function Update-Dashboard {
         Set-Pill $o '-' 'none' -Sev; Set-Pill $o $r.Status $(if ($r.Status -eq 'Held') { 'bad' } else { 'warn' }); [void]$attn.Add($o)
     }
     $script:AttnRows = @($attn)
-    $El.AttnGrid.ItemsSource = $script:AttnRows
+    $El.AttnGrid.ItemsSource = @($script:AttnRows)
     $El.AttnEmpty.Visibility = if ($script:AttnRows) { 'Collapsed' } else { 'Visible' }
     $El.AttnCount.Text = if ($script:AttnRows) { "$($script:AttnRows.Count) item(s)" } else { '' }
     # Cards
