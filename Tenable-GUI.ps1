@@ -189,7 +189,20 @@ function Show-VulnerabilitiesDialog {
     $script:VulnCopyPrompt = {
         param([string]$Site)
         $T = $script:VulnDlg; if (-not $T.Current) { return }
-        [Windows.Forms.Clipboard]::SetDataObject((New-VulnPrompt $T.Current), $true, 10, 100)
+        $prompt = New-VulnPrompt $T.Current
+        try { [Windows.Forms.Clipboard]::SetDataObject($prompt, $true, 10, 100) }
+        catch {
+            # Another program holds the clipboard: show the prompt so it can be copied by hand.
+            $T.Note.Text = 'The clipboard is busy (another program is using it). The prompt is shown in a window: press Ctrl+A, then Ctrl+C.'
+            $T.Note.ForeColor = [Drawing.Color]::DarkOrange
+            if (-not $script:VulnNoConfirm) {
+                $pd = New-Dialog 'Prompt for the AI chat' 700 520
+                $pt = New-Object Windows.Forms.TextBox -Property @{ Multiline = $true; ScrollBars = 'Vertical'; ReadOnly = $true; Text = ($prompt -replace "`r?`n", "`r`n"); Location = '12,12'; Size = '660,420'; Font = New-Object Drawing.Font('Consolas', 9) }
+                $pd.Controls.Add($pt); $pd.Add_Shown({ $pt.SelectAll(); $pt.Focus() })
+                [void]$pd.ShowDialog((Get-OwnerForm))
+            }
+            return
+        }
         if ($Site -and $script:AiChatSites.Contains($Site)) { try { Start-Process $script:AiChatSites[$Site] } catch { } }
         $T.Note.Text = "Prompt copied (no host names or IP addresses in it).$(if ($Site) { " $Site is opening in your browser:" }) paste it there, copy the whole answer, then click Paste AI answer."
         $T.Note.ForeColor = [Drawing.SystemColors]::ControlText
@@ -201,7 +214,7 @@ function Show-VulnerabilitiesDialog {
     $T.Prompt.Add_Click({ $T = $script:VulnDlg; $T.PromptMenu.Show($T.Prompt, (New-Object Drawing.Point(0, $T.Prompt.Height))) })
     $T.Paste.Add_Click({
         $T = $script:VulnDlg; if (-not $T.Current) { return }
-        $txt = [Windows.Forms.Clipboard]::GetText()
+        $txt = ''; for ($i = 0; $i -lt 10; $i++) { try { $txt = [Windows.Forms.Clipboard]::GetText(); break } catch { Start-Sleep -Milliseconds 100 } }
         $r = Read-VulnScriptsFromText $txt
         if (-not $r.Detect -and -not $r.Fix) { [Windows.Forms.MessageBox]::Show('The clipboard has no code blocks marked detect and fix. Copy the whole answer from the AI chat and try again.', 'Tenable', 'OK', 'Information') | Out-Null; return }
         $T.Detect.Text = $r.Detect -replace "(?<!`r)`n", "`r`n"; $T.Fix.ReadOnly = $false; $T.Fix.BackColor = [Drawing.SystemColors]::Window
