@@ -613,7 +613,7 @@ function Show-AiSettingsDialog {
         $D.Web.Enabled = -not $local
         $have = [bool](Get-AiApiKey $p)
         $D.Remove.Enabled = $have -and -not $local
-        $D.State.Text = if ($local) { 'No key and no internet: the model runs on this PC (or the address above). Install Ollama from ollama.com, then run: ollama pull <model>. Local models write weaker scripts: review them carefully.' }
+        $D.State.Text = if ($local) { 'No key, no internet: runs on this PC. Install Ollama (ollama.com), then run: ollama pull <model>. Local models write weaker scripts: review them.' }
                         elseif ($have) { 'A key is saved. Leave the box empty to keep it.' } else { "No key saved yet. Get one at $($script:AiProviders[$p].Site)." }
         $D.State.ForeColor = if ($have -and -not $local) { [Drawing.Color]::DarkGreen } else { [Drawing.Color]::Gray }
         $D.Site.Text = $script:AiProviders[$p].Site
