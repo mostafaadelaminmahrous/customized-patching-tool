@@ -424,14 +424,18 @@ try {
         $ov = @(for ($i = 1; $i -lt $btns.Count; $i++) { if ($btns[$i].Left -lt $btns[$i - 1].Right) { $btns[$i].Text } })
         Check 'dialog: tab 1 buttons do not overlap and fit' (-not $ov -and $btns[-1].Right -le $T.Lv.Right) ($ov -join ', ')
         & $script:VulnCopyPrompt ''
-        Check 'dialog: Copy only puts the prompt on the clipboard (no IPs)' ([Windows.Forms.Clipboard]::GetText() -match 'SMB Signing' -and [Windows.Forms.Clipboard]::GetText() -notmatch '10\.1\.1\.')
+        if ($T.Note.Text -match 'clipboard is busy') { Say 'NOTE  clipboard held by another program on this PC: the prompt window fallback was used (not a failure)' }
+        else { Check 'dialog: Copy only puts the prompt on the clipboard (no IPs)' ([Windows.Forms.Clipboard]::GetText() -match 'SMB Signing' -and [Windows.Forms.Clipboard]::GetText() -notmatch '10\.1\.1\.') }
         $tom = @($T.Lv.Items | Where-Object { $_.Text -eq '200001' })[0]; $T.Lv.SelectedItems.Clear(); $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
         Check 'dialog: app upgrade without a package shows read-only fix' ($T.Fix.ReadOnly)
         $man = @($T.Lv.Items | Where-Object { $_.Text -eq '99999' })[0]; $T.Lv.SelectedItems.Clear(); $man.Selected = $true; [Windows.Forms.Application]::DoEvents()
-        [Windows.Forms.Clipboard]::SetText($answer); $T.Paste.PerformClick(); [Windows.Forms.Application]::DoEvents()
-        Check 'dialog: pasted answer fills the scripts' ($T.Detect.Text -match 'exit 1' -and $T.Fix.Text -match 'Set-ItemProperty')
-        $T.Approve.PerformClick(); [Windows.Forms.Application]::DoEvents()
-        Check 'dialog: pasted fix approved as a script from the AI chat' ((Read-VulnState)['99999'].Fix.Source -eq 'AI chat (pasted)' -and (Read-VulnState)['99999'].Fix.Type -eq 'Script')
+        $clipOk = $true; try { [Windows.Forms.Clipboard]::SetDataObject($answer, $true, 10, 100) } catch { $clipOk = $false }
+        if ($clipOk) {
+            $T.Paste.PerformClick(); [Windows.Forms.Application]::DoEvents()
+            Check 'dialog: pasted answer fills the scripts' ($T.Detect.Text -match 'exit 1' -and $T.Fix.Text -match 'Set-ItemProperty')
+            $T.Approve.PerformClick(); [Windows.Forms.Application]::DoEvents()
+            Check 'dialog: pasted fix approved as a script from the AI chat' ((Read-VulnState)['99999'].Fix.Source -eq 'AI chat (pasted)' -and (Read-VulnState)['99999'].Fix.Type -eq 'Script')
+        } else { Say 'NOTE  clipboard held by another program on this PC: paste checks not run here (they run on GitHub)' }
         & $script:VulnApplyAi '200001' $aiFix
         $tom = @($T.Lv.Items | Where-Object { $_.Text -eq '200001' })[0]; $T.Lv.SelectedItems.Clear(); $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
         Check 'dialog: Claude fix shown for review (editable, Needs review)' (-not $T.Fix.ReadOnly -and $T.Fix.Text -match 'Set-ItemProperty' -and $T.Action.Text -match 'Claude' -and $tom.SubItems[6].Text -eq 'Needs review' -and $T.Sources.Text -match 'vendor.example.com')

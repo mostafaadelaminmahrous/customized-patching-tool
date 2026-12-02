@@ -1,0 +1,583 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:wfi="clr-namespace:System.Windows.Forms.Integration;assembly=WindowsFormsIntegration"
+        Title="Customized Patching Tool" Width="1320" Height="860" MinWidth="1040" MinHeight="640"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13"
+        Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <!-- Modern window of the Customized Patching Tool. Colors are DynamicResources that ModernUI.ps1 swaps for light/dark and the brand color. -->
+  <Window.Resources>
+    <SolidColorBrush x:Key="Bg" Color="#F5F6F8"/>
+    <SolidColorBrush x:Key="Surface" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="Sidebar" Color="#FBFBFC"/>
+    <SolidColorBrush x:Key="Line" Color="#E3E6EA"/>
+    <SolidColorBrush x:Key="Text" Color="#1B1F24"/>
+    <SolidColorBrush x:Key="SubText" Color="#5F6670"/>
+    <SolidColorBrush x:Key="Hover" Color="#EEF1F5"/>
+    <SolidColorBrush x:Key="Accent" Color="#1F4E79"/>
+    <SolidColorBrush x:Key="AccentText" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="AccentSoft" Color="#E4ECF4"/>
+    <SolidColorBrush x:Key="FooterBg" Color="#EDEFF2"/>
+    <SolidColorBrush x:Key="LinkText" Color="#1F4E79"/>
+
+    <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="NoWrap"/></Style>
+    <Style x:Key="Sub" TargetType="TextBlock"><Setter Property="Foreground" Value="{DynamicResource SubText}"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style x:Key="H1" TargetType="TextBlock"><Setter Property="FontSize" Value="26"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style x:Key="H2" TargetType="TextBlock"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+      <Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="8"/><Setter Property="Padding" Value="16"/>
+    </Style>
+
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="14,7"/><Setter Property="Margin" Value="6,0,0,0"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Opacity" Value="0.85"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style TargetType="ToggleButton">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <StackPanel Orientation="Horizontal"><ContentPresenter VerticalAlignment="Center"/><TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="9" Margin="8,1,0,0" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Link" TargetType="Button">
+      <Setter Property="Foreground" Value="{DynamicResource LinkText}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="6,0,0,0"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><TextBlock Text="{TemplateBinding Content}" TextDecorations="Underline"/></ControlTemplate></Setter.Value></Setter>
+    </Style>
+
+    <!-- Sidebar entries are radio buttons: one page at a time. -->
+    <Style x:Key="Nav" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Margin" Value="8,1"/><Setter Property="Cursor" Value="Hand"/><Setter Property="GroupName" Value="nav"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="b" Background="Transparent" CornerRadius="6" Padding="12,8">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="26"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" FontFamily="Segoe MDL2 Assets" FontSize="14" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/>
+                <ContentPresenter Grid.Column="1" VerticalAlignment="Center"/>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="NavGroup" TargetType="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource SubText}"/><Setter Property="FontSize" Value="11"/><Setter Property="Margin" Value="20,14,0,4"/>
+    </Style>
+    <!-- Tabs and filter chips inside a page. -->
+    <Style x:Key="Tab" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource SubText}"/><Setter Property="Margin" Value="0,0,22,0"/><Setter Property="Cursor" Value="Hand"/><Setter Property="FontSize" Value="14"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="b" BorderThickness="0,0,0,3" BorderBrush="Transparent" Padding="2,4,2,8"><ContentPresenter/></Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Chip" TargetType="RadioButton">
+      <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="RadioButton">
+            <Border x:Name="b" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}" CornerRadius="14" Padding="12,4"><ContentPresenter/></Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="CheckBox"><Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+    <Style TargetType="RadioButton"><Setter Property="Foreground" Value="{DynamicResource Text}"/></Style>
+    <Style TargetType="TextBox">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="Padding" Value="6,5"/><Setter Property="CaretBrush" Value="{DynamicResource Text}"/>
+    </Style>
+    <Style TargetType="ProgressBar"><Setter Property="Height" Value="8"/><Setter Property="Foreground" Value="{DynamicResource Accent}"/><Setter Property="Background" Value="{DynamicResource Hover}"/><Setter Property="BorderThickness" Value="0"/></Style>
+
+    <!-- Tables -->
+    <Style TargetType="DataGrid">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="BorderThickness" Value="0"/><Setter Property="GridLinesVisibility" Value="Horizontal"/>
+      <Setter Property="HorizontalGridLinesBrush" Value="{DynamicResource Line}"/><Setter Property="HeadersVisibility" Value="Column"/>
+      <Setter Property="RowHeight" Value="38"/><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="CanUserAddRows" Value="False"/>
+      <Setter Property="CanUserDeleteRows" Value="False"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="SelectionMode" Value="Extended"/>
+      <Setter Property="RowBackground" Value="{DynamicResource Surface}"/><Setter Property="AlternatingRowBackground" Value="{DynamicResource Surface}"/>
+      <Setter Property="VerticalGridLinesBrush" Value="Transparent"/>
+    </Style>
+    <Style TargetType="DataGridColumnHeader">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource SubText}"/>
+      <Setter Property="Padding" Value="10,8"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="0,0,0,1"/>
+    </Style>
+    <Style TargetType="DataGridCell">
+      <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="10,0"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="DataGridCell">
+            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center"/></Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource AccentSoft}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/></Trigger>
+      </Style.Triggers>
+    </Style>
+    <!-- A colored pill: the row gives the text and the two colors (Pill, PillBg, PillFg or Sev, SevBg, SevFg). -->
+    <DataTemplate x:Key="StatusPill">
+      <Border Background="{Binding PillBg}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left"><TextBlock Text="{Binding Pill}" Foreground="{Binding PillFg}" FontSize="12" FontWeight="SemiBold"/></Border>
+    </DataTemplate>
+    <DataTemplate x:Key="SevPill">
+      <Border Background="{Binding SevBg}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left"><TextBlock Text="{Binding Sev}" Foreground="{Binding SevFg}" FontSize="12" FontWeight="SemiBold"/></Border>
+    </DataTemplate>
+    <DataTemplate x:Key="PickBox">
+      <CheckBox IsChecked="{Binding Pick, Mode=OneWay}" Tag="pick" HorizontalAlignment="Center"/>
+    </DataTemplate>
+  </Window.Resources>
+
+  <Grid Background="{DynamicResource Bg}">
+    <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="236"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+    <!-- ===================== sidebar ===================== -->
+    <Border Grid.Row="0" Grid.Column="0" Background="{DynamicResource Sidebar}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0">
+      <DockPanel LastChildFill="True">
+        <Border DockPanel.Dock="Top" Padding="16,16,12,14" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Margin="0,0,0,6">
+          <StackPanel Orientation="Horizontal">
+            <Border x:Name="LogoBox" Width="38" Height="38" CornerRadius="8" Background="{DynamicResource Accent}">
+              <Grid>
+                <TextBlock x:Name="LogoText" Text="CP" Foreground="{DynamicResource AccentText}" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Image x:Name="LogoImage" Stretch="Uniform" Margin="3" Visibility="Collapsed"/>
+              </Grid>
+            </Border>
+            <StackPanel Margin="10,0,0,0" VerticalAlignment="Center">
+              <TextBlock x:Name="CompanyText" Text="Customized Patching Tool" FontWeight="SemiBold" FontSize="14" MaxWidth="160" TextTrimming="CharacterEllipsis"/>
+              <TextBlock x:Name="WorkspaceText" Text="Patching workspace" Style="{StaticResource Sub}" FontSize="12"/>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+        <StackPanel DockPanel.Dock="Bottom" Margin="0,0,0,10">
+          <Border BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Margin="8,0,8,6"/>
+          <StackPanel Orientation="Horizontal" Margin="20,4,8,6">
+            <Ellipse x:Name="SccmDot" Width="8" Height="8" Fill="#9AA0A6" VerticalAlignment="Center"/>
+            <TextBlock x:Name="SccmText" Text="SCCM: not connected" Margin="8,0,0,0" Style="{StaticResource Sub}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="180"/>
+          </StackPanel>
+          <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" Tag="&#xE713;" Content="Settings"/>
+        </StackPanel>
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel>
+            <RadioButton x:Name="NavDashboard" Style="{StaticResource Nav}" Tag="&#xE80F;" Content="Dashboard" IsChecked="True"/>
+            <TextBlock Text="DOWNLOAD" Style="{StaticResource NavGroup}"/>
+            <RadioButton x:Name="NavWinUpd" Style="{StaticResource Nav}" Tag="&#xE7F8;" Content="Windows updates"/>
+            <RadioButton x:Name="NavApps" Style="{StaticResource Nav}" Tag="&#xE71D;" Content="Third-party apps"/>
+            <TextBlock Text="SCCM" Style="{StaticResource NavGroup}"/>
+            <RadioButton x:Name="NavPublish" Style="{StaticResource Nav}" Tag="&#xE898;" Content="Publish to SCCM"/>
+            <RadioButton x:Name="NavScan" Style="{StaticResource Nav}" Tag="&#xE721;" Content="Version scan"/>
+            <RadioButton x:Name="NavStatus" Style="{StaticResource Nav}" Tag="&#xE9D9;" Content="Deployment status"/>
+            <RadioButton x:Name="NavPilot" Style="{StaticResource Nav}" Tag="&#xE7C1;" Content="Pilot rollouts"/>
+            <RadioButton x:Name="NavMembers" Style="{StaticResource Nav}" Tag="&#xE716;" Content="Collection members"/>
+            <TextBlock Text="VULNERABILITIES" Style="{StaticResource NavGroup}"/>
+            <RadioButton x:Name="NavVuln" Style="{StaticResource Nav}" Tag="&#xE83D;" Content="Tenable remediation"/>
+            <TextBlock Text="AUTOMATION" Style="{StaticResource NavGroup}"/>
+            <RadioButton x:Name="NavSchedule" Style="{StaticResource Nav}" Tag="&#xE823;" Content="Schedule and alerts"/>
+          </StackPanel>
+        </ScrollViewer>
+      </DockPanel>
+    </Border>
+
+    <!-- ===================== pages ===================== -->
+    <Grid Grid.Row="0" Grid.Column="1">
+      <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+      <!-- Dashboard -->
+      <Grid x:Name="PageDashboard" Margin="28,22,28,16">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="DashOpenReports" Content="Open reports folder"/>
+            <Button x:Name="DashCheck" Content="Check for updates" Style="{StaticResource Primary}"/>
+          </StackPanel>
+          <StackPanel>
+            <TextBlock x:Name="DashHello" Text="Good morning" Style="{StaticResource H1}"/>
+            <TextBlock x:Name="DashSub" Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+          </StackPanel>
+        </DockPanel>
+        <UniformGrid Grid.Row="1" Columns="4" Margin="0,18,0,16">
+          <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+            <TextBlock Text="New to download" Style="{StaticResource Sub}"/>
+            <TextBlock x:Name="CardNew" Text="-" FontSize="30" FontWeight="SemiBold" Margin="0,6,0,2"/>
+            <TextBlock x:Name="CardNewSub" Style="{StaticResource Sub}" FontSize="12"/></StackPanel></Border>
+          <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+            <TextBlock Text="Published to SCCM" Style="{StaticResource Sub}"/>
+            <TextBlock x:Name="CardPub" Text="-" FontSize="30" FontWeight="SemiBold" Margin="0,6,0,2"/>
+            <TextBlock x:Name="CardPubSub" Style="{StaticResource Sub}" FontSize="12"/></StackPanel></Border>
+          <Border Style="{StaticResource Card}" Margin="0,0,12,0"><StackPanel>
+            <TextBlock Text="Failed" Style="{StaticResource Sub}"/>
+            <TextBlock x:Name="CardFail" Text="-" FontSize="30" FontWeight="SemiBold" Margin="0,6,0,2"/>
+            <TextBlock x:Name="CardFailSub" Style="{StaticResource Sub}" FontSize="12"/></StackPanel></Border>
+          <Border Style="{StaticResource Card}"><StackPanel>
+            <TextBlock Text="Pilots waiting" Style="{StaticResource Sub}"/>
+            <TextBlock x:Name="CardPilot" Text="-" FontSize="30" FontWeight="SemiBold" Margin="0,6,0,2"/>
+            <TextBlock x:Name="CardPilotSub" Style="{StaticResource Sub}" FontSize="12"/></StackPanel></Border>
+        </UniformGrid>
+        <Grid Grid.Row="2">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="340"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,14,0">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="16,14,16,8">
+                <TextBlock x:Name="AttnCount" DockPanel.Dock="Right" Style="{StaticResource Sub}"/>
+                <TextBlock Text="What needs attention" Style="{StaticResource H2}"/>
+              </DockPanel>
+              <Grid>
+                <DataGrid x:Name="AttnGrid" SelectionMode="Single">
+                  <DataGrid.Columns>
+                    <DataGridTemplateColumn Header="Item" Width="*">
+                      <DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Key, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" "/><Run Text="{Binding Title, Mode=OneWay}"/></TextBlock></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                    <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="90"/>
+                    <DataGridTemplateColumn Header="Severity" Width="110" CellTemplate="{StaticResource SevPill}"/>
+                    <DataGridTemplateColumn Header="Status" Width="150" CellTemplate="{StaticResource StatusPill}"/>
+                  </DataGrid.Columns>
+                </DataGrid>
+                <TextBlock x:Name="AttnEmpty" Text="Nothing needs attention. Run 'Check for updates' to look for new versions." Style="{StaticResource Sub}" Margin="16,60,16,0" HorizontalAlignment="Center" Visibility="Collapsed"/>
+              </Grid>
+            </DockPanel>
+          </Border>
+          <Grid Grid.Column="1">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+              <StackPanel>
+                <DockPanel><Button x:Name="DashSchedule" DockPanel.Dock="Right" Style="{StaticResource Link}" Content="Change"/><TextBlock Text="Schedule" Style="{StaticResource H2}"/></DockPanel>
+                <TextBlock x:Name="DashScheduleText" Style="{StaticResource Sub}" Margin="0,8,0,0"/>
+              </StackPanel>
+            </Border>
+            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="16,14,16,6"><Button x:Name="DashViewLog" DockPanel.Dock="Right" Style="{StaticResource Link}" Content="View log"/><TextBlock Text="Recent activity" Style="{StaticResource H2}"/></DockPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="ActivityList" Margin="16,0,16,12"/></ScrollViewer>
+              </DockPanel>
+            </Border>
+          </Grid>
+        </Grid>
+      </Grid>
+
+      <!-- Windows updates -->
+      <Grid x:Name="PageWinUpd" Margin="28,22,28,16" Visibility="Collapsed">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel>
+          <TextBlock Text="Windows updates" Style="{StaticResource H1}"/>
+          <TextBlock Text="Security updates from Microsoft only (Update Catalog, .NET release data, Microsoft download links). Every file is checked by SHA-512 or Microsoft signature." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+        </StackPanel>
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,12" Padding="12">
+          <DockPanel>
+            <Button x:Name="WinCheck" DockPanel.Dock="Right" Content="Check for updates" Style="{StaticResource Primary}" VerticalAlignment="Top"/>
+            <WrapPanel>
+              <ComboBox x:Name="WinMonth" Width="250" Margin="0,0,8,0" VerticalContentAlignment="Center"/>
+              <TextBox x:Name="WinFind" Width="190" Margin="0,0,8,0" ToolTip="Search KB or title"/>
+              <ToggleButton x:Name="WinOsBtn" Content="Windows versions" Padding="12,5" Margin="0,0,8,0"/>
+              <ToggleButton x:Name="WinTypesBtn" Content="Update types" Padding="12,5" Margin="0,0,8,0"/>
+              <ToggleButton x:Name="WinProdBtn" Content="Server products" Padding="12,5" Margin="0,0,8,0"/>
+            </WrapPanel>
+          </DockPanel>
+        </Border>
+        <Popup x:Name="WinOsPop" PlacementTarget="{Binding ElementName=WinOsBtn}" StaysOpen="False" AllowsTransparency="True">
+          <Border Style="{StaticResource Card}" Padding="12"><StackPanel x:Name="WinOsList"/></Border>
+        </Popup>
+        <Popup x:Name="WinTypesPop" PlacementTarget="{Binding ElementName=WinTypesBtn}" StaysOpen="False" AllowsTransparency="True">
+          <Border Style="{StaticResource Card}" Padding="12"><StackPanel x:Name="WinTypesList"/></Border>
+        </Popup>
+        <Popup x:Name="WinProdPop" PlacementTarget="{Binding ElementName=WinProdBtn}" StaysOpen="False" AllowsTransparency="True">
+          <Border Style="{StaticResource Card}" Padding="12"><WrapPanel x:Name="WinProdList" MaxWidth="720"/></Border>
+        </Popup>
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,12">
+          <RadioButton x:Name="SevAll" Style="{StaticResource Chip}" GroupName="sev" Content="All" IsChecked="True"/>
+          <RadioButton x:Name="SevCritical" Style="{StaticResource Chip}" GroupName="sev" Content="Critical"/>
+          <RadioButton x:Name="SevImportant" Style="{StaticResource Chip}" GroupName="sev" Content="Important"/>
+          <RadioButton x:Name="SevOther" Style="{StaticResource Chip}" GroupName="sev" Content="Moderate / other"/>
+          <RadioButton x:Name="SevExploited" Style="{StaticResource Chip}" GroupName="sev" Content="Exploited now"/>
+        </StackPanel>
+        <Border Grid.Row="3" Style="{StaticResource Card}" Padding="0">
+          <Grid>
+            <DataGrid x:Name="WinGrid">
+              <DataGrid.Columns>
+                <DataGridTemplateColumn Width="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="WinPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
+                <DataGridTextColumn Header="KB" Binding="{Binding Key}" Width="100" FontWeight="SemiBold"/>
+                <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*"/>
+                <DataGridTemplateColumn Header="Severity" Width="120" CellTemplate="{StaticResource SevPill}"/>
+                <DataGridTextColumn Header="CVEs" Binding="{Binding Cves}" Width="110"/>
+                <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="170"/>
+                <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="80"/>
+                <DataGridTemplateColumn Header="Status" Width="150" CellTemplate="{StaticResource StatusPill}"/>
+              </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock x:Name="WinEmpty" Text="Pick the Windows versions, update types and month, then click Check for updates." Style="{StaticResource Sub}" HorizontalAlignment="Center" Margin="0,80,0,0"/>
+          </Grid>
+        </Border>
+        <Border Grid.Row="4" Style="{StaticResource Card}" Margin="0,12,0,0" Padding="14,10">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <Button x:Name="WinOpenFolder" Content="Open folder"/>
+              <Button x:Name="WinSccm" Content="Send to SCCM..."/>
+              <Button x:Name="WinDownload" Content="Download" Style="{StaticResource Primary}"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Border Background="{DynamicResource AccentSoft}" CornerRadius="10" Padding="8,2"><TextBlock x:Name="WinSelText" Text="0 selected" FontWeight="SemiBold"/></Border>
+              <TextBlock x:Name="WinInfo" Style="{StaticResource Sub}" Margin="10,0,16,0" VerticalAlignment="Center"/>
+              <CheckBox x:Name="WinForce" Content="Download again even if already there"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+      </Grid>
+
+      <!-- Third-party applications -->
+      <Grid x:Name="PageApps" Margin="28,22,28,16" Visibility="Collapsed">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="AppsSites" Content="Sites to allow"/>
+            <Button x:Name="AppsCheck" Content="Check for updates"/>
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="Third-party applications" Style="{StaticResource H1}"/>
+            <TextBlock Text="Latest installers from official vendor sites only. &quot;Latest&quot; is looked up at run time." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+          </StackPanel>
+        </DockPanel>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,10">
+          <RadioButton x:Name="TabStd" Style="{StaticResource Tab}" GroupName="appstab" IsChecked="True" Content="Standard apps"/>
+          <RadioButton x:Name="TabList" Style="{StaticResource Tab}" GroupName="appstab" Content="From your Windows app list"/>
+          <RadioButton x:Name="TabAdded" Style="{StaticResource Tab}" GroupName="appstab" Content="Added by you"/>
+        </StackPanel>
+        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0">
+          <Grid>
+            <DataGrid x:Name="AppsGrid">
+              <DataGrid.Columns>
+                <DataGridTemplateColumn Width="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="AppsPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
+                <DataGridTemplateColumn Header="Application" Width="*">
+                  <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                    <StackPanel Orientation="Horizontal">
+                      <Border Width="28" Height="28" CornerRadius="6" Background="{Binding IconBg}"><TextBlock Text="{Binding Initials}" Foreground="White" FontWeight="Bold" FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                      <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    </StackPanel>
+                  </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+                <DataGridTextColumn Header="Format" Binding="{Binding Format}" Width="190"/>
+                <DataGridTextColumn Header="Downloaded" Binding="{Binding Current}" Width="140"/>
+                <DataGridTextColumn Header="Latest" Binding="{Binding Latest}" Width="140"/>
+                <DataGridTemplateColumn Header="Status" Width="190" CellTemplate="{StaticResource StatusPill}"/>
+              </DataGrid.Columns>
+            </DataGrid>
+            <DockPanel x:Name="ListPanel" Visibility="Collapsed" Margin="14">
+              <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                <Button x:Name="ListAdd" DockPanel.Dock="Right" Content="Add selected" Style="{StaticResource Primary}"/>
+                <ComboBox x:Name="ListFormat" DockPanel.Dock="Right" Width="170" Margin="8,0,0,0" VerticalContentAlignment="Center"/>
+                <TextBox x:Name="ListFind" ToolTip="Type part of an application name"/>
+              </DockPanel>
+              <TextBlock x:Name="ListInfo" DockPanel.Dock="Bottom" Style="{StaticResource Sub}" Margin="0,8,0,0"/>
+              <DataGrid x:Name="ListGrid">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Application" Binding="{Binding Name}" Width="*"/>
+                  <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}" Width="220"/>
+                  <DataGridTextColumn Header="Format" Binding="{Binding Format}" Width="80"/>
+                  <DataGridTemplateColumn Header="Download" Width="230" CellTemplate="{StaticResource StatusPill}"/>
+                </DataGrid.Columns>
+              </DataGrid>
+            </DockPanel>
+            <TextBlock x:Name="AddedEmpty" Visibility="Collapsed" Text="Nothing added yet. Open 'From your Windows app list', select applications and click Add selected." Style="{StaticResource Sub}" HorizontalAlignment="Center" Margin="0,80,0,0"/>
+          </Grid>
+        </Border>
+        <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,12,0,0" Padding="14,10">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <Button x:Name="AppsRemove" Content="Remove from list" Visibility="Collapsed"/>
+              <Button x:Name="AppsSchedule" Content="Schedule..."/>
+              <Button x:Name="AppsSccm" Content="Send to SCCM..."/>
+              <Button x:Name="AppsDownload" Content="Download" Style="{StaticResource Primary}"/>
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Border Background="{DynamicResource AccentSoft}" CornerRadius="10" Padding="8,2"><TextBlock x:Name="AppsSelText" Text="0 selected" FontWeight="SemiBold"/></Border>
+              <CheckBox x:Name="AppsKeepPrev" Content="Keep the previous version (quick rollback)" Margin="12,0,0,0"/>
+              <CheckBox x:Name="AppsForce" Content="Download again" Margin="12,0,0,0"/>
+            </StackPanel>
+          </DockPanel>
+        </Border>
+      </Grid>
+
+      <!-- Publish to SCCM: the proven SCCM screen, hosted here -->
+      <Grid x:Name="PagePublish" Visibility="Collapsed">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <StackPanel Margin="28,22,28,10">
+          <TextBlock Text="Publish to SCCM" Style="{StaticResource H1}"/>
+          <TextBlock Text="Connect to SCCM, pick what to publish, then create the packages (1), create and deploy them (2), or deploy existing ones (3)." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+        </StackPanel>
+        <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
+          <wfi:WindowsFormsHost x:Name="SccmHost"/>
+        </Border>
+      </Grid>
+
+      <!-- SCCM tools, vulnerabilities, schedule: one layout, filled by ModernUI.ps1 -->
+      <ScrollViewer x:Name="PageTool" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="28,22,28,16">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" x:Name="ToolButtons"/>
+            <StackPanel>
+              <TextBlock x:Name="ToolTitle" Style="{StaticResource H1}"/>
+              <TextBlock x:Name="ToolSub" Style="{StaticResource Sub}" Margin="0,2,0,0" MaxWidth="820" HorizontalAlignment="Left"/>
+            </StackPanel>
+          </DockPanel>
+          <UniformGrid x:Name="ToolCards" Columns="3" Margin="0,18,0,0"/>
+          <Border x:Name="ToolTableCard" Style="{StaticResource Card}" Padding="0" Margin="0,16,0,0" Visibility="Collapsed">
+            <DockPanel>
+              <TextBlock x:Name="ToolTableTitle" DockPanel.Dock="Top" Style="{StaticResource H2}" Margin="16,14,16,6"/>
+              <DataGrid x:Name="ToolGrid" MaxHeight="420"/>
+            </DockPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+            <StackPanel>
+              <TextBlock Text="How it works" Style="{StaticResource H2}"/>
+              <StackPanel x:Name="ToolSteps" Margin="0,8,0,0"/>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- Settings -->
+      <ScrollViewer x:Name="PageSettings" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="28,22,28,16" MaxWidth="900" HorizontalAlignment="Left">
+          <TextBlock Text="Settings" Style="{StaticResource H1}"/>
+          <TextBlock Text="Shared with the classic window: both use the same settings files in the tool folder." Style="{StaticResource Sub}" Margin="0,2,0,16"/>
+          <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="170"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <TextBlock Text="Folders" Style="{StaticResource H2}" Grid.ColumnSpan="3" Margin="0,0,0,10"/>
+              <TextBlock Grid.Row="1" Text="Save installers to" VerticalAlignment="Center"/>
+              <TextBox x:Name="SetTarget" Grid.Row="1" Grid.Column="1" Margin="0,4"/>
+              <Button x:Name="SetTargetBrowse" Grid.Row="1" Grid.Column="2" Content="Browse..."/>
+              <TextBlock Grid.Row="2" Text="Office configuration" VerticalAlignment="Center"/>
+              <TextBox x:Name="SetOffice" Grid.Row="2" Grid.Column="1" Margin="0,4"/>
+              <Button x:Name="SetOfficeBrowse" Grid.Row="2" Grid.Column="2" Content="Browse..."/>
+              <TextBlock Grid.Row="3" Text="Log folder" VerticalAlignment="Center"/>
+              <TextBox x:Name="SetLog" Grid.Row="3" Grid.Column="1" Margin="0,4" ToolTip="Leave empty to use the Logs folder inside the installers folder."/>
+              <Button x:Name="SetLogBrowse" Grid.Row="3" Grid.Column="2" Content="Browse..."/>
+              <TextBlock Grid.Row="4" Grid.Column="1" Text="Leave the log folder empty to use the Logs folder inside the installers folder." Style="{StaticResource Sub}" FontSize="12"/>
+            </Grid>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+            <StackPanel>
+              <TextBlock Text="Appearance" Style="{StaticResource H2}" Margin="0,0,0,10"/>
+              <StackPanel Orientation="Horizontal">
+                <RadioButton x:Name="ThemeLight" Content="Light" GroupName="theme" Margin="0,0,18,0"/>
+                <RadioButton x:Name="ThemeDark" Content="Dark" GroupName="theme" Margin="0,0,18,0"/>
+                <RadioButton x:Name="ThemeSystem" Content="Same as Windows" GroupName="theme"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="170"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+              <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+              <TextBlock Text="Branding" Style="{StaticResource H2}" Grid.ColumnSpan="3" Margin="0,0,0,10"/>
+              <TextBlock Grid.Row="1" Text="Company name" VerticalAlignment="Center"/>
+              <TextBox x:Name="SetCompany" Grid.Row="1" Grid.Column="1" Margin="0,4"/>
+              <TextBlock Grid.Row="2" Text="Brand color (#RRGGBB)" VerticalAlignment="Center"/>
+              <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Margin="0,4">
+                <TextBox x:Name="SetColor" Width="110"/>
+                <Border x:Name="SetColorPreview" Width="26" Height="26" CornerRadius="5" Margin="10,0,0,0" BorderBrush="{DynamicResource Line}" BorderThickness="1"/>
+                <WrapPanel x:Name="SetColorSwatches" Margin="12,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <TextBlock Grid.Row="3" Text="Logo (PNG or JPG)" VerticalAlignment="Center"/>
+              <TextBox x:Name="SetLogo" Grid.Row="3" Grid.Column="1" Margin="0,4"/>
+              <Button x:Name="SetLogoBrowse" Grid.Row="3" Grid.Column="2" Content="Browse..."/>
+              <TextBlock Grid.Row="4" Grid.Column="1" Text="The footer &quot;Developed by Mostafa Adel Amin&quot; is fixed and always shown." Style="{StaticResource Sub}" FontSize="12"/>
+            </Grid>
+          </Border>
+          <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+            <Button x:Name="SetSave" Content="Save settings" Style="{StaticResource Primary}" Margin="0"/>
+            <Button x:Name="SetClassic" Content="Open the classic window"/>
+            <Button x:Name="SetReports" Content="Reports and alerts..."/>
+          </StackPanel>
+          <TextBlock x:Name="SetMsg" Style="{StaticResource Sub}" Margin="0,10,0,0"/>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- Run panel: progress of a download or check (all pages) -->
+      <Border x:Name="RunPanel" Grid.Row="1" Visibility="Collapsed" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="28,10,28,12">
+        <StackPanel>
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+              <Button x:Name="RunLogToggle" Content="Show log"/>
+              <Button x:Name="RunOpenLog" Content="Open log file"/>
+              <Button x:Name="RunCancel" Content="Cancel"/>
+              <Button x:Name="RunHide" Content="Hide"/>
+            </StackPanel>
+            <TextBlock x:Name="RunTitle" FontWeight="SemiBold" VerticalAlignment="Center"/>
+          </DockPanel>
+          <Grid Margin="0,8,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="24"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <StackPanel><TextBlock x:Name="RunOverallText" Style="{StaticResource Sub}" FontSize="12"/><ProgressBar x:Name="RunOverall" Margin="0,4,0,0" Maximum="1"/></StackPanel>
+            <StackPanel Grid.Column="2"><TextBlock x:Name="RunCurrentText" Style="{StaticResource Sub}" FontSize="12" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/><ProgressBar x:Name="RunCurrent" Margin="0,4,0,0" Maximum="1000"/></StackPanel>
+          </Grid>
+          <TextBox x:Name="RunLog" Visibility="Collapsed" Height="170" Margin="0,10,0,0" IsReadOnly="True" FontFamily="Consolas" FontSize="12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap"/>
+        </StackPanel>
+      </Border>
+
+      <!-- Toast -->
+      <Border x:Name="Toast" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,18,24,0" MaxWidth="460"
+              Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="16,12">
+        <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="2" Opacity="0.18"/></Border.Effect>
+        <DockPanel>
+          <Border x:Name="ToastBar" DockPanel.Dock="Left" Width="4" CornerRadius="2" Background="{DynamicResource Accent}" Margin="0,0,12,0"/>
+          <Button x:Name="ToastClose" DockPanel.Dock="Right" Style="{StaticResource Link}" Content="Close" VerticalAlignment="Top" Margin="12,0,0,0"/>
+          <StackPanel>
+            <TextBlock x:Name="ToastTitle" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            <TextBlock x:Name="ToastText" Style="{StaticResource Sub}" Margin="0,4,0,0"/>
+          </StackPanel>
+        </DockPanel>
+      </Border>
+    </Grid>
+
+    <!-- ===================== footer ===================== -->
+    <Border Grid.Row="1" Grid.ColumnSpan="2" Background="{DynamicResource FooterBg}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="14,5">
+      <Grid>
+        <TextBlock x:Name="FooterLeft" Style="{StaticResource Sub}" FontSize="12" HorizontalAlignment="Left" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" MaxWidth="460"/>
+        <TextBlock x:Name="FooterCredit" Text="Developed by Mostafa Adel Amin" FontWeight="SemiBold" FontSize="12" HorizontalAlignment="Center"/>
+        <TextBlock x:Name="FooterRight" Style="{StaticResource Sub}" FontSize="12" HorizontalAlignment="Right"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

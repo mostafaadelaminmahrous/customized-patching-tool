@@ -21,6 +21,11 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-VersionScan.ps1
 
+      - name: Modern window (WPF, offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ModernUI.ps1
+
       - name: Upload results and screenshots
         if: always()
         uses: actions/upload-artifact@v4
