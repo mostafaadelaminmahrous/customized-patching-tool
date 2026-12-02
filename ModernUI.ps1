@@ -87,6 +87,8 @@ $script:PillColors = @{
     Dark  = @{ good = @('#1F3A28', '#7BD88F'); warn = @('#3D3020', '#F2B866'); bad = @('#42242A', '#F28B82'); info = @('#22303D', '#8AB4F8'); none = @('#34363C', '#BDC1C6') }
 }
 $script:IconColors = @('#1F4E79', '#2E7D32', '#6A1B9A', '#C62828', '#00838F', '#EF6C00', '#4527A0', '#AD1457', '#558B2F', '#37474F')
+# (Resources take any object: pass the brush itself, not the PowerShell wrapper around it.)
+function Set-BrushResource([string]$Key, [string]$Hex) { $b = ConvertTo-Brush $Hex; $win.Resources[$Key] = $b.PSObject.BaseObject }
 function ConvertTo-Brush([string]$Hex) { $b = New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($Hex)); $b.Freeze(); $b }
 function Test-DarkTheme {
     switch ($Pref.Theme) {
@@ -107,15 +109,15 @@ function Update-PillColors($Rows) { foreach ($r in @($Rows)) { if ($r.PillKind) 
 function Set-Theme {
     $script:IsDark = Test-DarkTheme
     $pal = $script:Palettes[$(if ($script:IsDark) { 'Dark' } else { 'Light' })]
-    foreach ($k in $pal.Keys) { $win.Resources[$k] = ConvertTo-Brush $pal[$k] }
+    foreach ($k in $pal.Keys) { Set-BrushResource $k $pal[$k] }
     $b = Get-Branding
     $acc = try { [Windows.Media.ColorConverter]::ConvertFromString($b.Color) } catch { [Windows.Media.ColorConverter]::ConvertFromString('#1F4E79') }
-    $win.Resources['Accent'] = ConvertTo-Brush $acc.ToString()
+    Set-BrushResource 'Accent' $acc.ToString()
     $lum = (0.299 * $acc.R + 0.587 * $acc.G + 0.114 * $acc.B) / 255
-    $win.Resources['AccentText'] = ConvertTo-Brush $(if ($lum -gt 0.6) { '#000000' } else { '#FFFFFF' })
+    Set-BrushResource 'AccentText' $(if ($lum -gt 0.6) { '#000000' } else { '#FFFFFF' })
     $sf = [Windows.Media.ColorConverter]::ConvertFromString($pal.Surface); $a = if ($script:IsDark) { 0.28 } else { 0.13 }
     $soft = [Windows.Media.Color]::FromRgb([byte]($sf.R + ($acc.R - $sf.R) * $a), [byte]($sf.G + ($acc.G - $sf.G) * $a), [byte]($sf.B + ($acc.B - $sf.B) * $a))
-    $win.Resources['AccentSoft'] = ConvertTo-Brush $soft.ToString()
+    Set-BrushResource 'AccentSoft' $soft.ToString()
     # Sidebar header: company name and logo (else the initials of the tool).
     $El.CompanyText.Text = if ($b.Company) { $b.Company } else { $script:ToolName }
     $El.WorkspaceText.Text = if ($b.Company) { $script:ToolName } else { 'Patching workspace' }

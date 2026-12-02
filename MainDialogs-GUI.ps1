@@ -1,4 +1,4 @@
-﻿# MainDialogs-GUI.ps1 - the Schedule window and the Reports and alerts window.
+# MainDialogs-GUI.ps1 - the Schedule window and the Reports and alerts window.
 # Dot-sourced by the classic window (PatchingTool-GUI.ps1) and the modern window (ModernUI.ps1).
 # The caller provides: $form (owner window with a Font), $Root (tool folder), Save-Settings and Add-LogLine.
 # Alerts after runs started here (only when "also after runs started in the window" is ticked).
