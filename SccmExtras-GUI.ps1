@@ -170,7 +170,7 @@ function Show-CollectionMembersDialog {
     $M.Export.Add_Click({ Export-ListViewCsv $script:MemDlg.Lv ("collection-$(($script:MemDlg.Col.Text) -replace '[^\w\-]', '_')-$(Get-Date -Format 'yyyyMMdd-HHmm').csv") })
     $M.CopyNF.Add_Click({
         $nf = @($script:MemDlg.Lv.Items | Where-Object { $_.SubItems[1].Text -in 'Not found in SCCM', 'Invalid name' } | ForEach-Object { $_.Text })
-        if ($nf) { [Windows.Forms.Clipboard]::SetText($nf -join "`r`n"); $script:MemDlg.Status.Text = "$($nf.Count) name(s) copied to the clipboard" }
+        if ($nf) { [Windows.Forms.Clipboard]::SetDataObject(($nf -join "`r`n"), $true, 10, 100); $script:MemDlg.Status.Text = "$($nf.Count) name(s) copied to the clipboard" }
     })
     $run = {
         param([bool]$DryRun)
@@ -303,7 +303,7 @@ function Show-DeploymentStatusDialog {
     })
     $D.CopyFailed.Add_Click({
         $n = @($script:StatDlg.Failed.Items | ForEach-Object { $_.Text } | Where-Object { $_ })
-        if ($n) { [Windows.Forms.Clipboard]::SetText($n -join "`r`n"); $script:StatDlg.Status.Text = "$($n.Count) device name(s) copied" }
+        if ($n) { [Windows.Forms.Clipboard]::SetDataObject(($n -join "`r`n"), $true, 10, 100); $script:StatDlg.Status.Text = "$($n.Count) device name(s) copied" }
     })
     $D.Export.Add_Click({ Export-ListViewCsv $script:StatDlg.Lv ("deployment-status-$(Get-Date -Format 'yyyyMMdd-HHmm').csv") })
     Set-Branding $dlg 'Deployment status' -FooterOnly
@@ -644,7 +644,7 @@ function Show-VersionScanDialog {
     $V.Export.Add_Click({ Export-ListViewCsv $script:VerDlg.Lv ("version-scan-$(($script:VerDlg.Pattern.Text) -replace '[^\w\-]', '_')-$(Get-Date -Format 'yyyyMMdd-HHmm').csv") })
     $V.Copy.Add_Click({
         $n = @($script:VerDlg.Lv.CheckedItems | ForEach-Object { $_.Text })
-        if ($n) { [Windows.Forms.Clipboard]::SetText($n -join "`r`n"); $script:VerDlg.Status.Text = "$($n.Count) device name(s) copied" }
+        if ($n) { [Windows.Forms.Clipboard]::SetDataObject(($n -join "`r`n"), $true, 10, 100); $script:VerDlg.Status.Text = "$($n.Count) device name(s) copied" }
     })
     $V.Scan.Add_Click({
         $V = $script:VerDlg

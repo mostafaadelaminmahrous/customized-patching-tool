@@ -189,7 +189,7 @@ function Show-VulnerabilitiesDialog {
     $script:VulnCopyPrompt = {
         param([string]$Site)
         $T = $script:VulnDlg; if (-not $T.Current) { return }
-        [Windows.Forms.Clipboard]::SetText((New-VulnPrompt $T.Current))
+        [Windows.Forms.Clipboard]::SetDataObject((New-VulnPrompt $T.Current), $true, 10, 100)
         if ($Site -and $script:AiChatSites.Contains($Site)) { try { Start-Process $script:AiChatSites[$Site] } catch { } }
         $T.Note.Text = "Prompt copied (no host names or IP addresses in it).$(if ($Site) { " $Site is opening in your browser:" }) paste it there, copy the whole answer, then click Paste AI answer."
         $T.Note.ForeColor = [Drawing.SystemColors]::ControlText
