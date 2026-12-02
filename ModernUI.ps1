@@ -118,6 +118,9 @@ function Set-Theme {
     $sf = [Windows.Media.ColorConverter]::ConvertFromString($pal.Surface); $a = if ($script:IsDark) { 0.28 } else { 0.13 }
     $soft = [Windows.Media.Color]::FromRgb([byte]($sf.R + ($acc.R - $sf.R) * $a), [byte]($sf.G + ($acc.G - $sf.G) * $a), [byte]($sf.B + ($acc.B - $sf.B) * $a))
     Set-BrushResource 'AccentSoft' $soft.ToString()
+    # Links: the brand color, lighter on the dark look so they stay readable.
+    $lk = if ($script:IsDark) { [Windows.Media.Color]::FromRgb([byte]($acc.R + (255 - $acc.R) * 0.55), [byte]($acc.G + (255 - $acc.G) * 0.55), [byte]($acc.B + (255 - $acc.B) * 0.55)) } else { $acc }
+    Set-BrushResource 'LinkText' $lk.ToString()
     # Sidebar header: company name and logo (else the initials of the tool).
     $El.CompanyText.Text = if ($b.Company) { $b.Company } else { $script:ToolName }
     $El.WorkspaceText.Text = if ($b.Company) { $script:ToolName } else { 'Patching workspace' }

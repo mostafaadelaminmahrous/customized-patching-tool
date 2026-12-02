@@ -17,6 +17,7 @@
     <SolidColorBrush x:Key="AccentText" Color="#FFFFFF"/>
     <SolidColorBrush x:Key="AccentSoft" Color="#E4ECF4"/>
     <SolidColorBrush x:Key="FooterBg" Color="#EDEFF2"/>
+    <SolidColorBrush x:Key="LinkText" Color="#1F4E79"/>
 
     <Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="NoWrap"/></Style>
     <Style x:Key="Sub" TargetType="TextBlock"><Setter Property="Foreground" Value="{DynamicResource SubText}"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
@@ -49,8 +50,25 @@
       <Setter Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
       <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
+    <Style TargetType="ToggleButton">
+      <Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource Text}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <StackPanel Orientation="Horizontal"><ContentPresenter VerticalAlignment="Center"/><TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="9" Margin="8,1,0,0" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+              <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
     <Style x:Key="Link" TargetType="Button">
-      <Setter Property="Foreground" Value="{DynamicResource Accent}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="6,0,0,0"/>
+      <Setter Property="Foreground" Value="{DynamicResource LinkText}"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Margin" Value="6,0,0,0"/>
       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><TextBlock Text="{TemplateBinding Content}" TextDecorations="Underline"/></ControlTemplate></Setter.Value></Setter>
     </Style>
 
@@ -152,7 +170,7 @@
     </DataTemplate>
   </Window.Resources>
 
-  <Grid>
+  <Grid Background="{DynamicResource Bg}">
     <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Grid.ColumnDefinitions><ColumnDefinition Width="236"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
 
@@ -287,7 +305,7 @@
         </StackPanel>
         <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,12" Padding="12">
           <DockPanel>
-            <Button x:Name="WinCheck" DockPanel.Dock="Right" Content="Check for updates" Style="{StaticResource Primary}"/>
+            <Button x:Name="WinCheck" DockPanel.Dock="Right" Content="Check for updates" Style="{StaticResource Primary}" VerticalAlignment="Top"/>
             <WrapPanel>
               <ComboBox x:Name="WinMonth" Width="250" Margin="0,0,8,0" VerticalContentAlignment="Center"/>
               <TextBox x:Name="WinFind" Width="190" Margin="0,0,8,0" ToolTip="Search KB or title"/>
