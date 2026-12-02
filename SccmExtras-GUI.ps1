@@ -121,7 +121,7 @@ function Export-ListViewCsv($Lv, [string]$Name) {
 }
 
 # ================================================================ 1. Collection members
-function Show-CollectionMembersDialog {
+function Show-CollectionMembersDialog([string]$Collection = '') {
     if (-not (Assert-ListsLoaded 'Collection members')) { return }
     $dlg = New-Dialog 'Collection members - add or remove devices' 900 690
     $M = @{}; $script:MemDlg = $M
@@ -130,7 +130,7 @@ function Show-CollectionMembersDialog {
     & $add Label @{ Text = 'Device collection:'; Location = '12,52'; AutoSize = $true } | Out-Null
     $M.Col = & $add ComboBox @{ Location = '130,48'; Width = 380; DropDownStyle = 'DropDown'; AutoCompleteMode = 'SuggestAppend'; AutoCompleteSource = 'ListItems'; MaxDropDownItems = 20 }
     $M.Col.Items.AddRange(@($script:Lists.Collections | Where-Object { $_ }))
-    if ($script:LastMemberCollection) { $M.Col.Text = $script:LastMemberCollection }
+    if ($Collection) { $M.Col.Text = $Collection } elseif ($script:LastMemberCollection) { $M.Col.Text = $script:LastMemberCollection }
     $M.Add = & $add RadioButton @{ Text = 'Add to the collection'; Location = '526,50'; AutoSize = $true; Checked = $true }
     $M.Remove = & $add RadioButton @{ Text = 'Remove from the collection'; Location = '682,50'; AutoSize = $true }
 
@@ -227,7 +227,8 @@ function Show-CollectionMembersDialog {
 }
 
 # ================================================================ 2. Deployment status (compliance)
-function Show-DeploymentStatusDialog {
+function Show-DeploymentStatusDialog([string]$Filter = '') {
+    if ($Filter) { $script:LastStatusFilter = $Filter }
     $dlg = New-Dialog 'Deployment status' 1060 700
     $D = @{}; $script:StatDlg = $D
     $add = { param($t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $dlg.Controls.Add($c); $c }
@@ -308,6 +309,7 @@ function Show-DeploymentStatusDialog {
     $D.Export.Add_Click({ Export-ListViewCsv $script:StatDlg.Lv ("deployment-status-$(Get-Date -Format 'yyyyMMdd-HHmm').csv") })
     Set-Branding $dlg 'Deployment status' -FooterOnly
     if ($script:DialogProbe) { & $script:DialogProbe $dlg 'status'; return }
+    if ($Filter) { $dlg.Add_Shown({ $script:StatDlg.Load.PerformClick() }) }
     [void]$dlg.ShowDialog((Get-OwnerForm))
 }
 
@@ -524,7 +526,20 @@ function Get-VersionScanProducts {
             Display = "$name$(if ($pkg) { "  (downloaded $($pkg.Version))" } else { '  (not downloaded yet)' })" }
     }
 }
-function Show-VersionScanDialog {
+# Opened from the SCCM console with an application name, e.g. "Google Chrome 131.0.6778.86":
+# pick the downloaded product with that name, or "Other application" with the name typed in.
+function Get-AppBaseName([string]$Name) { ($Name -replace '\s*\(.*?\)\s*$', '' -replace '\s+v?\d+(\.\d+)+\S*$', '').Trim() }
+function Select-VersionScanApp($V, [string]$AppName) {
+    $base = Get-AppBaseName $AppName
+    if (-not $base) { return }
+    for ($i = 0; $i -lt $V.Items.Count; $i++) {
+        $n = [string]$V.Items[$i].Name
+        if ($n -and ($n -eq $base -or $base -like "$n*" -or $n -like "$base*")) { $V.Prod.SelectedIndex = $i; return }
+    }
+    $V.Prod.SelectedIndex = $V.Prod.Items.Count - 1
+    $V.Pattern.Text = "$base*"
+}
+function Show-VersionScanDialog([string]$AppName = '') {
     if (-not (Assert-ListsLoaded 'Version scan')) { return }
     $dlg = New-Dialog 'Version scan - who needs the update' 1080 780
     $V = @{}; $script:VerDlg = $V
@@ -716,9 +731,19 @@ function Show-VersionScanDialog {
     # Start with the first downloaded application.
     $first = 0; for ($i = 0; $i -lt $V.Items.Count; $i++) { if ($V.Items[$i].Version) { $first = $i; break } }
     if ($V.Prod.Items.Count) { $V.Prod.SelectedIndex = $first }
+    if ($AppName) { Select-VersionScanApp $V $AppName }
     Set-Branding $dlg 'Version scan' -FooterOnly
     if ($script:DialogProbe) { & $script:DialogProbe $dlg 'verscan'; return }
     [void]$dlg.ShowDialog((Get-OwnerForm))
+}
+
+# Started from the SCCM console's right-click menu (Install-ConsoleExtension.ps1).
+function Invoke-ConsoleAction([string]$Kind, [string]$App = '', [string]$Collection = '') {
+    switch ($Kind) {
+        'Scan' { Show-VersionScanDialog -AppName $App }
+        'Members' { Show-CollectionMembersDialog -Collection $Collection }
+        'Status' { Show-DeploymentStatusDialog -Filter $(if ($App) { $App } else { $Collection }) }
+    }
 }
 
 $btnMembers.Add_Click({ Show-CollectionMembersDialog })

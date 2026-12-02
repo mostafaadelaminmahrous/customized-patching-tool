@@ -182,6 +182,21 @@ Main window > **Schedule...**: run the tool **once**, **daily** or **weekly** (p
 - Every run adds lines to `ScheduledRuns.log` in the log folder (plus the usual PatchLog/SccmLog).
 - One task per tool folder ("Customized Patching Tool (xxxxxx)" in Task Scheduler).
 
+## SCCM console menu (right-click)
+
+`Install-ConsoleExtension.ps1` adds a **Customized Patching Tool** menu to the Configuration Manager console (also on the
+Home ribbon). Run it once on each PC or server with the console, as administrator, then restart the console
+(or modern window > Settings > **Add to SCCM console...**).
+
+- Right-click an **application**: *Version scan: who needs this update* (the application is picked for you),
+  *Deployment status* (filtered on it), *Open Customized Patching Tool*.
+- Right-click a **device collection**: *Add or remove devices* (Collection members with that collection), *Deployment status*, *Open Customized Patching Tool*.
+- The modern window opens on that page. If it is already open, that window is used. If the SCCM lists are not
+  loaded yet, it connects with the saved profile first. A new tool with no server set takes the console's site server and site code.
+- `-Uninstall` removes the menu. The files are `XmlStorage\Extensions\Actions\<node>\CustomizedPatchingTool.xml`
+  in the console folder; nothing is installed on the site server. Sites that only allow approved console
+  extensions must allow it (Administration > Updates and Servicing > Console Extensions).
+
 ## Deploy step (SCCM screen)
 
 **Deploy apps to a collection...** (also offered right after Publish): tick applications (the ones just
@@ -325,6 +340,7 @@ Interrupted downloads resume where they stopped. Your original `Configuration.xm
 - `PatchingTool-GUI.ps1` – the classic window
 - `ModernUI.ps1` / `ModernUI.xaml` / `CustomizedPatchingTool-Modern.cmd` – the modern window
 - `MainDialogs-GUI.ps1` – schedule and reports-and-alerts windows, used by both windows
+- `Install-ConsoleExtension.ps1` – adds or removes the right-click menu in the SCCM console
 - `Get-LatestInstallers.ps1` – command-line version
 - `PatchingCore.ps1` – shared engine with the product list and sources
 - `SccmPublisher-GUI.ps1` / `Start-SccmPublisher.cmd` – the SCCM window

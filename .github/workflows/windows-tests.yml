@@ -26,6 +26,11 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ModernUI.ps1
 
+      - name: SCCM console menu (no console needed)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ConsoleExtension.ps1
+
       - name: Upload results and screenshots
         if: always()
         uses: actions/upload-artifact@v4
