@@ -702,9 +702,11 @@ $script:TickBody = {
                 Update-InSccm $s.Lists.Apps
                 $lblConn.Text = "Connected: $($s.Lists.Collections.Count) collections, $($s.Lists.Apps.Count) applications"
                 $lblConn.ForeColor = 'Green'
+                if ($script:PendingConsole) { $pc = $script:PendingConsole; $script:PendingConsole = $null; Invoke-ConsoleAction $pc.Kind $pc.App $pc.Collection }
             } else {
                 $f = $s.Failure
                 $lblConn.Text = "Connection failed: $($f.Reason)"; $lblConn.ForeColor = 'Red'
+                $script:PendingConsole = $null
                 [Windows.Forms.MessageBox]::Show("Could not connect to SCCM.`n`nWhy: $($f.Reason)`n`nWhat to do: $($f.Fix)`n`nTechnical details:`n$($f.Detail)", 'Publish to SCCM', 'OK', 'Warning') | Out-Null
             }
         } elseif ($script:action -eq 'Deploy') {

@@ -14,7 +14,7 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 }
 Say "PowerShell $($PSVersionTable.PSVersion) on $([Environment]::OSVersion.VersionString), apartment $([Threading.Thread]::CurrentThread.ApartmentState)"
 try {
-foreach ($f in 'ModernUI.ps1', 'MainDialogs-GUI.ps1', 'PatchingTool-GUI.ps1') {
+foreach ($f in 'ModernUI.ps1', 'MainDialogs-GUI.ps1', 'PatchingTool-GUI.ps1', 'SccmExtras-GUI.ps1', 'SccmPublisher-GUI.ps1') {
     $tok = $null; $err = $null
     [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $f), [ref]$tok, [ref]$err)
     Check "parse $f" (-not $err) (($err | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Message)" }) -join ' | ')
@@ -98,6 +98,17 @@ $script:ModernProbe = {
     Show-Page 'NavDashboard'; Save-ModernShot 'modern-dashboard-dark.png' | Out-Null
     Show-Page 'NavWinUpd'; Save-ModernShot 'modern-winupd-dark.png' | Out-Null
     $El.ThemeLight.IsChecked = $true
+
+    # Requests from the SCCM console's right-click menu
+    Check 'console: unresolved ##SUB## values are ignored' ((Get-ConsoleValue '##SUB:Name##') -eq '' -and (Get-ConsoleValue ' Servers ') -eq 'Servers')
+    $f = Write-ConsoleRequest ([pscustomobject]@{ Page = 'Pilot'; App = 'Google Chrome 131.0'; Collection = '' })
+    $r = Read-ConsoleRequest
+    Check 'console: a request is handed over through a file and removed' ($r.Page -eq 'Pilot' -and $r.App -eq 'Google Chrome 131.0' -and -not (Test-Path -LiteralPath $f))
+    Invoke-ConsoleRequest $r
+    Check 'console: the request opens its page' ($script:CurrentNav -eq 'NavPilot' -and $El.ToolTitle.Text -eq 'Pilot rollouts')
+    Invoke-ConsoleRequest ([pscustomobject]@{ Page = 'Dashboard' })
+    Check 'console: dashboard request' ($script:CurrentNav -eq 'NavDashboard')
+    Check 'settings: Add to SCCM console button' ($El.SetConsole -and $El.SetConsole.Content -eq 'Add to SCCM console...')
 
     Save-Settings
     $saved = Get-Content -LiteralPath $SettingsFile.Save -Raw | ConvertFrom-Json

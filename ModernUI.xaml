@@ -530,6 +530,7 @@
             <Button x:Name="SetSave" Content="Save settings" Style="{StaticResource Primary}" Margin="0"/>
             <Button x:Name="SetClassic" Content="Open the classic window"/>
             <Button x:Name="SetReports" Content="Reports and alerts..."/>
+            <Button x:Name="SetConsole" Content="Add to SCCM console..." ToolTip="Adds a Customized Patching Tool menu to the SCCM console (right-click an application or a device collection). Needs administrator rights."/>
           </StackPanel>
           <TextBlock x:Name="SetMsg" Style="{StaticResource Sub}" Margin="0,10,0,0"/>
         </StackPanel>

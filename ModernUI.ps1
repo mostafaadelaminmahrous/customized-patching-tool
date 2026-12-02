@@ -9,8 +9,20 @@
     The look (light, dark or same as Windows) is saved in modern-ui.json in the tool folder.
 .PARAMETER Probe
     Tests only: a folder. The window opens off screen, saves a PNG of every page there and closes.
+.PARAMETER Page
+    Open on this page: Dashboard, WinUpd, Apps, Publish, Scan, Status, Pilot, Members, Vuln, Schedule or Settings.
+    Scan, Status and Members also open their window (the SCCM console's right-click menu uses this,
+    see Install-ConsoleExtension.ps1). If the tool is already open, that window is used.
+.PARAMETER App
+    With -Page Scan or Status: the application name, as in SCCM.
+.PARAMETER Collection
+    With -Page Members or Status: the device collection name.
+.PARAMETER SiteServer
+    The SCCM console's site server: filled in on the SCCM screen when no server is set yet.
+.PARAMETER SiteNamespace
+    The SCCM console's namespace (root\sms\site_XXX): gives the site code when none is set yet.
 #>
-param([string]$Probe = '')
+param([string]$Probe = '', [string]$Page = '', [string]$App = '', [string]$Collection = '', [string]$SiteServer = '', [string]$SiteNamespace = '')
 trap {
     if ($script:WindowStarted) {
         try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value ("{0:yyyy-MM-dd HH:mm:ss} error while running (modern window): {1}" -f (Get-Date), $_.Exception.Message) } catch { }
@@ -34,6 +46,39 @@ $CorePath = Join-Path $Root 'PatchingCore.ps1'
 . $CorePath
 . (Join-Path $PSScriptRoot 'Branding.ps1')
 $Root = ConvertTo-PlainPath $Root
+# ---------------------------------------------------------------- started from the SCCM console
+# Values the console could not fill in stay as ##SUB:...##: ignore them.
+function Get-ConsoleValue([string]$v) { if ($v -match '##SUB:') { '' } else { $v.Trim() } }
+function Get-ConsoleRequestFile { Join-Path $env:LOCALAPPDATA 'CustomizedPatchingTool\console-request.json' }
+function Write-ConsoleRequest($Req) {
+    $f = Get-ConsoleRequestFile
+    New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+    [IO.File]::WriteAllText($f, ($Req | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+    $f
+}
+function Read-ConsoleRequest {
+    $f = Get-ConsoleRequestFile
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    try { $r = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; Remove-Item -LiteralPath $f -Force; $r } catch { $null }
+}
+$script:ConsoleReq = $null
+if ($Page) {
+    $script:ConsoleReq = [pscustomobject]@{ Page = (Get-ConsoleValue $Page); App = (Get-ConsoleValue $App); Collection = (Get-ConsoleValue $Collection)
+        SiteServer = (Get-ConsoleValue $SiteServer); SiteNamespace = (Get-ConsoleValue $SiteNamespace) }
+    # Already open? Hand the request to that window and stop here.
+    $open = $null
+    if (-not $Probe -and $env:SPT_TEST -ne 'nomutex' -and [Threading.Mutex]::TryOpenExisting('Local\SimplePatchingTool_Main', [ref]$open)) {
+        $open.Dispose()
+        $f = Write-ConsoleRequest $script:ConsoleReq
+        for ($i = 0; $i -lt 20 -and (Test-Path -LiteralPath $f); $i++) { Start-Sleep -Milliseconds 250 }
+        if (Test-Path -LiteralPath $f) {
+            Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+            [void][Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms')
+            [void][Windows.Forms.MessageBox]::Show('The classic Customized Patching Tool window is open. Close it, then try again from the SCCM console (the menu opens the modern window).', 'Customized Patching Tool', 'OK', 'Information')
+        }
+        exit 0
+    }
+}
 if (-not $Probe) { Enter-SingleInstance 'Main' }   # the classic and the modern window share settings: one at a time
 $SettingsFile = Get-SettingsFile $Root 'settings'
 $PrefFile = Join-Path $Root 'modern-ui.json'
@@ -837,6 +882,46 @@ Update-AppsTabs; Update-WinGrid; Update-SccmBadge
 foreach ($n in $script:PathNotes) { Add-Activity $n 'warn' }
 Update-Dashboard
 
+# ---------------------------------------------------------------- requests from the SCCM console
+$script:ConsolePages = @{ Dashboard = 'NavDashboard'; WinUpd = 'NavWinUpd'; Apps = 'NavApps'; Publish = 'NavPublish'; Scan = 'NavScan'; Status = 'NavStatus'
+    Pilot = 'NavPilot'; Members = 'NavMembers'; Vuln = 'NavVuln'; Schedule = 'NavSchedule'; Settings = 'NavSettings' }
+function Invoke-ConsoleRequest($Req) {
+    if (-not $Req) { return }
+    $nav = $script:ConsolePages[[string]$Req.Page]
+    if (-not $nav) { Show-Toast 'Unknown page' "The SCCM console asked for page '$($Req.Page)'." 'warn'; return }
+    if ($win.WindowState -eq 'Minimized') { $win.WindowState = 'Normal' }
+    [void]$win.Activate(); $win.Topmost = $true; $win.Topmost = $false
+    $kind = [string]$Req.Page
+    $needsSccm = $kind -in 'Scan', 'Members', 'Status', 'Publish'
+    if ($needsSccm -and (Initialize-Sccm)) {
+        # A new tool with no SCCM server yet: take the console's server and site code.
+        $site = if ([string]$Req.SiteNamespace -match 'site_(\w{3})\s*$') { $Matches[1].ToUpper() } else { '' }
+        & $script:SccmModule { param($srv, $sc) if ($srv -and -not $txtServer.Text.Trim()) { $txtServer.Text = $srv }; if ($sc -and -not $txtSite.Text.Trim()) { $txtSite.Text = $sc } } ([string]$Req.SiteServer) $site
+    }
+    Show-Page $nav
+    if ($kind -notin 'Scan', 'Members', 'Status' -or -not $script:SccmModule) { return }
+    $loaded = [bool](& $script:SccmModule { $script:Lists })
+    if ($loaded -or $kind -eq 'Status') {
+        $script:PendingReq = $Req
+        $win.Dispatcher.BeginInvoke([Action]{ Invoke-Sccm { param($r) Invoke-ConsoleAction $r.Page $r.App $r.Collection } @(, $script:PendingReq) }, [Windows.Threading.DispatcherPriority]::Background) | Out-Null
+    } else {
+        # Connect first; the window opens when the SCCM lists are loaded.
+        Show-Page 'NavPublish'
+        $what = @{ Scan = 'Version scan'; Members = 'Collection members' }[$kind]
+        Show-Toast 'Connecting to SCCM' "$what opens when the SCCM lists are loaded." 'info'
+        & $script:SccmModule { param($r) $script:PendingConsole = $r; $btnTest.PerformClick() } $Req
+    }
+}
+$script:ConsoleTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromSeconds(1) }
+$script:ConsoleTimer.Add_Tick({ $r = Read-ConsoleRequest; if ($r) { Invoke-ConsoleRequest $r } })
+$El.SetConsole.Add_Click({
+    $inst = Join-Path $Root 'Install-ConsoleExtension.ps1'
+    try {
+        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$inst`""
+        $El.SetMsg.Text = 'Adding the menu to the SCCM console (as administrator). Restart the console when it is done.'
+    } catch { $El.SetMsg.Text = "Not added: $($_.Exception.Message)" }
+})
+
 # Tests: save a picture of each page (the SCCM screen is WinForms inside the window, drawn on top).
 function Save-ModernShot([string]$Name) {
     $win.UpdateLayout()
@@ -873,6 +958,8 @@ if ($Probe) {
 }
 Hide-ConsoleWindow
 $script:WindowStarted = $true
+[void](Read-ConsoleRequest)   # an old request left over from before this window: ignore it
+$win.Add_ContentRendered({ $script:ConsoleTimer.Start(); if ($script:ConsoleReq) { $r = $script:ConsoleReq; $script:ConsoleReq = $null; Invoke-ConsoleRequest $r } })
 [void]$win.ShowDialog()
 if ($script:OpenClassic) {
     try { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } catch { }
