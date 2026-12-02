@@ -121,6 +121,18 @@ Click **Publish to SCCM...** in the main window (or `Start-SccmPublisher.cmd`).
 - The account: SCCM role that can create and deploy applications (e.g. Application Administrator)
   and write access to the source share.
 
+## Modern window (new look)
+
+Start `CustomizedPatchingTool-Modern.cmd` for the modern window: a sidebar on the left and one page per task.
+
+- **Dashboard**: what needs attention (new versions, failed downloads, waiting or held pilots), counts from the last 30 days of reports, the schedule and recent activity. "Check for updates" checks the ticked applications and then the Windows updates.
+- **Windows updates** and **Third-party apps**: the same downloads as the classic window, with filters (severity, exploited now, search), tick boxes and a progress panel at the bottom.
+- **Publish to SCCM**: the SCCM screen itself, inside the window.
+- **Version scan, Deployment status, Pilot rollouts, Collection members, Tenable remediation, Schedule and alerts**: a page each, with the steps and a button that opens the tool's window for it.
+- **Settings**: folders, light or dark look (or same as Windows), company name, brand color and logo. "Open the classic window" switches back.
+
+Both windows use the same settings files, so you can switch at any time (one of them open at a time). The look is saved in `modern-ui.json`. The footer "Developed by Mostafa Adel Amin" is always shown.
+
 ## Running on any machine
 
 Copy the whole folder anywhere (any drive, any folder name) and start `Start-PatchingTool.cmd`.
@@ -310,7 +322,9 @@ Interrupted downloads resume where they stopped. Your original `Configuration.xm
 
 ## Files
 
-- `PatchingTool-GUI.ps1` – the window
+- `PatchingTool-GUI.ps1` – the classic window
+- `ModernUI.ps1` / `ModernUI.xaml` / `CustomizedPatchingTool-Modern.cmd` – the modern window
+- `MainDialogs-GUI.ps1` – schedule and reports-and-alerts windows, used by both windows
 - `Get-LatestInstallers.ps1` – command-line version
 - `PatchingCore.ps1` – shared engine with the product list and sources
 - `SccmPublisher-GUI.ps1` / `Start-SccmPublisher.cmd` – the SCCM window
