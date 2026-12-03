@@ -246,7 +246,7 @@ function Show-VulnerabilitiesDialog {
     foreach ($c in @(@('Plugin', 66), @('Vulnerability', 300), @('Server', 150), @('IP address', 110), @('Before', 120), @('After', 140), @('Error', 90), @('Collection', 130))) { [void]$T.Res.Columns.Add($c[0], $c[1]) }
     $T.Promote = & $mk $pC Button @{ Text = 'Add the remaining servers (after the pilot)...'; Location = '10,588'; Size = '290,28'; Enabled = $false }
     $T.ExportC = & $mk $pC Button @{ Text = 'Export CSV...'; Location = '306,588'; Size = '110,28'; Enabled = $false }
-    $T.RollBack = & $mk $pC Button @{ Text = 'Roll back the selected fix(es)...'; Location = '422,588'; Size = '230,28'; Enabled = $false }
+    $T.UndoFix = & $mk $pC Button @{ Text = 'Roll back the selected fix(es)...'; Location = '422,588'; Size = '230,28'; Enabled = $false }
     $T.Res.MultiSelect = $true
     $T.StatusC = & $mk $pC Label @{ Text = ''; Location = '10,624'; Size = '1124,36'; ForeColor = 'Gray' }
 
@@ -943,15 +943,15 @@ function Show-VulnerabilitiesDialog {
             [pscustomobject]@{ RunId = $r.Id; PluginId = [string]$r.PluginId; Name = $r.Name; Collection = $r.Collection; Rollback = [string]$st.Fix.Rollback; Detect = [string]$st.Fix.Detect; Reboot = [bool]$st.Fix.Reboot }
         })
     }
-    $T.Res.Add_SelectedIndexChanged({ $T = $script:VulnDlg; $T.RollBack.Enabled = @(& $script:VulnRollbackItems).Count -gt 0 })
-    $T.RollBack.Add_Click({
+    $T.Res.Add_SelectedIndexChanged({ $T = $script:VulnDlg; $T.UndoFix.Enabled = @(& $script:VulnRollbackItems).Count -gt 0 })
+    $T.UndoFix.Add_Click({
         $T = $script:VulnDlg
         $items = @(& $script:VulnRollbackItems)
         if (-not $items) { $T.StatusC.Text = 'The selected rows have no fix with a rollback script.'; return }
         $lines = @($items | ForEach-Object { "- $($_.PluginId) $($_.Name) on '$($_.Collection)'" })
         if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show("Roll back these fixes?`n`nThe fix deployment is removed from the collection, and the rollback script is deployed to the same servers as Required (now). The servers become affected again.`n`n$($lines -join "`n")", 'Tenable', 'YesNo', 'Warning') -ne 'Yes') { return }
         $c = Get-Cfg
-        $T.RollBack.Enabled = $false
+        $T.UndoFix.Enabled = $false
         $ok = Start-SccmJob 'VulnRollback' ([pscustomobject]@{ Items = $items; SuppressRestart = $c.SuppressRestart; UserNotification = $c.UserNotification }) {
             param($s)
             $T = $script:VulnDlg
@@ -960,7 +960,7 @@ function Show-VulnerabilitiesDialog {
             $T.StatusC.Text = if ($bad) { "Rollback failed for: $(@($bad | ForEach-Object { "$($_.Product): $($_.Reason)" }) -join '; ')" } else { 'Rollback deployed. Click Refresh from SCCM later; run a new Tenable scan to confirm.' }
             & $script:VulnFillC $null
         } $T.StatusC
-        if (-not $ok) { $T.RollBack.Enabled = $true }
+        if (-not $ok) { $T.UndoFix.Enabled = $true }
     })
     $T.ExportC.Add_Click({ Export-ListViewCsv $script:VulnDlg.Res "remediation-before-after-$(Get-Date -Format 'yyyyMMdd-HHmm').csv" })
     $T.Promote.Add_Click({
