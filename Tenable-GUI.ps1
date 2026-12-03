@@ -377,8 +377,8 @@ function Show-VulnerabilitiesDialog {
     $T.Reset.Add_Click({
         $T = $script:VulnDlg; if (-not $T.Current) { return }
         $id = [string]$T.Current.PluginId
-        foreach ($t in @(if ($T.Members.ContainsKey($id)) { $T.Members[$id] } else { $T.Current })) {
-            $tid = [string]$t.PluginId
+        foreach ($tv in @(if ($T.Members.ContainsKey($id)) { $T.Members[$id] } else { $T.Current })) {
+            $tid = [string]$tv.PluginId
             if ($T.State.ContainsKey($tid)) { $T.State.Remove($tid) }
             $T.Suggested.Remove($tid)
         }
@@ -407,10 +407,10 @@ function Show-VulnerabilitiesDialog {
         $targets = @(if ($T.Members.ContainsKey($id)) { $T.Members[$id] } else { $v })
         $what = if ($targets.Count -gt 1) { "$($targets.Count) vulnerabilities ($(@($targets | ForEach-Object { $_.PluginId }) -join ', '))" } else { "plugin $id" }
         if ($Status -eq 'Approved' -and -not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show("Approve this fix for $($what)?`n`n$($fix.Action)`n`nAfter approval it can be deployed to the affected servers in tab 2.", 'Tenable', 'YesNo', 'Question') -ne 'Yes') { return }
-        foreach ($t in $targets) {
-            $tid = [string]$t.PluginId
+        foreach ($tv in $targets) {
+            $tid = [string]$tv.PluginId
             $tf = $fix.PSObject.Copy(); $tf.PluginId = $tid
-            $T.State[$tid] = [pscustomobject]@{ PluginId = $tid; Name = $t.Name; Severity = $t.Severity; Status = $Status; Fix = $tf; ApprovedBy = "$env:USERDOMAIN\$env:USERNAME"; Approved = (Get-Date).ToString('yyyy-MM-dd HH:mm') }
+            $T.State[$tid] = [pscustomobject]@{ PluginId = $tid; Name = $tv.Name; Severity = $tv.Severity; Status = $Status; Fix = $tf; ApprovedBy = "$env:USERDOMAIN\$env:USERNAME"; Approved = (Get-Date).ToString('yyyy-MM-dd HH:mm') }
         }
         Write-VulnState $T.State
         & $script:VulnFillA; & $script:VulnShowA; & $script:VulnFillB

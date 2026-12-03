@@ -1532,3 +1532,442 @@ function Get-VulnFixSourceName($Fix) {
     if ($s -and $s -ne 'Built-in') { return $s }
     switch ([string]$Fix.Type) { 'Windows update' { 'Report (KB)' } 'App upgrade' { 'Report (version)' } default { 'Built-in template' } }
 }
+
+# ================================================================ vulnerability management (scan history, SLA, exceptions, ...)
+# Everything below stays on this PC (tool folder). Host names and IP addresses are never sent to the internet:
+# only to your own SCCM, your own SMTP server, your own Tenable and your own ManageEngine ServiceDesk Plus.
+$script:VulnScansDir = Join-Path $PSScriptRoot 'scans'
+$script:VulnExceptionsPath = Join-Path $PSScriptRoot 'vuln-exceptions.json'
+$script:VulnSettingsPath = Join-Path $PSScriptRoot 'vuln-settings.json'
+function Get-InvariantDate([string]$Text) { try { [datetime]::Parse($Text, [Globalization.CultureInfo]::InvariantCulture) } catch { $null } }
+function ConvertTo-InvariantDate([datetime]$Date, [string]$Format = 'yyyy-MM-dd HH:mm') { $Date.ToString($Format, [Globalization.CultureInfo]::InvariantCulture) }
+
+# ---------------------------------------------------------------- settings (SLA, owners, ManageEngine, Tenable API)
+function Get-VulnSettings {
+    $s = [pscustomobject]@{
+        Sla = [pscustomobject]@{ Critical = 15; High = 30; Medium = 90; Low = 180 }; AlertBeforeDays = 7; SlaAlerts = $false
+        Owners = @()   # @{ Team; Email; Match = 'SRV-SQL*;10.1.2.*' }
+        Ticket = [pscustomobject]@{ Url = ''; Cloud = $false; Requester = ''; Group = ''; Category = ''; Technician = ''; ClientId = ''; Dc = 'com' }
+        Tenable = [pscustomobject]@{ Kind = 'io'; Url = 'https://cloud.tenable.com'; Severities = @('critical', 'high', 'medium', 'low'); ScanId = '' }
+    }
+    if (Test-Path -LiteralPath $script:VulnSettingsPath) {
+        try {
+            $j = Get-Content -LiteralPath $script:VulnSettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($k in 'Critical', 'High', 'Medium', 'Low') { if ($j.Sla.$k -ge 1) { $s.Sla.$k = [int]$j.Sla.$k } }
+            if ($j.PSObject.Properties['AlertBeforeDays']) { $s.AlertBeforeDays = [int]$j.AlertBeforeDays }
+            if ($j.PSObject.Properties['SlaAlerts']) { $s.SlaAlerts = [bool]$j.SlaAlerts }
+            if ($j.PSObject.Properties['Owners']) { $s.Owners = @(@($j.Owners) | Where-Object { $_.Team }) }
+            foreach ($k in @($s.Ticket.PSObject.Properties.Name)) { if ($j.Ticket -and $j.Ticket.PSObject.Properties[$k]) { $s.Ticket.$k = $j.Ticket.$k } }
+            foreach ($k in @($s.Tenable.PSObject.Properties.Name)) { if ($j.Tenable -and $j.Tenable.PSObject.Properties[$k]) { $s.Tenable.$k = $j.Tenable.$k } }
+        } catch { }
+    }
+    $s
+}
+function Save-VulnSettings($Settings) { $Settings | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $script:VulnSettingsPath -Encoding UTF8 }
+# Secrets (Tenable keys, ManageEngine key / OAuth client secret) per Windows user, encrypted with DPAPI.
+function Get-VulnSecretPath([string]$Name) { Join-Path (Split-Path $script:ClaudeKeyPath) "$Name.key" }
+function Save-VulnSecret([string]$Name, [string]$Value) {
+    $p = Get-VulnSecretPath $Name
+    New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+    ConvertTo-SecureString $Value -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $p -Encoding ASCII
+}
+function Get-VulnSecret([string]$Name) {
+    $p = Get-VulnSecretPath $Name
+    if (-not (Test-Path -LiteralPath $p)) { return '' }
+    try { $s = (Get-Content -LiteralPath $p -Raw).Trim() | ConvertTo-SecureString; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) } catch { '' }
+}
+function Remove-VulnSecret([string]$Name) { Remove-Item -LiteralPath (Get-VulnSecretPath $Name) -Force -ErrorAction SilentlyContinue }
+
+# ---------------------------------------------------------------- 1. scan history and rescan comparison
+# Each imported report is one scan: scans\<id>.csv (PluginId, Host, Name, Severity) + scans\index.json.
+# Host = IP address (or server name); '*' when the report has no hosts (then the comparison is per vulnerability).
+function Get-VulnScanIndex {
+    $p = Join-Path $script:VulnScansDir 'index.json'
+    if (-not (Test-Path -LiteralPath $p)) { return @() }
+    try { @(Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ } | Sort-Object { Get-InvariantDate $_.Date }) } catch { @() }
+}
+function Get-VulnScanRows([string]$Id) {
+    $p = Join-Path $script:VulnScansDir "$Id.csv"
+    if (-not (Test-Path -LiteralPath $p)) { return @() }
+    @(Import-Csv -LiteralPath $p -Encoding UTF8)
+}
+# Records a scan from a Tenable file (.csv / .nessus / .xlsx). The same file twice is recorded once.
+function Add-VulnScan([string]$Path, [string]$Label = '', $Date = $null) {
+    New-Item -ItemType Directory -Force -Path $script:VulnScansDir | Out-Null
+    $hash = (Get-FileHash -LiteralPath $Path -Algorithm SHA1).Hash
+    $idx = @(Get-VulnScanIndex)
+    $same = @($idx | Where-Object { $_.Hash -eq $hash })[0]
+    if ($same) { return $same }
+    $rep = $null; try { $rep = Import-TenableReport $Path } catch { }
+    $sev = @{}; $names = @{}
+    if ($rep) { foreach ($v in @($rep.Vulnerabilities)) { $sev[[string]$v.PluginId] = $v.Severity; $names[[string]$v.PluginId] = $v.Name } }
+    $hosts = @(); try { $hosts = @(Import-VulnHostList $Path) } catch { }
+    $rows = New-Object System.Collections.ArrayList
+    $seen = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($h in $hosts) {
+        $id = [string]$h.PluginId; if (-not $id) { continue }
+        $hk = if ($h.IP) { [string]$h.IP } else { Get-ShortHostName ([string]$h.Name) }
+        if (-not $seen.Add("$id|$hk")) { continue }
+        [void]$rows.Add([pscustomobject]@{ PluginId = $id; Host = $hk; HostName = [string]$h.Name; Name = $(if ($names[$id]) { $names[$id] } else { [string]$h.Vulnerability }); Severity = [string]$sev[$id] })
+    }
+    $hostLevel = $rows.Count -gt 0
+    if (-not $hostLevel -and $rep) { foreach ($v in @($rep.Vulnerabilities)) { [void]$rows.Add([pscustomobject]@{ PluginId = [string]$v.PluginId; Host = '*'; HostName = ''; Name = $v.Name; Severity = $v.Severity }) } }
+    if (-not $rows.Count) { throw 'No vulnerabilities found in this file.' }
+    $when = if ($Date) { [datetime]$Date } else { Get-Date }
+    $id = $when.ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
+    while (Test-Path -LiteralPath (Join-Path $script:VulnScansDir "$id.csv")) { $id += 'b' }
+    $rows | Export-Csv -LiteralPath (Join-Path $script:VulnScansDir "$id.csv") -NoTypeInformation -Encoding UTF8
+    $entry = [pscustomobject]@{ Id = $id; Date = (ConvertTo-InvariantDate $when); File = [IO.Path]::GetFileName($Path); Label = $Label; Hash = $hash; HostLevel = $hostLevel
+        Findings = $rows.Count; Vulns = @($rows | ForEach-Object PluginId | Select-Object -Unique).Count; Hosts = $(if ($hostLevel) { @($rows | ForEach-Object Host | Select-Object -Unique).Count } else { 0 }) }
+    $idx = @($idx) + @($entry)
+    # keep the newest 60 scans
+    $drop = @($idx | Sort-Object { Get-InvariantDate $_.Date } | Select-Object -SkipLast 60)
+    foreach ($d in $drop) { Remove-Item -LiteralPath (Join-Path $script:VulnScansDir "$($d.Id).csv") -Force -ErrorAction SilentlyContinue }
+    $idx = @($idx | Where-Object { @($drop.Id) -notcontains $_.Id })
+    Update-VulnFirstSeen $rows $when
+    ConvertTo-Json -InputObject @($idx) -Depth 4 | Set-Content -LiteralPath (Join-Path $script:VulnScansDir 'index.json') -Encoding UTF8
+    $entry
+}
+# First time each vulnerability (PluginId|*) and each finding (PluginId|Host) was seen: scans\firstseen.csv.
+function Get-VulnFirstSeen {
+    $p = Join-Path $script:VulnScansDir 'firstseen.csv'
+    $t = @{}
+    if (Test-Path -LiteralPath $p) { foreach ($r in @(Import-Csv -LiteralPath $p)) { $t[[string]$r.Key] = Get-InvariantDate $r.FirstSeen } }
+    $t
+}
+function Update-VulnFirstSeen($Rows, [datetime]$When) {
+    $t = Get-VulnFirstSeen; $changed = $false
+    foreach ($r in @($Rows)) {
+        foreach ($k in @("$($r.PluginId)|*", "$($r.PluginId)|$($r.Host)")) { if (-not $t.ContainsKey($k) -or $t[$k] -gt $When) { $t[$k] = $When; $changed = $true } }
+    }
+    if ($changed) {
+        New-Item -ItemType Directory -Force -Path $script:VulnScansDir | Out-Null
+        @($t.Keys | ForEach-Object { [pscustomobject]@{ Key = $_; FirstSeen = (ConvertTo-InvariantDate $t[$_]) } }) | Export-Csv -LiteralPath (Join-Path $script:VulnScansDir 'firstseen.csv') -NoTypeInformation -Encoding UTF8
+    }
+}
+# Old scan -> new scan: Fixed, Still open, New, Reopened (fixed once, back now). Per server when both scans have hosts.
+function Compare-VulnScans([string]$OldId, [string]$NewId) {
+    $idx = @(Get-VulnScanIndex)
+    $o = @($idx | Where-Object Id -eq $OldId)[0]; $n = @($idx | Where-Object Id -eq $NewId)[0]
+    if (-not $o -or -not $n) { throw 'Scan not found.' }
+    $perHost = [bool]$o.HostLevel -and [bool]$n.HostLevel
+    $key = if ($perHost) { { "$($_.PluginId)|$($_.Host)" } } else { { "$($_.PluginId)|*" } }
+    $old = @{}; foreach ($r in @(Get-VulnScanRows $OldId)) { $old[(& $key)] = $r }
+    $new = @{}; foreach ($r in @(Get-VulnScanRows $NewId)) { $new[(& $key)] = $r }
+    $before = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($e in @($idx | Where-Object { (Get-InvariantDate $_.Date) -lt (Get-InvariantDate $o.Date) })) { foreach ($r in @(Get-VulnScanRows $e.Id)) { [void]$before.Add((& $key)) } }
+    $first = Get-VulnFirstSeen
+    $nd = Get-InvariantDate $n.Date
+    $out = foreach ($k in @(@($old.Keys) + @($new.Keys) | Select-Object -Unique)) {
+        $r = if ($new.ContainsKey($k)) { $new[$k] } else { $old[$k] }
+        $st = if ($old.ContainsKey($k) -and $new.ContainsKey($k)) { 'Still open' } elseif ($old.ContainsKey($k)) { 'Fixed' } elseif ($before.Contains($k)) { 'Reopened' } else { 'New' }
+        $fs = $first[$k]
+        [pscustomobject]@{ PluginId = $r.PluginId; Vulnerability = $r.Name; Severity = $r.Severity; Host = $(if ($perHost) { $r.Host } else { '' }); HostName = $(if ($perHost) { $r.HostName } else { '' }); Status = $st
+            FirstSeen = $(if ($fs) { ConvertTo-InvariantDate $fs 'yyyy-MM-dd' } else { '' }); DaysOpen = $(if ($fs -and $st -ne 'Fixed') { [int]($nd - $fs).TotalDays } else { '' }) }
+    }
+    $out = @($out | Sort-Object @{ e = { @{ 'Reopened' = 0; 'New' = 1; 'Still open' = 2; 'Fixed' = 3 }[$_.Status] } }, @{ e = { $script:SeverityRank[[string]$_.Severity] }; Descending = $true }, PluginId)
+    [pscustomobject]@{ PerHost = $perHost; Rows = $out; Old = $o; New = $n
+        Counts = [pscustomobject]@{ Fixed = @($out | Where-Object Status -eq 'Fixed').Count; Open = @($out | Where-Object Status -eq 'Still open').Count; New = @($out | Where-Object Status -eq 'New').Count; Reopened = @($out | Where-Object Status -eq 'Reopened').Count } }
+}
+# Mean time to remediate (days): for every finding that disappeared, from first seen to the first scan without it.
+function Get-VulnMttr {
+    $idx = @(Get-VulnScanIndex); if ($idx.Count -lt 2) { return $null }
+    $first = Get-VulnFirstSeen; $days = New-Object System.Collections.Generic.List[double]
+    for ($i = 1; $i -lt $idx.Count; $i++) {
+        if ([bool]$idx[$i - 1].HostLevel -ne [bool]$idx[$i].HostLevel) { continue }
+        $k = if ($idx[$i].HostLevel) { { "$($_.PluginId)|$($_.Host)" } } else { { "$($_.PluginId)|*" } }
+        $now = New-Object System.Collections.Generic.HashSet[string]; foreach ($r in @(Get-VulnScanRows $idx[$i].Id)) { [void]$now.Add((& $k)) }
+        $when = Get-InvariantDate $idx[$i].Date
+        foreach ($r in @(Get-VulnScanRows $idx[$i - 1].Id)) { $key = & $k; if (-not $now.Contains($key) -and $first[$key]) { $days.Add([Math]::Max(0, ($when - $first[$key]).TotalDays)) } }
+    }
+    if (-not $days.Count) { return $null }
+    [Math]::Round(($days | Measure-Object -Average).Average, 1)
+}
+
+# ---------------------------------------------------------------- 2. SLA due dates
+# Due = first seen + the SLA days of the severity. A vulnerability with an active exception has no due date.
+function Get-VulnDue([string]$PluginId, [string]$Severity, $Settings = $null, $FirstSeen = $null, $Exceptions = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    if ($null -eq $FirstSeen) { $FirstSeen = Get-VulnFirstSeen }
+    $ex = Get-VulnActiveException $PluginId $Exceptions
+    if ($ex) { return [pscustomobject]@{ FirstSeen = $null; Due = $null; DaysLeft = $null; State = 'Exception'; Text = "exception until $($ex.Expires)" } }
+    $fs = $FirstSeen["$PluginId|*"]
+    $days = $Settings.Sla.$Severity
+    if (-not $fs -or -not $days) { return [pscustomobject]@{ FirstSeen = $fs; Due = $null; DaysLeft = $null; State = ''; Text = '' } }
+    $due = $fs.Date.AddDays([int]$days); $left = [int][Math]::Floor(($due - (Get-Date).Date).TotalDays)
+    $st = if ($left -lt 0) { 'Overdue' } elseif ($left -le [int]$Settings.AlertBeforeDays) { 'Due soon' } else { 'On time' }
+    [pscustomobject]@{ FirstSeen = $fs; Due = $due; DaysLeft = $left; State = $st; Text = $(if ($left -lt 0) { "$(ConvertTo-InvariantDate $due 'yyyy-MM-dd') ($(-$left)d late)" } else { "$(ConvertTo-InvariantDate $due 'yyyy-MM-dd') ($($left)d)" }) }
+}
+# The open vulnerabilities of the newest scan that are overdue or due soon (for the alert e-mail).
+function Get-VulnSlaRows($Settings = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $last = @(Get-VulnScanIndex) | Select-Object -Last 1
+    if (-not $last) { return @() }
+    $first = Get-VulnFirstSeen; $ex = Get-VulnExceptions; $state = Read-VulnState
+    foreach ($g in @(Get-VulnScanRows $last.Id | Group-Object PluginId)) {
+        $r = $g.Group[0]
+        $d = Get-VulnDue $g.Name $r.Severity $Settings $first $ex
+        if ($d.State -notin 'Overdue', 'Due soon') { continue }
+        $hosts = @($g.Group | Where-Object { $_.Host -ne '*' } | ForEach-Object { if ($_.HostName) { Get-ShortHostName $_.HostName } else { $_.Host } })
+        [pscustomobject]@{ PluginId = $g.Name; Vulnerability = $r.Name; Severity = $r.Severity; State = $d.State; Due = (ConvertTo-InvariantDate $d.Due 'yyyy-MM-dd'); DaysLeft = $d.DaysLeft
+            Servers = $hosts; Fix = $(if ($state.ContainsKey($g.Name)) { "$($state[$g.Name].Status): $($state[$g.Name].Fix.Action)" } else { 'No fix approved yet' }) }
+    }
+}
+
+# ---------------------------------------------------------------- 3. exceptions (risk acceptance)
+function Get-VulnExceptions {
+    if (-not (Test-Path -LiteralPath $script:VulnExceptionsPath)) { return @() }
+    try { @(Get-Content -LiteralPath $script:VulnExceptionsPath -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ }) } catch { @() }
+}
+function Save-VulnExceptions($List) { ConvertTo-Json -InputObject @($List) -Depth 4 | Set-Content -LiteralPath $script:VulnExceptionsPath -Encoding UTF8 }
+function Add-VulnException([string]$PluginId, [string]$Name, [string]$Reason, [string]$ApprovedBy, [datetime]$Expires, [string]$Scope = 'All servers') {
+    if (-not $Reason.Trim()) { throw 'Write the reason for the exception.' }
+    if (-not $ApprovedBy.Trim()) { throw 'Write who approved the exception.' }
+    if ($Expires.Date -le (Get-Date).Date) { throw 'The expiry date must be in the future.' }
+    $e = [pscustomobject]@{ Id = [guid]::NewGuid().ToString('n').Substring(0, 8); PluginId = $PluginId; Name = $Name; Scope = $Scope; Reason = $Reason.Trim(); ApprovedBy = $ApprovedBy.Trim()
+        Expires = (ConvertTo-InvariantDate $Expires 'yyyy-MM-dd'); Created = (ConvertTo-InvariantDate (Get-Date)); CreatedBy = "$env:USERDOMAIN\$env:USERNAME"; Revoked = '' }
+    Save-VulnExceptions (@(Get-VulnExceptions) + @($e))
+    $e
+}
+function Revoke-VulnException([string]$Id) {
+    $l = @(Get-VulnExceptions)
+    foreach ($e in $l) { if ($e.Id -eq $Id -and -not $e.Revoked) { $e.Revoked = "$(ConvertTo-InvariantDate (Get-Date)) by $env:USERDOMAIN\$env:USERNAME" } }
+    Save-VulnExceptions $l
+}
+# The exception in force for a vulnerability today (not expired, not revoked), else $null.
+function Get-VulnActiveException([string]$PluginId, $List = $null) {
+    if ($null -eq $List) { $List = Get-VulnExceptions }
+    $today = (Get-Date).Date
+    @($List | Where-Object { [string]$_.PluginId -eq $PluginId -and -not $_.Revoked -and (Get-InvariantDate $_.Expires) -ge $today } | Sort-Object { Get-InvariantDate $_.Expires } -Descending)[0]
+}
+function Get-VulnExceptionState($E) {
+    if ($E.Revoked) { 'Revoked' } elseif ((Get-InvariantDate $E.Expires) -lt (Get-Date).Date) { 'Expired' } elseif (((Get-InvariantDate $E.Expires) - (Get-Date).Date).TotalDays -le 14) { 'Expires soon' } else { 'Active' }
+}
+
+# ---------------------------------------------------------------- 7. server owners
+# Owners: Team, Email, Match = patterns for server names or IP addresses (SRV-SQL*;10.1.2.*). First match wins.
+function Get-VulnOwner([string]$HostName, [string]$Ip, $Settings = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $short = if ($HostName) { Get-ShortHostName $HostName } else { '' }
+    foreach ($o in @($Settings.Owners)) {
+        foreach ($p in @(([string]$o.Match) -split '[;,]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+            if (($short -and ($short -like $p -or $HostName -like $p)) -or ($Ip -and $Ip -like $p)) { return $o }
+        }
+    }
+    $null
+}
+# Rows (IP, Name, PluginId, Vulnerability) -> one group per team; servers with no owner go to the group ''.
+function Group-VulnByOwner($HostRows, $Settings = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $g = [ordered]@{}
+    foreach ($r in @($HostRows)) {
+        $o = Get-VulnOwner ([string]$r.Name) ([string]$r.IP) $Settings
+        $t = if ($o) { [string]$o.Team } else { '' }
+        if (-not $g.Contains($t)) { $g[$t] = [pscustomobject]@{ Team = $t; Email = $(if ($o) { [string]$o.Email } else { '' }); Rows = New-Object System.Collections.ArrayList } }
+        [void]$g[$t].Rows.Add($r)
+    }
+    @($g.Values)
+}
+# One e-mail through the SMTP server of Settings > Reports and alerts.
+function Send-VulnMail([string]$To, [string]$Subject, [string]$Html) {
+    $n = Get-NotifySettings
+    if (-not $n.SmtpServer -or -not $n.From) { throw 'Set the SMTP server and the From address first (Settings > Reports and alerts).' }
+    if (-not $To) { throw 'No recipient.' }
+    $msg = New-Object Net.Mail.MailMessage
+    $msg.From = $n.From
+    foreach ($a in ($To -split '[;,\s]+' | Where-Object { $_ })) { $msg.To.Add($a) }
+    $msg.Subject = $Subject; $msg.IsBodyHtml = $true; $msg.Body = $Html
+    $smtp = New-Object Net.Mail.SmtpClient($n.SmtpServer, [int]$n.SmtpPort)
+    $smtp.EnableSsl = [bool]$n.UseSsl; $smtp.Timeout = 30000
+    if ($n.UseCredential) { $c = Get-NotifyCredential; if (-not $c) { throw 'The SMTP account is not saved for this user (Settings > Reports and alerts).' }; $smtp.Credentials = $c.GetNetworkCredential() } else { $smtp.UseDefaultCredentials = $true }
+    try { $smtp.Send($msg) } finally { $msg.Dispose(); $smtp.Dispose() }
+}
+function ConvertTo-VulnHtmlTable([string[]]$Head, $Rows) {
+    $e = { param($t) [Net.WebUtility]::HtmlEncode([string]$t) }
+    $h = '<table style="border-collapse:collapse;font-family:Segoe UI,Arial;font-size:13px"><tr>' + (@($Head | ForEach-Object { "<th style=""background:#1F4E79;color:#fff;padding:5px 8px;text-align:left"">$(& $e $_)</th>" }) -join '') + '</tr>'
+    foreach ($r in @($Rows)) { $h += '<tr>' + (@($r | ForEach-Object { "<td style=""border:1px solid #ccc;padding:5px 8px;vertical-align:top"">$(& $e $_)</td>" }) -join '') + '</tr>' }
+    $h + '</table>'
+}
+# SLA alert: one e-mail to the alert recipients (all), and one per owner team (its own servers only).
+function Send-VulnSlaAlert($Settings = $null, [switch]$WhatIf) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $rows = @(Get-VulnSlaRows $Settings)
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not $rows) { $out.Add('SLA: nothing overdue or due soon, no e-mail sent'); return $out }
+    $mk = { param($list) ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Severity', 'SLA', 'Due', 'Servers', 'Fix') @($list | ForEach-Object { , @($_.PluginId, $_.Vulnerability, $_.Severity, $_.State, $_.Due, ((@($_.Servers) | Select-Object -First 30) -join ', '), $_.Fix) }) }
+    $intro = "<p style=""font-family:Segoe UI,Arial"">$(@($rows | Where-Object State -eq 'Overdue').Count) vulnerability(ies) overdue and $(@($rows | Where-Object State -eq 'Due soon').Count) due within $($Settings.AlertBeforeDays) day(s). SLA days: Critical $($Settings.Sla.Critical), High $($Settings.Sla.High), Medium $($Settings.Sla.Medium), Low $($Settings.Sla.Low).</p>"
+    $n = Get-NotifySettings
+    $mails = @()
+    if ($n.To) { $mails += [pscustomobject]@{ To = $n.To; Subject = "[Vulnerabilities] SLA: $(@($rows | Where-Object State -eq 'Overdue').Count) overdue, $(@($rows | Where-Object State -eq 'Due soon').Count) due soon"; Html = $intro + (& $mk $rows) } }
+    foreach ($o in @($Settings.Owners | Where-Object Email)) {
+        $mine = @(foreach ($r in $rows) {
+            $srv = @($r.Servers | Where-Object { Get-VulnOwner $_ $_ $Settings | Where-Object { $_.Team -eq $o.Team } })
+            if ($srv) { $c = $r.PSObject.Copy(); $c.Servers = $srv; $c }
+        })
+        if ($mine) { $mails += [pscustomobject]@{ To = $o.Email; Subject = "[Vulnerabilities] $($o.Team): $($mine.Count) vulnerability(ies) need your servers fixed"; Html = "<p style=""font-family:Segoe UI,Arial"">Team $([Net.WebUtility]::HtmlEncode($o.Team)): the servers below have vulnerabilities past or near their SLA date.</p>" + (& $mk $mine) } }
+    }
+    foreach ($m in $mails) {
+        if ($WhatIf) { $out.Add($m); continue }
+        try { Send-VulnMail $m.To $m.Subject $m.Html; $out.Add("SLA e-mail sent to $($m.To)") } catch { $out.Add("SLA e-mail to $($m.To) FAILED: $($_.Exception.Message)") }
+    }
+    $out
+}
+# The owner e-mail from tab 2: every team gets the list of its servers and their vulnerabilities.
+function Send-VulnOwnerMails($HostRows, $Vulns, $Settings = $null, [switch]$WhatIf) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $names = @{}; foreach ($v in @($Vulns)) { $names[[string]$v.PluginId] = $v }
+    $first = Get-VulnFirstSeen; $ex = Get-VulnExceptions
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($g in @(Group-VulnByOwner $HostRows $Settings)) {
+        if (-not $g.Email) { $out.Add("$(@($g.Rows).Count) finding(s) on servers without an owner (add them under Owners)"); continue }
+        $rows = foreach ($r in @($g.Rows | Sort-Object Name, IP)) {
+            $v = $names[[string]$r.PluginId]; $sev = if ($v) { $v.Severity } else { '' }
+            $d = Get-VulnDue ([string]$r.PluginId) $sev $Settings $first $ex
+            , @($(if ($r.Name) { Get-ShortHostName $r.Name } else { $r.IP }), $r.IP, $r.PluginId, $(if ($v) { $v.Name } else { $r.Vulnerability }), $sev, $d.Text)
+        }
+        $html = "<p style=""font-family:Segoe UI,Arial"">Team $([Net.WebUtility]::HtmlEncode($g.Team)): $(@($g.Rows).Count) finding(s) on your servers from the latest Tenable scan.</p>" + (ConvertTo-VulnHtmlTable @('Server', 'IP address', 'Plugin', 'Vulnerability', 'Severity', 'Due') $rows)
+        $m = [pscustomobject]@{ To = $g.Email; Subject = "[Vulnerabilities] $($g.Team): $(@($g.Rows).Count) finding(s) on your servers"; Html = $html }
+        if ($WhatIf) { $out.Add($m); continue }
+        try { Send-VulnMail $m.To $m.Subject $m.Html; $out.Add("Sent to $($g.Team) ($($g.Email))") } catch { $out.Add("$($g.Team) FAILED: $($_.Exception.Message)") }
+    }
+    $out
+}
+
+# ---------------------------------------------------------------- 6. import from Tenable Vulnerability Management (cloud) or Security Center
+# Keys: Tenable access key and secret key (DPAPI). The findings are written to a Tenable-style CSV that the window imports
+# like a manual export (tab 1 reads it without hosts, tab 2 with hosts).
+function Invoke-TenableApi([string]$Method, [string]$Uri, $Body = $null, [int]$TimeoutSec = 120) {
+    $s = Get-VulnSettings
+    $ak = Get-VulnSecret 'tenable-access'; $sk = Get-VulnSecret 'tenable-secret'
+    if (-not $ak -or -not $sk) { throw 'Set the Tenable access key and secret key first (Tenable API settings).' }
+    $h = if ($s.Tenable.Kind -eq 'sc') { @{ 'x-apikey' = "accesskey=$ak; secretkey=$sk;" } } else { @{ 'X-ApiKeys' = "accessKey=$ak;secretKey=$sk" } }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch { }
+    $p = @{ Uri = $Uri; Method = $Method; Headers = $h; UseBasicParsing = $true; TimeoutSec = $TimeoutSec; ContentType = 'application/json' }
+    if ($null -ne $Body) { $p.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 10 -Compress)) }
+    try { $r = Invoke-WebRequest @p; [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) | ConvertFrom-Json }
+    catch {
+        $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+        $why = switch ($code) { 401 { 'Tenable did not accept the API keys.' } 403 { 'The Tenable API keys have no permission for this.' } 404 { 'Not found on the Tenable server (check the address).' } 429 { 'Tenable rate limit: wait a minute.' } 0 { "This PC could not reach $(([Uri]$Uri).Host)." } default { "Tenable returned HTTP $code." } }
+        throw "$why ($($_.Exception.Message))"
+    }
+}
+$script:TenableCsvColumns = @('Plugin ID', 'CVE', 'CVSS v3.0 Base Score', 'Risk', 'Host', 'DNS Name', 'NetBIOS Name', 'Protocol', 'Port', 'Name', 'Synopsis', 'Description', 'Solution', 'See Also')
+function New-TenableCsvRow($Id, $Cve, $Cvss, $Risk, $Ip, $Dns, $Nb, $Proto, $Port, $Name, $Syn, $Desc, $Sol, $See) {
+    [pscustomobject][ordered]@{ 'Plugin ID' = [string]$Id; 'CVE' = [string]$Cve; 'CVSS v3.0 Base Score' = [string]$Cvss; 'Risk' = [string]$Risk; 'Host' = [string]$Ip; 'DNS Name' = [string]$Dns; 'NetBIOS Name' = [string]$Nb
+        'Protocol' = [string]$Proto; 'Port' = [string]$Port; 'Name' = [string]$Name; 'Synopsis' = [string]$Syn; 'Description' = [string]$Desc; 'Solution' = [string]$Sol; 'See Also' = [string]$See }
+}
+function Import-TenableFromApi([string]$OutCsv, [scriptblock]$Progress = $null) {
+    $s = Get-VulnSettings
+    $sev = @(@($s.Tenable.Severities) | ForEach-Object { ([string]$_).ToLower() } | Where-Object { $_ -in 'critical', 'high', 'medium', 'low' })
+    if (-not $sev) { $sev = @('critical', 'high', 'medium', 'low') }
+    $rows = New-Object System.Collections.ArrayList
+    $say = { param($t) if ($Progress) { & $Progress $t } }
+    if ($s.Tenable.Kind -eq 'sc') {
+        $base = ([string]$s.Tenable.Url).TrimEnd('/'); if ($base -notmatch '^https://') { throw 'Type the Security Center address (https://...).' }
+        $map = @{ critical = 4; high = 3; medium = 2; low = 1 }
+        $start = 0; $total = 1
+        while ($start -lt $total) {
+            & $say "Tenable Security Center: findings $start..."
+            $b = @{ type = 'vuln'; sourceType = 'cumulative'; query = @{ type = 'vuln'; tool = 'vulndetails'; sourceType = 'cumulative'; startOffset = $start; endOffset = $start + 1000
+                    filters = @(@{ filterName = 'severity'; operator = '='; value = (@($sev | ForEach-Object { $map[$_] }) -join ',') }) }; startOffset = $start; endOffset = $start + 1000 }
+            $r = Invoke-TenableApi 'Post' "$base/rest/analysis" $b 300
+            if ($r.error_code -and [int]$r.error_code -ne 0) { throw "Security Center: $($r.error_msg)" }
+            $total = [int]$r.response.totalRecords
+            foreach ($x in @($r.response.results)) {
+                [void]$rows.Add((New-TenableCsvRow $x.pluginID $x.cve $x.cvssV3BaseScore $x.severity.name $x.ip $x.dnsName $x.netbiosName $x.protocol $x.port $x.pluginName $x.synopsis $x.description $x.solution $x.seeAlso))
+            }
+            if (-not @($r.response.results).Count) { break }
+            $start += 1000
+        }
+    } else {
+        $base = if ($s.Tenable.Url) { ([string]$s.Tenable.Url).TrimEnd('/') } else { 'https://cloud.tenable.com' }
+        & $say 'Tenable: asking for an export of the open findings...'
+        $ex = Invoke-TenableApi 'Post' "$base/vulns/export" @{ num_assets = 500; filters = @{ severity = $sev; state = @('OPEN', 'REOPENED') } }
+        $uuid = [string]$ex.export_uuid; if (-not $uuid) { throw 'Tenable did not start the export.' }
+        $done = New-Object System.Collections.Generic.HashSet[int]
+        for ($i = 0; $i -lt 360; $i++) {
+            $st = Invoke-TenableApi 'Get' "$base/vulns/export/$uuid/status"
+            foreach ($c in @($st.chunks_available)) {
+                if (-not $done.Add([int]$c)) { continue }
+                & $say "Tenable: reading part $c ($($rows.Count) findings so far)..."
+                foreach ($x in @(Invoke-TenableApi 'Get' "$base/vulns/export/$uuid/chunks/$c" $null 300)) {
+                    $a = $x.asset; $p = $x.plugin
+                    [void]$rows.Add((New-TenableCsvRow $p.id (@($p.cve) -join ', ') $(if ($p.cvss3_base_score) { $p.cvss3_base_score } else { $p.cvss_base_score }) $x.severity $a.ipv4 $(if ($a.fqdn) { @($a.fqdn)[0] } else { $a.hostname }) $a.netbios_name $x.port.protocol $x.port.port $p.name $p.synopsis $p.description $p.solution (@($p.see_also) -join "`n")))
+                }
+            }
+            if ($st.status -eq 'FINISHED' -and @($st.chunks_available).Count -le $done.Count) { break }
+            if ($st.status -in 'ERROR', 'CANCELLED') { throw "Tenable export $($st.status)." }
+            if (-not $script:TenableNoWait) { Start-Sleep -Seconds 5 }
+        }
+    }
+    if (-not $rows.Count) { throw 'Tenable returned no open findings for these severities.' }
+    $rows | Export-Csv -LiteralPath $OutCsv -NoTypeInformation -Encoding UTF8
+    [pscustomobject]@{ File = $OutCsv; Findings = $rows.Count }
+}
+# Ask Tenable (cloud) to scan the fixed servers again with one of its scans.
+function Get-TenableScans { $s = Get-VulnSettings; if ($s.Tenable.Kind -eq 'sc') { throw 'Rescan from the tool works with Tenable Vulnerability Management (cloud). In Security Center start the scan there.' }
+    $base = if ($s.Tenable.Url) { ([string]$s.Tenable.Url).TrimEnd('/') } else { 'https://cloud.tenable.com' }
+    @((Invoke-TenableApi 'Get' "$base/scans").scans | ForEach-Object { [pscustomobject]@{ Id = [string]$_.id; Name = [string]$_.name; Status = [string]$_.status } }) }
+function Start-TenableRescan([string]$ScanId, [string[]]$Targets) {
+    $s = Get-VulnSettings
+    $base = if ($s.Tenable.Url) { ([string]$s.Tenable.Url).TrimEnd('/') } else { 'https://cloud.tenable.com' }
+    $t = @($Targets | Where-Object { $_ } | Select-Object -Unique)
+    if (-not $t) { throw 'No servers to scan.' }
+    $r = Invoke-TenableApi 'Post' "$base/scans/$ScanId/launch" @{ alt_targets = $t }
+    [pscustomobject]@{ ScanId = $ScanId; Targets = $t.Count; ScanUuid = [string]$r.scan_uuid }
+}
+
+# ---------------------------------------------------------------- 9. tickets in ManageEngine ServiceDesk Plus
+# On-premises: https://sdp.company.local:8080 with a technician API key (header authtoken).
+# Cloud: https://sdpondemand.manageengine.<dc>/app/<portal> with OAuth (Zoho): client ID + client secret + refresh token.
+function Get-SdpHeaders($Settings) {
+    $t = $Settings.Ticket
+    $h = @{ Accept = 'application/vnd.manageengine.sdp.v3+json' }
+    if ($t.Cloud) {
+        $cs = Get-VulnSecret 'sdp-client-secret'; $rt = Get-VulnSecret 'sdp-refresh-token'
+        if (-not $t.ClientId -or -not $cs -or -not $rt) { throw 'ServiceDesk Plus Cloud needs the OAuth client ID, client secret and refresh token (Tickets settings).' }
+        $dc = if ($t.Dc) { [string]$t.Dc } else { 'com' }
+        $tok = Invoke-RestMethod -Method Post -UseBasicParsing -Uri "https://accounts.zoho.$dc/oauth/v2/token" -Body @{ refresh_token = $rt; grant_type = 'refresh_token'; client_id = $t.ClientId; client_secret = $cs }
+        if (-not $tok.access_token) { throw "Zoho did not give an access token ($($tok.error))." }
+        $h['Authorization'] = "Zoho-oauthtoken $($tok.access_token)"
+    } else {
+        $k = Get-VulnSecret 'sdp-key'
+        if (-not $k) { throw 'Set the ServiceDesk Plus technician API key first (Tickets settings).' }
+        $h['authtoken'] = $k
+    }
+    $h
+}
+# The ticket text for one vulnerability (subject, description in HTML, priority from the severity).
+function New-VulnTicketData($Vuln, $Fix, $HostRows = @(), $Due = $null) {
+    $e = { param($t) [Net.WebUtility]::HtmlEncode([string]$t) }
+    $srv = @($HostRows | Where-Object { [string]$_.PluginId -eq [string]$Vuln.PluginId } | ForEach-Object { if ($_.Name) { "$(Get-ShortHostName $_.Name) ($($_.IP))" } else { $_.IP } } | Select-Object -Unique)
+    $desc = "<p><b>Tenable plugin $(& $e $Vuln.PluginId): $(& $e $Vuln.Name)</b></p><p>Severity: $(& $e $Vuln.Severity)$(if ($Vuln.Cvss) { ", CVSS $(& $e $Vuln.Cvss)" })$(if ($Vuln.CveText) { "<br>CVE: $(& $e $Vuln.CveText)" })$(if ($Due -and $Due.Due) { "<br>Due (SLA): $(& $e $Due.Text)" })</p>" +
+        "<p>$(& $e (Remove-HostData ([string]$Vuln.Synopsis)))</p><p><b>Fix:</b> $(& $e $(if ($Fix) { $Fix.Action } else { $Vuln.Solution }))</p>" +
+        $(if ($srv) { "<p><b>Servers ($($srv.Count)):</b><br>$(@($srv | Select-Object -First 200 | ForEach-Object { & $e $_ }) -join '<br>')</p>" } else { '' }) +
+        '<p>Created by Customized Patching Tool.</p>'
+    $prio = switch ($Vuln.Severity) { 'Critical' { 'High' } 'High' { 'High' } 'Medium' { 'Medium' } default { 'Low' } }
+    [pscustomobject]@{ Subject = "Vulnerability $($Vuln.PluginId): $($Vuln.Name)"; Description = $desc; Priority = $prio; Servers = $srv.Count }
+}
+function New-SdpTicket($Data, $Settings = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $t = $Settings.Ticket
+    $base = ([string]$t.Url).TrimEnd('/'); if ($base -notmatch '^https?://') { throw 'Type the ServiceDesk Plus address first (Tickets settings).' }
+    $req = [ordered]@{ subject = $Data.Subject; description = $Data.Description; priority = @{ name = $Data.Priority } }
+    if ($t.Requester) { $req.requester = @{ name = [string]$t.Requester } }
+    if ($t.Group) { $req.group = @{ name = [string]$t.Group } }
+    if ($t.Category) { $req.category = @{ name = [string]$t.Category } }
+    if ($t.Technician) { $req.technician = @{ name = [string]$t.Technician } }
+    $json = @{ request = $req } | ConvertTo-Json -Depth 6 -Compress
+    $h = Get-SdpHeaders $Settings
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try {
+        $r = Invoke-RestMethod -Method Post -Uri "$base/api/v3/requests" -Headers $h -UseBasicParsing -ContentType 'application/x-www-form-urlencoded' -Body ('input_data=' + [Uri]::EscapeDataString($json))
+    } catch {
+        $msg = $_.Exception.Message
+        try { $sr = New-Object IO.StreamReader($_.Exception.Response.GetResponseStream()); $j = $sr.ReadToEnd() | ConvertFrom-Json; if ($j.response_status.messages) { $msg = (@($j.response_status.messages | ForEach-Object { "$($_.field) $($_.message)".Trim() }) -join '; ') } } catch { }
+        throw "ServiceDesk Plus did not create the request: $msg"
+    }
+    if ($r.response_status -and [string]$r.response_status.status -ne 'success') { throw "ServiceDesk Plus: $(@($r.response_status.messages | ForEach-Object { $_.message }) -join '; ')" }
+    [pscustomobject]@{ Id = [string]$r.request.id; Url = "$base/WorkOrder.do?woMode=viewWO&woID=$($r.request.id)" }
+}

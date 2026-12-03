@@ -517,7 +517,7 @@ try {
         Save-Shot $dlg 'tenable-1-fixes.png'
         $T.Approve.PerformClick(); [Windows.Forms.Application]::DoEvents()
         $smb = @($T.Lv.Items | Where-Object { $_.Text -eq '57608' })[0]   # the list is rebuilt after approval
-        Check 'dialog: approval saved' ((Read-VulnState)['57608'].Status -eq 'Approved' -and $smb.SubItems[7].Text -eq 'Approved')
+        Check 'dialog: approval saved' ((Read-VulnState)['57608'].Status -eq 'Approved' -and $smb.SubItems[10].Text -eq 'Approved')
         $T.Lv.SelectedItems.Clear(); $smb.Selected = $true; [Windows.Forms.Application]::DoEvents()
         $T.LibMenu.Items[0].PerformClick(); [Windows.Forms.Application]::DoEvents()
         Check 'dialog: approved fix saved to the fix library' ((Test-Path (Join-Path $script:VulnLibraryPath 'plugin-57608.json')) -and $T.Note.Text -match 'Saved to your fix library') $T.Note.Text
