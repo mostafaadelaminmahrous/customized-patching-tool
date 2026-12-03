@@ -287,7 +287,7 @@ $El.SetClassic.Add_Click({
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
     NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'
-    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
+    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
 function Show-Page([string]$Nav) {
@@ -300,6 +300,7 @@ function Show-Page([string]$Nav) {
         'NavDashboard' { Update-Dashboard }
         'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { } } }
         'NavSettings' { $El.SetMsg.Text = '' }
+        'NavHealth' { Initialize-Health }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
     }
     Update-SccmBadge
@@ -326,6 +327,20 @@ function Initialize-Sccm {
         $El.SccmHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
             Text = "The SCCM screen could not be loaded here:`n$($script:SccmError)`n`nYou can still open it on its own with Start-SccmPublisher.cmd." }
         return $false
+    }
+}
+# SCCM client health (agent health + port check): built the first time its page is opened.
+$script:HealthModule = $null
+function Initialize-Health {
+    if ($null -ne $script:HealthModule) { return }
+    try {
+        $panel = New-Object Windows.Forms.Panel -Property @{ Dock = 'Fill'; BackColor = [Drawing.Color]::White }
+        $El.HealthHost.Child = $panel
+        $script:HealthModule = New-Module -Name CptHealthModern -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $panel -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
+    } catch {
+        $script:HealthModule = $false
+        $El.HealthHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
+            Text = "The SCCM client health section could not be loaded here:`n$($_.Exception.Message)`n`nYou can still open it on its own with CustomizedPatchingTool-ClientHealth.cmd." }
     }
 }
 function Invoke-Sccm([scriptblock]$Block, [object[]]$ArgList = @()) {

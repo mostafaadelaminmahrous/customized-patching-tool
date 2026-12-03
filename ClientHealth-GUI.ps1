@@ -1,0 +1,512 @@
+<#
+.SYNOPSIS
+    Customized Patching Tool, "SCCM client health" section.
+      Tab 1, Client health : paste or import machines; checks the SCCM agent on each one (service,
+                             version, site, last policy, hardware inventory, client WMI, management
+                             point reachable, disk, pending reboot) and suggests a fix; can start the
+                             service, repair the client and trigger policy.
+      Tab 2, Port check    : paste or import machines; checks from the SCCM server (or this PC) that
+                             the ports SCCM needs to reach each client are open. Closed ports are red,
+                             with a report and ticket text for the security team.
+    The client-side check (client -> SCCM servers) is the separate one-file tool SccmPortChecker.ps1;
+    the "Client-side checker..." button copies it to a folder or share.
+
+    Opens in the main window (classic tab "3. SCCM client health", modern page "SCCM client health")
+    or on its own with CustomizedPatchingTool-ClientHealth.cmd.
+#>
+# -HostPage: build the section inside a tab page / panel of the main window instead of its own window.
+param($HostPage = $null)
+trap {
+    if ($HostPage -and -not $script:ChWindowStarted) { break }
+    if ($script:ChWindowStarted) {
+        try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value ("{0:yyyy-MM-dd HH:mm:ss} client health error: {1}" -f (Get-Date), $_.Exception.Message) } catch { }
+        try { Set-ChStatus "Error: $($_.Exception.Message)" 'Bad' } catch { }
+        continue
+    }
+    $info = "{0:yyyy-MM-dd HH:mm:ss} ClientHealth-GUI could not start: {1}`r`n  at {2}" -f (Get-Date), $_.Exception.Message, $_.InvocationInfo.PositionMessage
+    try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value $info } catch { }
+    Write-Host $info -ForegroundColor Red
+    try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($info, 'SCCM client health could not start', 'OK', 'Error') } catch { }
+    exit 1
+}
+if (-not $HostPage) { . (Join-Path $PSScriptRoot 'StartupCheck.ps1') } else { Add-Type -AssemblyName System.Windows.Forms, System.Drawing }
+. (Join-Path $PSScriptRoot 'ClientHealthCore.ps1')
+$script:ChRoot = $PSScriptRoot
+$script:ChCore = Join-Path $PSScriptRoot 'ClientHealthCore.ps1'
+
+# ---------------------------------------------------------------- defaults from the SCCM screen's settings
+$script:ChDefaults = [pscustomobject]@{ Server = ''; SiteCode = '' }
+foreach ($f in @((Join-Path $PSScriptRoot "sccm-settings.$env:COMPUTERNAME.json"), (Join-Path $PSScriptRoot 'sccm-settings.json'))) {
+    if (Test-Path -LiteralPath $f) {
+        try { $s = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; $script:ChDefaults.Server = [string]$s.Server; $script:ChDefaults.SiteCode = [string]$s.SiteCode } catch { }
+        break
+    }
+}
+if (-not $script:ChDefaults.Server -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'sccm-profiles.json'))) {
+    try { $p = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'sccm-profiles.json') -Raw | ConvertFrom-Json).Profiles)[0]; if ($p) { $script:ChDefaults.Server = [string]$p.Server; $script:ChDefaults.SiteCode = [string]$p.SiteCode } } catch { }
+}
+$script:ChStateFile = Join-Path $PSScriptRoot "client-health.$env:COMPUTERNAME.json"
+$script:ChState = [pscustomobject]@{ HealthHosts = ''; PortHosts = ''; SiteCode = $script:ChDefaults.SiteCode; PolicyDays = 7; FromServer = $true; Server = $script:ChDefaults.Server; Ports = @($script:ServerToClientPorts | Where-Object Default | ForEach-Object Key); TimeoutMs = 2000 }
+if (Test-Path -LiteralPath $script:ChStateFile) {
+    try { $s = Get-Content -LiteralPath $script:ChStateFile -Raw | ConvertFrom-Json; foreach ($p in $s.PSObject.Properties) { $script:ChState | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value -Force } } catch { }
+}
+function Save-ChState {
+    try {
+        $script:ChState.HealthHosts = $chTxtHosts.Text; $script:ChState.PortHosts = $ptTxtHosts.Text
+        $script:ChState.SiteCode = $chTxtSite.Text.Trim(); $script:ChState.PolicyDays = [int]$chNumDays.Value
+        $script:ChState.FromServer = $ptRadServer.Checked; $script:ChState.Server = $ptTxtServer.Text.Trim()
+        $script:ChState.Ports = @($script:ServerToClientPorts | Where-Object { $ptPorts.CheckedItems -contains (Get-PortItemText $_) } | ForEach-Object Key)
+        $script:ChState.TimeoutMs = [int]$ptNumTimeout.Value
+        $script:ChState | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:ChStateFile -Encoding UTF8
+    } catch { }
+}
+
+# ---------------------------------------------------------------- window or host
+$script:Red = [Drawing.Color]::FromArgb(196, 43, 28); $script:RedBg = [Drawing.Color]::FromArgb(253, 231, 229)
+$script:Green = [Drawing.Color]::FromArgb(15, 123, 63); $script:GreenBg = [Drawing.Color]::FromArgb(227, 244, 234)
+$script:Amber = [Drawing.Color]::FromArgb(154, 103, 0); $script:AmberBg = [Drawing.Color]::FromArgb(255, 244, 214)
+$script:Grey = [Drawing.Color]::FromArgb(95, 107, 122); $script:GreyBg = [Drawing.Color]::FromArgb(237, 240, 243)
+$chBold = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
+$chMono = New-Object Drawing.Font('Consolas', 10)
+$LR = [Windows.Forms.AnchorStyles]'Top, Left, Right'; $ALL = [Windows.Forms.AnchorStyles]'Top, Bottom, Left, Right'
+$TB = [Windows.Forms.AnchorStyles]'Top, Bottom, Left'; $BL = [Windows.Forms.AnchorStyles]'Bottom, Left'; $BLR = [Windows.Forms.AnchorStyles]'Bottom, Left, Right'; $BR = [Windows.Forms.AnchorStyles]'Bottom, Right'
+function Add-Ch($parent, $type, $props) { $c = New-Object "Windows.Forms.$type" -Property $props; $parent.Controls.Add($c); $c }
+
+if ($HostPage) {
+    $chRootCtl = $HostPage
+} else {
+    . (Join-Path $PSScriptRoot 'Branding.ps1')
+    Enter-SingleInstance 'ClientHealth'
+    $chForm = New-Object Windows.Forms.Form -Property @{ Text = 'Customized Patching Tool - SCCM client health'; Size = New-Object Drawing.Size(1240, 800); StartPosition = 'CenterScreen'; Font = New-Object Drawing.Font('Segoe UI', 9); MinimumSize = New-Object Drawing.Size(1000, 600) }
+    $chRootCtl = New-Object Windows.Forms.Panel -Property @{ Location = '0,0'; Size = $chForm.ClientSize; Anchor = $ALL }
+    $chForm.Controls.Add($chRootCtl)
+}
+function Get-ChOwner { $f = $chRootCtl.FindForm(); if ($f) { $f } else { $null } }
+
+$chTabs = New-Object Windows.Forms.TabControl -Property @{ Location = '0,0'; Size = '1220,700'; Padding = New-Object Drawing.Point(18, 5) }
+$chRootCtl.Controls.Add($chTabs)
+$tabHealth = New-Object Windows.Forms.TabPage -Property @{ Text = 'Client health'; UseVisualStyleBackColor = $true }
+$tabPorts = New-Object Windows.Forms.TabPage -Property @{ Text = 'Port check (SCCM server to clients)'; UseVisualStyleBackColor = $true }
+$chTabs.TabPages.AddRange(@($tabHealth, $tabPorts))
+# Controls go on a panel of a fixed design size (1212 x 670), so their anchors are measured
+# against the right size; the panels fill the tab pages at the end.
+$hp = New-Object Windows.Forms.Panel -Property @{ Location = '0,0'; Size = '1212,670' }; $tabHealth.Controls.Add($hp)
+$pp = New-Object Windows.Forms.Panel -Property @{ Location = '0,0'; Size = '1212,670' }; $tabPorts.Controls.Add($pp)
+$chStatus = New-Object Windows.Forms.Label -Property @{ Dock = 'Bottom'; Height = 22; Padding = '8,4,0,0'; ForeColor = $script:Grey; Text = 'Ready.' }
+$chRootCtl.Controls.Add($chStatus)
+$chTabs.BringToFront()   # docked Fill at the end of this script
+function Set-ChStatus([string]$Text, [string]$Level = '') {
+    $chStatus.Text = $Text
+    $chStatus.ForeColor = switch ($Level) { 'Bad' { $script:Red } 'Ok' { $script:Green } default { $script:Grey } }
+}
+$chTip = New-Object Windows.Forms.ToolTip
+
+# Left column shared by both tabs: host list + Import/Clear.
+function New-HostColumn($Tab, [string]$Title, [string]$Text) {
+    $p = Add-Ch $Tab Panel @{ Location = '8,8'; Size = '300,650'; Anchor = $TB }
+    Add-Ch $p Label @{ Text = $Title; Location = '2,2'; AutoSize = $true; Font = $chBold } | Out-Null
+    $t = Add-Ch $p TextBox @{ Location = '4,24'; Size = '292,250'; Multiline = $true; ScrollBars = 'Vertical'; Font = $chMono; Text = $Text; Anchor = $LR }
+    $bi = Add-Ch $p Button @{ Text = 'Import file...'; Location = '4,280'; Size = '100,28'; Tag = $t }
+    $bc = Add-Ch $p Button @{ Text = 'Clear'; Location = '108,280'; Size = '60,28'; Tag = $t }
+    $lc = Add-Ch $p Label @{ Text = ''; Location = '174,286'; Size = '122,20'; ForeColor = $script:Grey; TextAlign = 'TopRight' }
+    $t.Tag = $lc
+    $chTip.SetToolTip($bi, 'Add the names or IPs from a .txt, .csv or .xlsx file (the column named Name, Host, Server or IP, else the first column).')
+    $t.Add_TextChanged({ Update-HostCount $this })
+    Update-HostCount $t
+    $bc.Add_Click({ $this.Tag.Clear() })
+    $bi.Add_Click({ Import-HostsInto $this.Tag })
+    [pscustomobject]@{ Panel = $p; Text = $t }
+}
+function Update-HostCount($Box) { $Box.Tag.Text = "$(@(ConvertTo-HostList $Box.Text).Count) machine(s)" }
+function Import-HostsInto($Box) {
+    $d = New-Object Windows.Forms.OpenFileDialog -Property @{ Filter = 'Machine lists (*.txt;*.csv;*.xlsx)|*.txt;*.csv;*.xlsx|All files (*.*)|*.*'; Title = 'Import a list of machines' }
+    if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
+    try {
+        $l = @(Import-HostListFile $d.FileName)
+        $Box.Text = (@(ConvertTo-HostList ($Box.Text + "`n" + ($l -join "`n")))) -join "`r`n"
+        Set-ChStatus "Imported $($l.Count) machine(s) from $([IO.Path]::GetFileName($d.FileName))."
+    } catch { Set-ChStatus "Could not read $($d.FileName): $($_.Exception.Message)" 'Bad' }
+}
+function New-ChGrid($Tab) {
+    $g = Add-Ch $Tab DataGridView @{ Location = '320,40'; Size = '880,560'; Anchor = $ALL; ReadOnly = $true; AllowUserToAddRows = $false; AllowUserToDeleteRows = $false; AllowUserToResizeRows = $false
+        RowHeadersVisible = $false; SelectionMode = 'FullRowSelect'; MultiSelect = $true; BackgroundColor = [Drawing.Color]::White; BorderStyle = 'FixedSingle'; ColumnHeadersHeightSizeMode = 'AutoSize' }
+    $g.DefaultCellStyle.SelectionBackColor = [Drawing.Color]::FromArgb(204, 222, 240); $g.DefaultCellStyle.SelectionForeColor = [Drawing.Color]::Black
+    $g.RowTemplate.Height = 26
+    $g
+}
+function Set-LevelStyle($Cell, [string]$Level) {
+    $s = $Cell.Style
+    switch ($Level) {
+        'Ok' { $s.BackColor = $script:GreenBg; $s.ForeColor = $script:Green }
+        'Bad' { $s.BackColor = $script:Red; $s.ForeColor = [Drawing.Color]::White }
+        'Warn' { $s.BackColor = $script:AmberBg; $s.ForeColor = $script:Amber }
+        default { $s.BackColor = $script:GreyBg; $s.ForeColor = $script:Grey }
+    }
+    $s.Font = $chBold
+}
+
+# ================================================================ tab 1: client health
+$chCol = New-HostColumn $hp 'Machines (name or IP, one per line)' ([string]$script:ChState.HealthHosts)
+$chTxtHosts = $chCol.Text
+$y = 318
+Add-Ch $chCol.Panel Label @{ Text = 'Expected site code:'; Location = "2,$($y + 4)"; AutoSize = $true } | Out-Null
+$chTxtSite = Add-Ch $chCol.Panel TextBox @{ Location = "150,$y"; Size = '70,23'; Text = [string]$script:ChState.SiteCode; CharacterCasing = 'Upper'; MaxLength = 3 }
+$chTip.SetToolTip($chTxtSite, 'Clients assigned to another site are marked "Wrong site". Empty: not checked.')
+Add-Ch $chCol.Panel Label @{ Text = 'Policy older than (days):'; Location = "2,$($y + 34)"; AutoSize = $true } | Out-Null
+$chNumDays = Add-Ch $chCol.Panel NumericUpDown @{ Location = "150,$($y + 30)"; Size = '70,23'; Minimum = 1; Maximum = 90; Value = [Math]::Max(1, [Math]::Min(90, [int]$script:ChState.PolicyDays)) }
+$chTip.SetToolTip($chNumDays, 'A client whose last machine policy request is older than this is marked "Stale policy".')
+$chLblRunAs = Add-Ch $chCol.Panel Label @{ Text = "Account: $env:USERDOMAIN\$env:USERNAME"; Location = "2,$($y + 66)"; Size = '200,20'; AutoEllipsis = $true; ForeColor = $script:Grey }
+$chBtnRunAs = Add-Ch $chCol.Panel Button @{ Text = 'Run as...'; Location = "206,$($y + 61)"; Size = '90,28' }
+$chTip.SetToolTip($chBtnRunAs, 'Use another account (admin on the clients) for the checks and repairs. Kept in memory only, never saved.')
+Add-Ch $chCol.Panel Label @{ Text = "Checks: ping, DNS, RPC 135, CcmExec service, client version, site, last machine policy, hardware inventory, client WMI (root\ccm), management point ping from the client, disk C:, pending reboot. Needs admin rights on the clients (WMI over DCOM)."; Location = "2,$($y + 98)"; Size = '294,90'; ForeColor = $script:Grey } | Out-Null
+$chBtnRun = Add-Ch $chCol.Panel Button @{ Text = 'Check machines'; Location = "4,$($y + 196)"; Size = '292,34'; Font = $chBold }
+$chBtnStop = Add-Ch $chCol.Panel Button @{ Text = 'Stop'; Location = "4,$($y + 234)"; Size = '292,26'; Enabled = $false }
+
+$chLblSum = Add-Ch $hp Label @{ Text = 'Paste machines on the left, then click "Check machines".'; Location = '320,12'; Size = '640,22'; Anchor = $LR; Font = $chBold; ForeColor = $script:Grey }
+$chChkProblems = Add-Ch $hp CheckBox @{ Text = 'Problems only'; Location = '1090,12'; AutoSize = $true; Anchor = [Windows.Forms.AnchorStyles]'Top, Right' }
+$chGrid = New-ChGrid $hp
+foreach ($c in @(@('Machine', 'Machine', 120), @('IP', 'IP', 95), @('Status', 'Status', 120), @('Version', 'Client version', 105), @('Site', 'Site', 45), @('Policy', 'Last policy', 110), @('HwInv', 'HW inventory', 110), @('Wmi', 'Client WMI', 75), @('Mp', 'MP reachable', 85), @('Disk', 'Disk C:', 90), @('Reboot', 'Reboot', 60), @('Fix', 'Suggested fix', 400))) {
+    [void]$chGrid.Columns.Add((New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = $c[0]; HeaderText = $c[1]; Width = $c[2] }))
+}
+$chGrid.Columns['Fix'].AutoSizeMode = 'Fill'; $chGrid.Columns['Fix'].MinimumWidth = 200
+$chBtnStart = Add-Ch $hp Button @{ Text = 'Start CcmExec'; Location = '320,610'; Size = '110,30'; Anchor = $BL }
+$chBtnRepair = Add-Ch $hp Button @{ Text = 'Repair client'; Location = '434,610'; Size = '110,30'; Anchor = $BL }
+$chBtnPolicy = Add-Ch $hp Button @{ Text = 'Trigger policy + inventory'; Location = '548,610'; Size = '170,30'; Anchor = $BL }
+$chBtnCopy = Add-Ch $hp Button @{ Text = 'Copy problem names'; Location = '722,610'; Size = '140,30'; Anchor = $BL }
+$chBtnPorts = Add-Ch $hp Button @{ Text = 'Port check these...'; Location = '866,610'; Size = '130,30'; Anchor = $BL }
+$chBtnExport = Add-Ch $hp Button @{ Text = 'Export report...'; Location = '1090,610'; Size = '110,30'; Anchor = $BR }
+$chTip.SetToolTip($chBtnStart, 'Start the SMS Agent Host service (CcmExec) on the selected machines (sets it to Automatic if it was disabled).')
+$chTip.SetToolTip($chBtnRepair, 'Run the SCCM client repair (like ccmrepair.exe) on the selected machines. It takes 10-20 minutes.')
+$chTip.SetToolTip($chBtnPolicy, 'Machine policy retrieval, policy evaluation and hardware inventory on the selected machines.')
+$chTip.SetToolTip($chBtnPorts, 'Send the machines with problems to the Port check tab.')
+foreach ($b in $chBtnStart, $chBtnRepair, $chBtnPolicy, $chBtnCopy, $chBtnPorts, $chBtnExport) { $b.Enabled = $false }
+$script:ChItems = New-Object System.Collections.Generic.List[object]
+$script:ChCred = $null
+
+function Format-ChDate($d) { if ($d) { try { $x = [datetime]$d; if ($x.Date -eq (Get-Date).Date) { 'Today ' + $x.ToString('HH:mm') } else { $x.ToString('ddd d MMM') } } catch { '' } } else { '-' } }
+function Add-ChRow($Item) {
+    $r = $Item.Raw; $v = $Item.Verdict
+    if ($chChkProblems.Checked -and $v.Level -eq 'Ok') { return }
+    $wmi = if ($null -eq $r.CcmWmiOk) { '-' } elseif ($r.CcmWmiOk) { 'OK' } else { 'Broken' }
+    $mp = if ($null -eq $r.MpPing) { '-' } elseif ($r.MpPing) { 'OK' } else { 'Fail' }
+    $disk = if ($null -ne $r.DiskFreePercent) { "$($r.DiskFreeGB) GB ($($r.DiskFreePercent)%)" } else { '-' }
+    $reb = if ($null -eq $r.RebootPending) { '-' } elseif ($r.RebootPending) { 'Yes' } else { 'No' }
+    $st = $v.Status; if (@($v.Issues).Count -gt 1) { $st += " (+$(@($v.Issues).Count - 1))" }
+    $i = $chGrid.Rows.Add($r.Name, $r.IP, $st, $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }), $(if ($r.SiteCode) { $r.SiteCode } else { '-' }), (Format-ChDate $r.LastPolicy), (Format-ChDate $r.LastHwInventory), $wmi, $mp, $disk, $reb, (@($v.Issues | ForEach-Object Fix) -join '  |  '))
+    $row = $chGrid.Rows[$i]; $row.Tag = $Item
+    Set-LevelStyle $row.Cells['Status'] $v.Level
+    if ($wmi -eq 'Broken') { Set-LevelStyle $row.Cells['Wmi'] 'Bad' } elseif ($wmi -eq 'OK') { Set-LevelStyle $row.Cells['Wmi'] 'Ok' }
+    if ($mp -eq 'Fail') { Set-LevelStyle $row.Cells['Mp'] 'Warn' } elseif ($mp -eq 'OK') { Set-LevelStyle $row.Cells['Mp'] 'Ok' }
+    if ($reb -eq 'Yes') { Set-LevelStyle $row.Cells['Reboot'] 'Warn' }
+    if (@($v.Issues | Where-Object Status -eq 'Wrong site').Count) { Set-LevelStyle $row.Cells['Site'] 'Bad' }
+    if (@($v.Issues | Where-Object Status -eq 'Stale policy').Count) { Set-LevelStyle $row.Cells['Policy'] 'Warn' }
+    if (@($v.Issues | Where-Object Status -eq 'Low disk').Count) { Set-LevelStyle $row.Cells['Disk'] 'Warn' }
+    $row.Cells['Status'].ToolTipText = (@($v.Issues | ForEach-Object { "$($_.Status): $($_.Fix)" }) -join "`n")
+    if ($r.WmiError) { $row.Cells['Fix'].ToolTipText = $r.WmiError }
+}
+function Show-ChRows {
+    $chGrid.Rows.Clear()
+    $order = @{ Offline = 1; Bad = 0; Warn = 2; Ok = 3 }
+    foreach ($it in @($script:ChItems | Sort-Object { $order[$_.Verdict.Level] }, { $_.Raw.Name })) { Add-ChRow $it }
+    Update-ChSummary
+}
+function Update-ChSummary {
+    $c = @{ Ok = 0; Bad = 0; Warn = 0; Offline = 0 }
+    foreach ($it in $script:ChItems) { $c[$it.Verdict.Level]++ }
+    $chLblSum.Text = "Healthy $($c.Ok)    Broken $($c.Bad)    Warning $($c.Warn)    Offline $($c.Offline)"
+    $chLblSum.ForeColor = if ($c.Bad) { $script:Red } elseif ($c.Warn) { $script:Amber } elseif ($c.Ok) { $script:Green } else { $script:Grey }
+    $any = $script:ChItems.Count -gt 0
+    foreach ($b in $chBtnCopy, $chBtnPorts, $chBtnExport) { $b.Enabled = $any -and -not $script:ChJob }
+    foreach ($b in $chBtnStart, $chBtnRepair, $chBtnPolicy) { $b.Enabled = $any -and -not $script:ChJob }
+}
+function Get-ChOptions { @{ ExpectedSite = $chTxtSite.Text.Trim(); PolicyDays = [int]$chNumDays.Value } }
+
+# Background work: a runspace pool; each machine is one job. A timer collects the finished ones.
+$script:ChJob = $null
+$script:ChTimer = New-Object Windows.Forms.Timer -Property @{ Interval = 250 }
+function Start-ChPool([string[]]$Hosts, [string]$Action) {
+    $pool = [runspacefactory]::CreateRunspacePool(1, 16)
+    $pool.ApartmentState = 'MTA'; $pool.Open()
+    $jobs = New-Object System.Collections.Generic.List[object]
+    foreach ($h in $Hosts) {
+        $ps = [powershell]::Create(); $ps.RunspacePool = $pool
+        if ($Action) {
+            [void]$ps.AddScript({ param($Core, $H, $A, $C) . $Core; try { [pscustomobject]@{ Host = $H; Ok = $true; Text = (Invoke-ClientHealthAction $H $A $C) } } catch { [pscustomobject]@{ Host = $H; Ok = $false; Text = $_.Exception.Message } } }).AddArgument($script:ChCore).AddArgument($h).AddArgument($Action).AddArgument($script:ChCred)
+        } else {
+            [void]$ps.AddScript({ param($Core, $H, $C) . $Core; Get-ClientHealthRaw $H $C 20 }).AddArgument($script:ChCore).AddArgument($h).AddArgument($script:ChCred)
+        }
+        $jobs.Add([pscustomobject]@{ Host = $h; PS = $ps; Handle = $ps.BeginInvoke(); Done = $false })
+    }
+    $script:ChJob = [pscustomobject]@{ Pool = $pool; Jobs = $jobs; Action = $Action; Started = Get-Date; Results = New-Object System.Collections.Generic.List[object] }
+    foreach ($b in $chBtnRun, $chBtnStart, $chBtnRepair, $chBtnPolicy, $chBtnCopy, $chBtnPorts, $chBtnExport) { $b.Enabled = $false }
+    $chBtnStop.Enabled = $true
+    $script:ChTimer.Start()
+}
+function Stop-ChPool {
+    $j = $script:ChJob; if (-not $j) { return }
+    $script:ChTimer.Stop()
+    foreach ($x in $j.Jobs) { if (-not $x.Done) { try { $x.PS.Stop() } catch { } }; try { $x.PS.Dispose() } catch { } }
+    try { $j.Pool.Close(); $j.Pool.Dispose() } catch { }
+    $script:ChJob = $null
+    $chBtnRun.Enabled = $true; $chBtnStop.Enabled = $false
+    Update-ChSummary
+}
+$script:ChTimer.Add_Tick({
+    $j = $script:ChJob; if (-not $j) { $script:ChTimer.Stop(); return }
+    foreach ($x in $j.Jobs) {
+        if ($x.Done -or -not $x.Handle.IsCompleted) { continue }
+        $x.Done = $true
+        $out = $null; try { $out = @($x.PS.EndInvoke($x.Handle))[0] } catch { }
+        if ($j.Action) {
+            if (-not $out) { $out = [pscustomobject]@{ Host = $x.Host; Ok = $false; Text = 'No answer' } }
+            $j.Results.Add($out)
+        } else {
+            if (-not $out) { $out = [pscustomobject]@{ Host = $x.Host; Name = $x.Host; IP = ''; Resolved = $false; Rpc = $false; Ping = $false; WmiError = 'Check failed' } }
+            $item = [pscustomobject]@{ Raw = $out; Verdict = (Get-ClientHealthVerdict $out (Get-ChOptions)) }
+            $script:ChItems.Add($item); Add-ChRow $item; Update-ChSummary
+        }
+    }
+    $done = @($j.Jobs | Where-Object Done).Count
+    $sec = [int]((Get-Date) - $j.Started).TotalSeconds
+    if ($done -lt $j.Jobs.Count) {
+        Set-ChStatus "$(if ($j.Action) { 'Running ' + $j.Action } else { 'Checking' }): $done of $($j.Jobs.Count) done ($sec s)..."
+        return
+    }
+    $act = $j.Action; $res = $j.Results.ToArray()
+    Stop-ChPool
+    if ($act) {
+        $bad = @($res | Where-Object { -not $_.Ok })
+        Set-ChStatus "$act finished: $($res.Count - $bad.Count) OK$(if ($bad.Count) { ", $($bad.Count) failed: " + (@($bad | ForEach-Object { "$($_.Host) ($($_.Text))" }) -join '; ') })" $(if ($bad.Count) { 'Bad' } else { 'Ok' })
+    } else {
+        Show-ChRows
+        Set-ChStatus "Checked $($script:ChItems.Count) machine(s) in $sec s." 'Ok'
+    }
+})
+
+$chBtnRun.Add_Click({
+    $hosts = @(ConvertTo-HostList $chTxtHosts.Text)
+    if (-not $hosts.Count) { Set-ChStatus 'Paste or import at least one machine name or IP on the left.' 'Bad'; return }
+    Save-ChState
+    $script:ChItems.Clear(); $chGrid.Rows.Clear()
+    Start-ChPool $hosts ''
+    Set-ChStatus "Checking $($hosts.Count) machine(s)..."
+})
+$chBtnStop.Add_Click({ Stop-ChPool; Set-ChStatus 'Stopped.' })
+$chChkProblems.Add_CheckedChanged({ Show-ChRows })
+$chBtnRunAs.Add_Click({
+    try {
+        $c = Get-Credential -Message 'Account with admin rights on the clients (kept in memory only)'
+        if ($c) { $script:ChCred = $c; $chLblRunAs.Text = "Account: $($c.UserName)" } else { $script:ChCred = $null; $chLblRunAs.Text = "Account: $env:USERDOMAIN\$env:USERNAME" }
+    } catch { }
+})
+function Get-ChSelected {
+    $sel = @($chGrid.SelectedRows | ForEach-Object { $_.Tag } | Where-Object { $_ })
+    if (-not $sel.Count) { Set-ChStatus 'Select one or more machines in the list first (Ctrl+click for several).' 'Bad' }
+    $sel
+}
+function Invoke-ChAction([string]$Action, [string]$Question) {
+    $sel = @(Get-ChSelected); if (-not $sel.Count) { return }
+    $names = @($sel | ForEach-Object { if ($_.Raw.IP -and $_.Raw.Host -match '^\d') { $_.Raw.IP } else { $_.Raw.Host } })
+    $msg = "$Question`n`n$((@($sel | ForEach-Object { $_.Raw.Name }) | Select-Object -First 15) -join ', ')$(if ($sel.Count -gt 15) { ' ...' })"
+    if ([Windows.Forms.MessageBox]::Show((Get-ChOwner), $msg, 'SCCM client health', 'YesNo', 'Question') -ne 'Yes') { return }
+    Start-ChPool $names $Action
+}
+$chBtnStart.Add_Click({ Invoke-ChAction 'StartService' 'Start the SCCM agent service (CcmExec) on these machines?' })
+$chBtnRepair.Add_Click({ Invoke-ChAction 'Repair' 'Repair the SCCM client on these machines? It takes 10-20 minutes; check again afterwards.' })
+$chBtnPolicy.Add_Click({ Invoke-ChAction 'Policy' 'Trigger machine policy, policy evaluation and hardware inventory on these machines?' })
+$chBtnCopy.Add_Click({
+    $n = @($script:ChItems | Where-Object { $_.Verdict.Level -ne 'Ok' } | ForEach-Object { $_.Raw.Name })
+    if (-not $n.Count) { Set-ChStatus 'No machines with problems.' 'Ok'; return }
+    try { [Windows.Forms.Clipboard]::SetText($n -join "`r`n"); Set-ChStatus "$($n.Count) name(s) copied." 'Ok' } catch { Set-ChStatus 'Another program holds the clipboard; try again.' 'Bad' }
+})
+$chBtnPorts.Add_Click({
+    $n = @($script:ChItems | Where-Object { $_.Verdict.Level -ne 'Ok' } | ForEach-Object { $_.Raw.Host })
+    if (-not $n.Count) { $n = @($script:ChItems | ForEach-Object { $_.Raw.Host }) }
+    $ptTxtHosts.Text = $n -join "`r`n"; $chTabs.SelectedTab = $tabPorts
+})
+$chBtnExport.Add_Click({
+    $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'HTML report (*.html)|*.html'; FileName = "SCCM-client-health-$(Get-Date -Format 'yyyyMMdd-HHmm').html"; Title = 'Save the client health report (a CSV with the same name is saved too)' }
+    if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
+    $b = Get-ChBrand
+    [IO.File]::WriteAllText($d.FileName, (New-HealthHtml $script:ChItems.ToArray() $b.Company $b.Color), (New-Object Text.UTF8Encoding($true)))
+    $csv = [IO.Path]::ChangeExtension($d.FileName, '.csv')
+    ConvertTo-HealthCsvRows $script:ChItems.ToArray() | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
+    Set-ChStatus "Saved $($d.FileName) and $([IO.Path]::GetFileName($csv))." 'Ok'
+    try { Start-Process $d.FileName } catch { }
+})
+function Get-ChBrand {
+    $b = [pscustomobject]@{ Company = ''; Color = '#1F4E79' }
+    $f = Join-Path $script:ChRoot 'branding.json'
+    if (Test-Path -LiteralPath $f) { try { $s = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; if ($s.Company) { $b.Company = $s.Company }; if ($s.Color) { $b.Color = $s.Color } } catch { } }
+    $b
+}
+
+# ================================================================ tab 2: port check (server -> clients)
+$ptCol = New-HostColumn $pp 'Clients to check (name or IP, one per line)' ([string]$script:ChState.PortHosts)
+$ptTxtHosts = $ptCol.Text
+$ptCol.Text.Height = 170
+foreach ($c in $ptCol.Panel.Controls) { if ($c -is [Windows.Forms.Button] -or ($c -is [Windows.Forms.Label] -and $c.Top -gt 200)) { $c.Top -= 80 } }
+$y = 238
+Add-Ch $ptCol.Panel Label @{ Text = 'Test from'; Location = "2,$y"; AutoSize = $true; Font = $chBold } | Out-Null
+$ptRadServer = Add-Ch $ptCol.Panel RadioButton @{ Text = 'SCCM server (PowerShell remoting):'; Location = "4,$($y + 20)"; Size = '290,22'; Checked = [bool]$script:ChState.FromServer }
+$ptTxtServer = Add-Ch $ptCol.Panel TextBox @{ Location = "22,$($y + 44)"; Size = '274,23'; Text = [string]$script:ChState.Server }
+$ptRadLocal = Add-Ch $ptCol.Panel RadioButton @{ Text = "This computer ($env:COMPUTERNAME)"; Location = "4,$($y + 70)"; Size = '290,22'; Checked = -not $script:ChState.FromServer }
+$chTip.SetToolTip($ptRadServer, 'The check runs ON the SCCM server, so it tests exactly the path the firewall team must open. Needs WinRM to the server (the account from "Run as..." on the first tab, or yours).')
+Add-Ch $ptCol.Panel Label @{ Text = 'Ports (SCCM server to client)'; Location = "2,$($y + 98)"; AutoSize = $true; Font = $chBold } | Out-Null
+$ptPorts = Add-Ch $ptCol.Panel CheckedListBox @{ Location = "4,$($y + 118)"; Size = '292,150'; CheckOnClick = $true; IntegralHeight = $false }
+function Get-PortItemText($p) { '{0,-16} {1}' -f $p.Label, $p.Name }
+foreach ($p in $script:ServerToClientPorts) { [void]$ptPorts.Items.Add((Get-PortItemText $p), (@($script:ChState.Ports) -contains $p.Key)) }
+Add-Ch $ptCol.Panel Label @{ Text = 'Timeout (ms):'; Location = "2,$($y + 278)"; AutoSize = $true } | Out-Null
+$ptNumTimeout = Add-Ch $ptCol.Panel NumericUpDown @{ Location = "100,$($y + 274)"; Size = '80,23'; Minimum = 500; Maximum = 10000; Increment = 500; Value = [Math]::Max(500, [Math]::Min(10000, [int]$script:ChState.TimeoutMs)) }
+$ptBtnRun = Add-Ch $ptCol.Panel Button @{ Text = 'Check ports'; Location = "4,$($y + 306)"; Size = '292,34'; Font = $chBold }
+
+$ptLblSum = Add-Ch $pp Label @{ Text = 'Paste clients on the left, then click "Check ports". Closed ports turn red.'; Location = '320,12'; Size = '640,22'; Anchor = $LR; Font = $chBold; ForeColor = $script:Grey }
+$ptChkClosed = Add-Ch $pp CheckBox @{ Text = 'Closed only'; Location = '1100,12'; AutoSize = $true; Anchor = [Windows.Forms.AnchorStyles]'Top, Right' }
+$ptGrid = New-ChGrid $pp
+$ptGrid.Height = 420
+$ptLblTicket = Add-Ch $pp Label @{ Text = 'Ticket text for the security team'; Location = '320,468'; AutoSize = $true; Anchor = $BL; Font = $chBold }
+$ptTxtTicket = Add-Ch $pp TextBox @{ Location = '320,488'; Size = '880,112'; Anchor = $BLR; Multiline = $true; ReadOnly = $true; ScrollBars = 'Both'; WordWrap = $false; Font = New-Object Drawing.Font('Consolas', 9); BackColor = [Drawing.Color]::FromArgb(250, 251, 252) }
+$ptBtnCopy = Add-Ch $pp Button @{ Text = 'Copy ticket text'; Location = '320,610'; Size = '130,30'; Anchor = $BL; Enabled = $false }
+$ptBtnExport = Add-Ch $pp Button @{ Text = 'Export report...'; Location = '454,610'; Size = '120,30'; Anchor = $BL; Enabled = $false }
+$ptBtnClient = Add-Ch $pp Button @{ Text = 'Client-side checker...'; Location = '1050,610'; Size = '150,30'; Anchor = $BR }
+$chTip.SetToolTip($ptBtnClient, 'Copy the small SCCM Port Checker (one file, no install) to a folder or share. Run it on a client to check the ports from the client to the SCCM servers.')
+$script:PtRows = @(); $script:PtPorts = @()
+
+function Show-PtRows {
+    $ptGrid.Rows.Clear(); $ptGrid.Columns.Clear()
+    foreach ($c in @(@('Machine', 'Machine', 130), @('IP', 'IP', 100))) { [void]$ptGrid.Columns.Add((New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = $c[0]; HeaderText = $c[1]; Width = $c[2] })) }
+    foreach ($p in $script:PtPorts) {
+        $col = New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = "P_$($p.Key)"; HeaderText = $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { [string]$p.Port }); Width = 66 }
+        $col.DefaultCellStyle.Alignment = 'MiddleCenter'; $col.ToolTipText = "$($p.Label): $($p.Purpose)"
+        [void]$ptGrid.Columns.Add($col)
+    }
+    [void]$ptGrid.Columns.Add((New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = 'Result'; HeaderText = 'Result'; Width = 150; AutoSizeMode = 'Fill' }))
+    foreach ($r in $script:PtRows) {
+        $v = Get-PortScanVerdict $r $script:PtPorts
+        if ($ptChkClosed.Checked -and $v.Level -eq 'Ok') { continue }
+        $vals = @($r.Name, $(if ($r.IP) { $r.IP } else { '-' }))
+        foreach ($p in $script:PtPorts) { $s = $r.Ports[$p.Key]; $vals += $(if (-not $s) { '-' } elseif ($s.Status -eq 'Open') { 'Open' } elseif ($s.Status -eq 'Closed') { 'Closed' } else { '?' }) }
+        $vals += $v.Text
+        $i = $ptGrid.Rows.Add($vals); $row = $ptGrid.Rows[$i]
+        foreach ($p in $script:PtPorts) {
+            $s = $r.Ports[$p.Key]; $cell = $row.Cells["P_$($p.Key)"]
+            if (-not $s) { continue }
+            Set-LevelStyle $cell $(switch ($s.Status) { 'Open' { 'Ok' } 'Closed' { if ($v.Level -eq 'Offline') { 'Offline' } else { 'Bad' } } default { 'Offline' } })
+            $cell.ToolTipText = "$($p.Label) $($p.Name): $($s.Detail)"
+        }
+        Set-LevelStyle $row.Cells['Result'] $(switch ($v.Level) { 'Ok' { 'Ok' } 'Bad' { 'Bad' } default { 'Offline' } })
+    }
+    $bad = @($script:PtRows | Where-Object { (Get-PortScanVerdict $_ $script:PtPorts).Level -eq 'Bad' }).Count
+    $off = @($script:PtRows | Where-Object { (Get-PortScanVerdict $_ $script:PtPorts).Level -in 'Offline', 'Unknown' }).Count
+    $ptLblSum.Text = "$(@($script:PtRows).Count) client(s):  $bad with closed ports,  $(@($script:PtRows).Count - $bad - $off) all open,  $off offline or not found$(if (@($script:PtRows).Count) { '   (tested from ' + @($script:PtRows)[0].From + ')' })"
+    $ptLblSum.ForeColor = if ($bad) { $script:Red } elseif ($off) { $script:Amber } else { $script:Green }
+    $ptTxtTicket.Text = (New-PortTicketText $script:PtRows $script:PtPorts) -replace "`r?`n", "`r`n"
+    $ptBtnCopy.Enabled = $ptBtnExport.Enabled = [bool]@($script:PtRows).Count
+}
+
+# The scan runs in one background runspace, in batches of 25 clients, so the window stays responsive
+# and shows progress. From the SCCM server: one remoting session for all batches.
+$script:PtSync = $null
+$script:PtTimer = New-Object Windows.Forms.Timer -Property @{ Interval = 300 }
+$ptBtnRun.Add_Click({
+    if ($script:PtSync -and -not $script:PtSync.Done) { return }
+    $hosts = @(ConvertTo-HostList $ptTxtHosts.Text)
+    if (-not $hosts.Count) { Set-ChStatus 'Paste or import at least one client on the left.' 'Bad'; return }
+    $ports = @($script:ServerToClientPorts | Where-Object { $ptPorts.CheckedItems -contains (Get-PortItemText $_) })
+    if (-not $ports.Count) { Set-ChStatus 'Tick at least one port.' 'Bad'; return }
+    $server = if ($ptRadServer.Checked) { $ptTxtServer.Text.Trim() } else { '' }
+    if ($ptRadServer.Checked -and -not $server) { Set-ChStatus 'Enter the SCCM server name, or choose "This computer".' 'Bad'; return }
+    Save-ChState
+    $script:PtPorts = $ports; $script:PtRows = @(); Show-PtRows
+    $sync = [hashtable]::Synchronized(@{ Done = $false; Rows = (New-Object System.Collections.ArrayList); Count = 0; Total = $hosts.Count; Error = ''; Cancel = $false })
+    $script:PtSync = $sync
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript({
+        param($Core, $Hosts, $Ports, $Timeout, $Server, $Cred, $Sync)
+        try {
+            . $Core
+            $session = $null
+            if ($Server) {
+                $p = @{ ComputerName = $Server; ErrorAction = 'Stop' }; if ($Cred) { $p.Credential = $Cred }
+                try { $session = New-PSSession @p } catch { throw "PowerShell remoting to $Server failed: $($_.Exception.Message). Choose 'This computer', or enable WinRM on the server." }
+            }
+            for ($i = 0; $i -lt $Hosts.Count -and -not $Sync.Cancel; $i += 25) {
+                $batch = @($Hosts[$i..([Math]::Min($i + 24, $Hosts.Count - 1))])
+                foreach ($r in @(Invoke-SccmPortScan $batch $Ports $Timeout $session)) { [void]$Sync.Rows.Add($r) }
+                $Sync.Count = [Math]::Min($i + 25, $Hosts.Count)
+            }
+            if ($session) { Remove-PSSession $session }
+        } catch { $Sync.Error = $_.Exception.Message }
+        $Sync.Done = $true
+    }).AddArgument($script:ChCore).AddArgument($hosts).AddArgument($ports).AddArgument([int]$ptNumTimeout.Value).AddArgument($server).AddArgument($script:ChCred).AddArgument($sync)
+    $sync.PS = $ps; $sync.Handle = $ps.BeginInvoke(); $sync.Started = Get-Date
+    $ptBtnRun.Enabled = $false
+    Set-ChStatus "Checking $($hosts.Count) client(s) from $(if ($server) { $server } else { $env:COMPUTERNAME })..."
+    $script:PtTimer.Start()
+})
+$script:PtTimer.Add_Tick({
+    $s = $script:PtSync; if (-not $s) { $script:PtTimer.Stop(); return }
+    $sec = [int]((Get-Date) - $s.Started).TotalSeconds
+    if (-not $s.Done) { Set-ChStatus "Checking ports: $($s.Count) of $($s.Total) client(s) done ($sec s)..."; return }
+    $script:PtTimer.Stop()
+    try { $s.PS.EndInvoke($s.Handle) | Out-Null; $s.PS.Runspace.Close(); $s.PS.Dispose() } catch { }
+    $script:PtRows = @($s.Rows.ToArray())
+    Show-PtRows
+    $ptBtnRun.Enabled = $true
+    if ($s.Error) { Set-ChStatus "Port check stopped: $($s.Error)" 'Bad' } else { Set-ChStatus "Port check done in $sec s." 'Ok' }
+})
+$ptChkClosed.Add_CheckedChanged({ Show-PtRows })
+$ptBtnCopy.Add_Click({
+    $ok = $false
+    for ($i = 0; $i -lt 5 -and -not $ok; $i++) { try { [Windows.Forms.Clipboard]::SetText($ptTxtTicket.Text); $ok = $true } catch { Start-Sleep -Milliseconds 150 } }
+    if ($ok) { Set-ChStatus 'Ticket text copied. Paste it into the ticket for the security team.' 'Ok' }
+    else { $ptTxtTicket.Focus(); $ptTxtTicket.SelectAll(); Set-ChStatus 'Another program holds the clipboard: the text is selected, press Ctrl+C.' 'Bad' }
+})
+$ptBtnExport.Add_Click({
+    $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'HTML report (*.html)|*.html'; FileName = "SCCM-port-check-$(Get-Date -Format 'yyyyMMdd-HHmm').html"; Title = 'Save the port report (a CSV and the ticket text are saved next to it)' }
+    if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
+    $b = Get-ChBrand
+    [IO.File]::WriteAllText($d.FileName, (New-PortScanHtml $script:PtRows $script:PtPorts $b.Company $b.Color), (New-Object Text.UTF8Encoding($true)))
+    ConvertTo-PortScanCsvRows $script:PtRows $script:PtPorts | Export-Csv -LiteralPath ([IO.Path]::ChangeExtension($d.FileName, '.csv')) -NoTypeInformation -Encoding UTF8
+    [IO.File]::WriteAllText([IO.Path]::ChangeExtension($d.FileName, '.txt'), $ptTxtTicket.Text, (New-Object Text.UTF8Encoding($true)))
+    Set-ChStatus "Saved $($d.FileName) (+ .csv and .txt)." 'Ok'
+    try { Start-Process $d.FileName } catch { }
+})
+$ptBtnClient.Add_Click({
+    $d = New-Object Windows.Forms.FolderBrowserDialog -Property @{ Description = 'Copy the SCCM Port Checker (client-side tool) to this folder or share. Run SccmPortChecker.cmd on the client.' }
+    if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
+    try {
+        foreach ($f in 'SccmPortChecker.ps1', 'SccmPortChecker.cmd', 'branding.json') {
+            $src = Join-Path $script:ChRoot $f
+            if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $d.SelectedPath -Force }
+        }
+        Set-ChStatus "SCCM Port Checker copied to $($d.SelectedPath). On the client, run SccmPortChecker.cmd and enter the SCCM servers." 'Ok'
+        try { Start-Process explorer.exe $d.SelectedPath } catch { }
+    } catch { Set-ChStatus "Copy failed: $($_.Exception.Message)" 'Bad' }
+})
+
+# Layout: the left columns keep their width; everything else follows the window.
+$hp.Dock = 'Fill'; $pp.Dock = 'Fill'; $chTabs.Dock = 'Fill'
+$hp.AutoScroll = $true; $hp.AutoScrollMinSize = New-Object Drawing.Size(1000, 600)
+$pp.AutoScroll = $true; $pp.AutoScrollMinSize = New-Object Drawing.Size(1000, 600)
+$fit = { }
+$chTxtHosts.Add_Leave({ Save-ChState }); $ptTxtHosts.Add_Leave({ Save-ChState })
+
+# Shows sample results (for screenshots and tests, no network needed).
+function Show-ChSample($HealthItems, $PortRows, $Ports) {
+    $script:ChItems.Clear(); foreach ($i in $HealthItems) { $script:ChItems.Add($i) }; Show-ChRows
+    $script:PtPorts = $Ports; $script:PtRows = @($PortRows); Show-PtRows
+}
+
+$script:ChWindowStarted = $true
+if (-not $HostPage) {
+    Set-Branding $chForm 'SCCM client health'
+    $chForm.Add_FormClosing({ Save-ChState; Stop-ChPool; if ($script:PtSync) { $script:PtSync.Cancel = $true } })
+    & $fit
+    if ($env:SPT_TEST -eq 'clienthealth') { return }
+    [void]$chForm.ShowDialog()
+} else {
+    $chRootCtl.Add_HandleDestroyed({ Save-ChState; Stop-ChPool })
+    & $fit
+}
