@@ -35,7 +35,7 @@ $sampleWin = @(
     [pscustomobject]@{ KB = ''; Title = 'Microsoft Defender antivirus definitions'; Name = 'Defender'; Severity = ''; Exploited = $false; Cves = ''; SeverityText = 'Definitions'; Size = 120MB; Downloaded = $false; Result = $null }
 )
 $script:ModernProbe = {
-    Check 'window: 11 pages in the sidebar' (@($script:Pages.Keys).Count -eq 11)
+    Check 'window: 12 pages in the sidebar' (@($script:Pages.Keys).Count -eq 12)
     Check 'window: footer credit is fixed' ($El.FooterCredit.Text -eq 'Developed by Mostafa Adel Amin')
     Check 'window: every named element was found' (-not @($El.Keys | Where-Object { -not $El[$_] })) (@($El.Keys | Where-Object { -not $El[$_] }) -join ', ')
     Check 'window: standard applications listed' (@($script:StdRows).Count -eq @($ProductInfo.Keys).Count -and @($script:StdRows).Count -gt 5)
@@ -89,6 +89,9 @@ $script:ModernProbe = {
         Check "page $($n.Substring(3)): title, buttons, steps and cards" ($El.ToolTitle.Text -and $El.ToolButtons.Children.Count -ge 1 -and $El.ToolSteps.Children.Count -ge 3 -and $El.ToolCards.Children.Count -eq 3)
         Save-ModernShot "modern-$($n.Substring(3).ToLower()).png" | Out-Null
     }
+    Show-Page 'NavHealth'
+    Check 'client health: the section is hosted in the window' ([bool]$script:HealthModule -and $El.HealthHost.Child.Controls.Count -gt 0)
+    Save-ModernShot 'modern-health.png' | Out-Null
     Show-Page 'NavSettings'
     Check 'settings: folders filled' ($El.SetTarget.Text -and $El.SetOffice.Text)
     Save-ModernShot 'modern-settings.png' | Out-Null

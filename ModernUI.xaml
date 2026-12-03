@@ -213,6 +213,8 @@
             <RadioButton x:Name="NavMembers" Style="{StaticResource Nav}" Tag="&#xE716;" Content="Collection members"/>
             <TextBlock Text="VULNERABILITIES" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavVuln" Style="{StaticResource Nav}" Tag="&#xE83D;" Content="Tenable remediation"/>
+            <TextBlock Text="CLIENT HEALTH" Style="{StaticResource NavGroup}"/>
+            <RadioButton x:Name="NavHealth" Style="{StaticResource Nav}" Tag="&#xE95E;" Content="SCCM client health"/>
             <TextBlock Text="AUTOMATION" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavSchedule" Style="{StaticResource Nav}" Tag="&#xE823;" Content="Schedule and alerts"/>
           </StackPanel>
@@ -446,6 +448,18 @@
         </StackPanel>
         <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
           <wfi:WindowsFormsHost x:Name="SccmHost"/>
+        </Border>
+      </Grid>
+
+      <!-- SCCM client health: agent health + port check (ClientHealth-GUI.ps1), hosted here -->
+      <Grid x:Name="PageHealth" Visibility="Collapsed">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <StackPanel Margin="28,22,28,10">
+          <TextBlock Text="SCCM client health" Style="{StaticResource H1}"/>
+          <TextBlock Text="Check the SCCM agent on a list of machines, and check from the SCCM server that the ports SCCM needs to reach each client are open. Closed ports turn red, with a report for the security team." Style="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+        <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
+          <wfi:WindowsFormsHost x:Name="HealthHost"/>
         </Border>
       </Grid>
 
