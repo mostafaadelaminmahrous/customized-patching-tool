@@ -52,7 +52,7 @@ function ConvertTo-HostList([string]$Text) {
             if ($seen.Add($t)) { $out.Add($t) }
         }
     }
-    , $out.ToArray()
+    $out.ToArray()
 }
 
 # Reads a host list from .txt, .csv or .xlsx. CSV/XLSX: the column named like a host or IP, else the first column.

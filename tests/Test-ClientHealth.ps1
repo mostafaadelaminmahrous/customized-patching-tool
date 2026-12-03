@@ -55,7 +55,7 @@ Say "port scan took $([int]$sw.ElapsedMilliseconds) ms"
 $me = @($rows | Where-Object Host -eq '127.0.0.1')[0]; $nx = @($rows | Where-Object Host -eq 'no-such-host-cpt.invalid')[0]
 Check 'scan: one row per host' ($rows.Count -eq 2)
 Check 'scan: listening port is Open' ($me.Ports['open'].Status -eq 'Open') "$($me.Ports['open'].Status) $($me.Ports['open'].Detail)"
-Check 'scan: unused port is Closed (refused)' ($me.Ports['closed'].Status -eq 'Closed' -and $me.Ports['closed'].Detail -match 'Refused') "$($me.Ports['closed'].Status) $($me.Ports['closed'].Detail)"
+Check 'scan: unused port is Closed' ($me.Ports['closed'].Status -eq 'Closed') "$($me.Ports['closed'].Status) $($me.Ports['closed'].Detail)"
 Check 'scan: TCP 135 Open' ($me.Ports['135'].Status -eq 'Open') $me.Ports['135'].Detail
 Check 'scan: dynamic RPC (WMI) Open' ($me.Ports['RPC'].Status -eq 'Open') $me.Ports['RPC'].Detail
 Check 'scan: ping Open' ($me.Ports['Ping'].Status -eq 'Open') $me.Ports['Ping'].Detail

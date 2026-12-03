@@ -70,7 +70,14 @@ $chBold = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
 $chMono = New-Object Drawing.Font('Consolas', 10)
 $LR = [Windows.Forms.AnchorStyles]'Top, Left, Right'; $ALL = [Windows.Forms.AnchorStyles]'Top, Bottom, Left, Right'
 $TB = [Windows.Forms.AnchorStyles]'Top, Bottom, Left'; $BL = [Windows.Forms.AnchorStyles]'Bottom, Left'; $BLR = [Windows.Forms.AnchorStyles]'Bottom, Left, Right'; $BR = [Windows.Forms.AnchorStyles]'Bottom, Right'
-function Add-Ch($parent, $type, $props) { $c = New-Object "Windows.Forms.$type" -Property $props; $parent.Controls.Add($c); $c }
+function Add-Ch($parent, $type, $props) {
+    # Properties are set one by one (Minimum/Maximum before Value), so a bad one is named in the error.
+    $c = New-Object "Windows.Forms.$type"
+    foreach ($k in @($props.Keys | Sort-Object { if ($_ -in 'Minimum', 'Maximum') { 0 } elseif ($_ -eq 'Value') { 2 } else { 1 } })) {
+        try { $c.$k = $props[$k] } catch { throw "$type.$k = '$($props[$k])': $($_.Exception.Message)" }
+    }
+    $parent.Controls.Add($c); $c
+}
 
 if ($HostPage) {
     $chRootCtl = $HostPage

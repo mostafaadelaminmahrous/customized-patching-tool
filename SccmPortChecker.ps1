@@ -60,7 +60,7 @@ function ConvertTo-ServerList([string]$Text) {
             if ($seen.Add($t)) { $out.Add($t) }
         }
     }
-    , $out.ToArray()
+    $out.ToArray()
 }
 
 # .txt, .csv (column named like Server/Name/Host/IP, else the first) or .xlsx (first sheet, same rule).
@@ -180,7 +180,7 @@ function Invoke-PortCheck($Targets, [int]$TimeoutMs = 2000) {
         } else { $row.Status = 'Closed'; $row.Detail = 'No answer: blocked by a firewall' }
         $obj.Close()
     }
-    , $rows.ToArray()
+    $rows.ToArray()
 }
 
 function New-Targets([string[]]$ServerNames, [bool]$WithDc, $Local) {
@@ -289,7 +289,14 @@ $font = New-Object Drawing.Font('Segoe UI', 9)
 $bold = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
 
 $form = New-Object Windows.Forms.Form -Property @{ Text = 'SCCM Port Checker (client side)'; Size = New-Object Drawing.Size(1060, 720); MinimumSize = New-Object Drawing.Size(900, 600); StartPosition = 'CenterScreen'; Font = $font; BackColor = [Drawing.Color]::White }
-function Add-C($parent, $type, $props) { $c = New-Object "Windows.Forms.$type" -Property $props; $parent.Controls.Add($c); $c }
+function Add-C($parent, $type, $props) {
+    # Properties are set one by one (Minimum/Maximum before Value), so a bad one is named in the error.
+    $c = New-Object "Windows.Forms.$type"
+    foreach ($k in @($props.Keys | Sort-Object { if ($_ -in 'Minimum', 'Maximum') { 0 } elseif ($_ -eq 'Value') { 2 } else { 1 } })) {
+        try { $c.$k = $props[$k] } catch { throw "$type.$k = '$($props[$k])': $($_.Exception.Message)" }
+    }
+    $parent.Controls.Add($c); $c
+}
 $LR = [Windows.Forms.AnchorStyles]'Top, Left, Right'; $R = [Windows.Forms.AnchorStyles]'Top, Right'
 $ALL = [Windows.Forms.AnchorStyles]'Top, Bottom, Left, Right'; $BL = [Windows.Forms.AnchorStyles]'Bottom, Left'; $BR = [Windows.Forms.AnchorStyles]'Bottom, Right'
 
@@ -299,7 +306,7 @@ Add-C $head Label @{ Text = 'SCCM Port Checker'; Location = '14,7'; AutoSize = $
 Add-C $head Label @{ Text = "$(if ($brand.Company) { $brand.Company + '  |  ' })Checks the ports this client needs to reach the SCCM servers"; Location = '16,31'; AutoSize = $true; ForeColor = $fore } | Out-Null
 $foot = Add-C $form Panel @{ Dock = 'Bottom'; Height = 24; BackColor = [Drawing.Color]::FromArgb(45, 45, 48) }
 Add-C $foot Label @{ Text = 'Developed by Mostafa Adel Amin'; Dock = 'Fill'; TextAlign = 'MiddleCenter'; ForeColor = [Drawing.Color]::White; Font = New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold) } | Out-Null
-$body = Add-C $form Panel @{ Dock = 'Fill'; Padding = '0' }
+$body = Add-C $form Panel @{ Dock = 'Fill' }
 $body.BringToFront()
 
 Add-C $body Label @{ Text = 'SCCM servers to check (name or IP, one per line: management point, distribution point, update point...)'; Location = '14,12'; AutoSize = $true; Font = $bold } | Out-Null
