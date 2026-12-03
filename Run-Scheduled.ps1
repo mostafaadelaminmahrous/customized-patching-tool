@@ -144,6 +144,15 @@ try {
     $exit = 1
 }
 
+# ---- 3b. vulnerability SLA alert (Vulnerabilities window > tab 4 > Settings: send the SLA alert after every scheduled run)
+try {
+    if (Test-Path -LiteralPath (Join-Path $here 'vuln-settings.json')) {
+        if (-not (Get-Command Send-VulnSlaAlert -ErrorAction SilentlyContinue)) { . (Join-Path $here 'TenableCore.ps1') }
+        $vset = Get-VulnSettings
+        if ($vset.SlaAlerts) { foreach ($m in @(Send-VulnSlaAlert $vset)) { Write-RunLine "Vulnerabilities: $m" } }
+    }
+} catch { Write-RunLine "Vulnerability SLA alert failed: $($_.Exception.Message)" }
+
 # ---- 4. one report for the whole run, and the alert
 try {
     $html = Write-RunReport -Title 'Scheduled patching run' -Rows $report -Folder $runLogDir -Kind 'Scheduled'

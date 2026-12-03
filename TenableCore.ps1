@@ -2154,3 +2154,102 @@ function New-SdpTicket($Data, $Settings = $null) {
     if ($r.response_status -and [string]$r.response_status.status -ne 'success') { throw "ServiceDesk Plus: $(@($r.response_status.messages | ForEach-Object { $_.message }) -join '; ')" }
     [pscustomobject]@{ Id = [string]$r.request.id; Url = "$base/WorkOrder.do?woMode=viewWO&woID=$($r.request.id)" }
 }
+# Tickets created for each vulnerability (vuln-tickets.json): PluginId -> Id, Url, Created.
+$script:VulnTicketsPath = Join-Path $PSScriptRoot 'vuln-tickets.json'
+function Get-VulnTickets {
+    $t = @{}
+    if (Test-Path -LiteralPath $script:VulnTicketsPath) { try { foreach ($x in (Get-Content -LiteralPath $script:VulnTicketsPath -Raw -Encoding UTF8 | ConvertFrom-Json)) { $t[[string]$x.PluginId] = $x } } catch { } }
+    $t
+}
+function Save-VulnTicket([string]$PluginId, [string]$Id, [string]$Url) {
+    $t = Get-VulnTickets
+    $t[$PluginId] = [pscustomobject]@{ PluginId = $PluginId; Id = $Id; Url = $Url; Created = (ConvertTo-InvariantDate (Get-Date)); By = "$env:USERDOMAIN\$env:USERNAME" }
+    ConvertTo-Json -InputObject @($t.Values) -Depth 3 | Set-Content -LiteralPath $script:VulnTicketsPath -Encoding UTF8
+    $t[$PluginId]
+}
+
+# ---------------------------------------------------------------- 8. maintenance windows (before a deployment)
+# Per device: the maintenance windows of every collection it is in. No window = a required deployment installs at
+# the deadline at any hour; windows = it waits for the next window (unless the deployment ignores them).
+$script:SccmMwRemote = {
+    param($S)   # Names
+    $ErrorActionPreference = 'Stop'
+    $cache = @{}
+    foreach ($n in @($S.Names | Where-Object { $_ } | Select-Object -Unique)) {
+        $d = @(Invoke-CMWmiQuery -Query "SELECT ResourceID, Name FROM SMS_R_System WHERE Name = '$($n -replace "'", "''")'" -Option Fast)[0]
+        if (-not $d) { [pscustomobject]@{ Name = $n; Found = $false; Windows = @() }; continue }
+        $wins = New-Object System.Collections.Generic.List[object]
+        foreach ($m in @(Invoke-CMWmiQuery -Query "SELECT CollectionID FROM SMS_FullCollectionMembership WHERE ResourceID = $($d.ResourceID)" -Option Fast)) {
+            $cid = [string]$m.CollectionID
+            if (-not $cache.ContainsKey($cid)) {
+                $cache[$cid] = @(try { @(Get-CMMaintenanceWindow -CollectionId $cid -ErrorAction Stop) | Where-Object { $_.IsEnabled } | ForEach-Object {
+                    $c = Get-CMCollection -Id $cid
+                    [pscustomobject]@{ Collection = [string]$c.Name; Name = [string]$_.Name; Description = [string]$_.Description; Start = [string]$_.StartTime; Minutes = [int]$_.Duration; Type = [int]$_.ServiceWindowType }
+                } } catch { })
+            }
+            foreach ($w in $cache[$cid]) { $wins.Add($w) }
+        }
+        [pscustomobject]@{ Name = $n; Found = $true; Windows = @($wins) }
+    }
+}
+# Plain text of the check for one device. Type 1 = all deployments, 4 = software updates, 5 = task sequences.
+function Format-VulnMw($Row) {
+    if (-not $Row.Found) { return 'Not found in SCCM' }
+    $w = @($Row.Windows | Where-Object { $_.Type -in 1, 4 })
+    if (-not $w) { return 'No maintenance window: installs at the deadline, any hour' }
+    (@($w | ForEach-Object { "$($_.Description) [$($_.Collection)]" } | Select-Object -Unique) -join '; ')
+}
+
+# ---------------------------------------------------------------- 5. management report (HTML, one file)
+# KPIs, trend of the last 12 scans, top open risks, SLA, exceptions and remediation runs. No host names unless
+# $WithServers; nothing leaves this PC.
+function New-VulnReport([string]$Path, $Settings = $null, $Risk = @{}) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $e = { param($t) [Net.WebUtility]::HtmlEncode([string]$t) }
+    $idx = @(Get-VulnScanIndex)
+    if (-not $idx) { throw 'No scan recorded yet: import a Tenable report first.' }
+    $last = $idx[-1]; $rows = @(Get-VulnScanRows $last.Id)
+    $first = Get-VulnFirstSeen; $ex = @(Get-VulnExceptions); $state = Read-VulnState; $runs = @(Read-VulnRuns)
+    $vul = @($rows | Group-Object PluginId | ForEach-Object {
+        $r = $_.Group[0]; $d = Get-VulnDue $_.Name $r.Severity $Settings $first $ex
+        $rk = $Risk[[string]$_.Name]
+        [pscustomobject]@{ PluginId = $_.Name; Name = $r.Name; Severity = $r.Severity; Servers = @($_.Group | Where-Object { $_.Host -ne '*' }).Count; Due = $d
+            Kev = [bool]($rk -and $rk.Kev); Fix = $(if ($state.ContainsKey($_.Name)) { [string]$state[$_.Name].Status } else { 'No fix yet' }) }
+    })
+    $bySev = [ordered]@{}; foreach ($s in 'Critical', 'High', 'Medium', 'Low') { $bySev[$s] = @($vul | Where-Object Severity -eq $s).Count }
+    $overdue = @($vul | Where-Object { $_.Due.State -eq 'Overdue' }).Count
+    $cmp = if ($idx.Count -ge 2) { try { Compare-VulnScans $idx[-2].Id $last.Id } catch { $null } } else { $null }
+    $mttr = Get-VulnMttr
+    $active = @($ex | Where-Object { (Get-VulnExceptionState $_) -in 'Active', 'Expires soon' })
+    $kpi = { param($label, $value, $color) "<div class=""k""><div class=""v"" style=""color:$color"">$(& $e $value)</div><div class=""l"">$(& $e $label)</div></div>" }
+    $h = New-Object System.Text.StringBuilder
+    [void]$h.Append("<!doctype html><html><head><meta charset=""utf-8""><title>Vulnerability report</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#222}h1{color:#1F4E79;margin:0}h2{color:#1F4E79;border-bottom:2px solid #1F4E79;padding-bottom:4px;margin-top:28px}.s{color:#666}.ks{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}.k{border:1px solid #ddd;border-radius:8px;padding:12px 16px;min-width:130px}.v{font-size:28px;font-weight:600}.l{color:#555;font-size:13px}table{border-collapse:collapse;font-size:13px;margin-top:8px}th{background:#1F4E79;color:#fff;padding:6px 8px;text-align:left}td{border:1px solid #ddd;padding:5px 8px}</style></head><body>")
+    [void]$h.Append("<h1>Vulnerability report</h1><div class=""s"">Latest scan $(& $e $last.Date) ($(& $e $last.File)), $($idx.Count) scan(s) recorded. Made $(& $e (ConvertTo-InvariantDate (Get-Date))) by Customized Patching Tool.</div><div class=""ks"">")
+    [void]$h.Append((& $kpi 'Critical' $bySev.Critical '#B00020') + (& $kpi 'High' $bySev.High '#D35400') + (& $kpi 'Medium' $bySev.Medium '#B7950B') + (& $kpi 'Low' $bySev.Low '#2E7D32'))
+    [void]$h.Append((& $kpi 'Overdue (SLA)' $overdue $(if ($overdue) { '#B00020' } else { '#2E7D32' })) + (& $kpi 'Exploited (CISA KEV)' @($vul | Where-Object Kev).Count '#B00020'))
+    if ($cmp) { [void]$h.Append((& $kpi 'Fixed since last scan' $cmp.Counts.Fixed '#2E7D32') + (& $kpi 'New since last scan' $cmp.Counts.New '#D35400') + (& $kpi 'Reopened' $cmp.Counts.Reopened '#B00020')) }
+    [void]$h.Append((& $kpi 'Mean days to fix' $(if ($null -ne $mttr) { $mttr } else { '-' }) '#1F4E79') + (& $kpi 'Active exceptions' $active.Count '#555') + '</div>')
+    # trend: findings per scan (stacked by severity), inline SVG
+    $tr = @($idx | Select-Object -Last 12); $max = 1
+    $counts = foreach ($t in $tr) { $g = @{}; foreach ($r in @(Get-VulnScanRows $t.Id)) { $g[[string]$r.Severity] = 1 + [int]$g[[string]$r.Severity] }; $sum = 0; foreach ($v in $g.Values) { $sum += $v }; if ($sum -gt $max) { $max = $sum }; [pscustomobject]@{ Scan = $t; G = $g; Sum = $sum } }
+    $colors = [ordered]@{ Low = '#2E7D32'; Medium = '#B7950B'; High = '#D35400'; Critical = '#B00020' }
+    $bw = 46; $svgW = [Math]::Max(300, @($counts).Count * ($bw + 14) + 20)
+    [void]$h.Append("<h2>Trend (findings per scan)</h2><svg width=""$svgW"" height=""220"" role=""img"" aria-label=""Findings per scan"">")
+    $x = 10
+    foreach ($c in @($counts)) {
+        $y = 180
+        foreach ($s in $colors.Keys) { $n = [int]$c.G[$s]; if (-not $n) { continue }; $hgt = [Math]::Max(1, [int](160 * $n / $max)); $y -= $hgt; [void]$h.Append("<rect x=""$x"" y=""$y"" width=""$bw"" height=""$hgt"" fill=""$($colors[$s])""><title>$s $n</title></rect>") }
+        [void]$h.Append("<text x=""$($x + $bw / 2)"" y=""$($y - 4)"" font-size=""11"" text-anchor=""middle"">$($c.Sum)</text><text x=""$($x + $bw / 2)"" y=""196"" font-size=""10"" text-anchor=""middle"">$(& $e (([string]$c.Scan.Date).Substring(0, [Math]::Min(10, ([string]$c.Scan.Date).Length))))</text>")
+        $x += $bw + 14
+    }
+    [void]$h.Append('</svg><div class="s">Red = Critical, orange = High, yellow = Medium, green = Low.</div>')
+    $top = @($vul | Sort-Object @{ e = { [int]$_.Kev }; Descending = $true }, @{ e = { $script:SeverityRank[[string]$_.Severity] }; Descending = $true }, @{ e = { [int]$_.Servers }; Descending = $true } | Select-Object -First 15)
+    [void]$h.Append('<h2>Top open risks</h2>' + (ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Severity', 'Exploited', 'Servers', 'SLA due', 'Fix') @($top | ForEach-Object { , @($_.PluginId, $_.Name, $_.Severity, $(if ($_.Kev) { 'Yes (CISA KEV)' } else { '' }), $_.Servers, $_.Due.Text, $_.Fix) })))
+    $od = @($vul | Where-Object { $_.Due.State -in 'Overdue', 'Due soon' } | Sort-Object { $_.Due.DaysLeft })
+    if ($od) { [void]$h.Append('<h2>Overdue and due soon</h2>' + (ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Severity', 'State', 'Due') @($od | ForEach-Object { , @($_.PluginId, $_.Name, $_.Severity, $_.Due.State, $_.Due.Text) }))) }
+    if ($ex) { [void]$h.Append('<h2>Exceptions (accepted risk)</h2>' + (ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Reason', 'Approved by', 'Expires', 'State') @($ex | ForEach-Object { , @($_.PluginId, $_.Name, $_.Reason, $_.ApprovedBy, $_.Expires, (Get-VulnExceptionState $_)) }))) }
+    if ($runs) { [void]$h.Append('<h2>Remediation runs</h2>' + (ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Fix', 'Servers', 'Status', 'Started') @($runs | Sort-Object Created -Descending | Select-Object -First 30 | ForEach-Object { , @($_.PluginId, $_.Name, $_.FixType, @($_.Devices).Count, $_.Status, $_.Created) }))) }
+    [void]$h.Append("<h2>SLA rules</h2><div>Critical $($Settings.Sla.Critical) days, High $($Settings.Sla.High), Medium $($Settings.Sla.Medium), Low $($Settings.Sla.Low), counted from the first scan that found the vulnerability.</div></body></html>")
+    Set-Content -LiteralPath $Path -Value $h.ToString() -Encoding UTF8
+    [pscustomobject]@{ File = $Path; Open = @($vul).Count; Overdue = $overdue }
+}

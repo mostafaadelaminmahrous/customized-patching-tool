@@ -12,7 +12,7 @@
 # Every block that talks to SCCM runs through Invoke-Sccm, so it works with the SCCM console on this PC
 # or with PowerShell remoting to the server, exactly like publishing.
 
-$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback')
+$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback', 'VulnMwCheck')
 $script:RolloutsPath = Join-Path $PSScriptRoot 'rollouts.json'
 
 # ---------------------------------------------------------------- device names
@@ -564,6 +564,12 @@ function Invoke-SccmExtra($Session, $Cfg, [string]$Action, $Spec) {
             $r = @(Invoke-VulnPromote $Session $Cfg @($Spec.Ids))
             $script:Sync.Result = $r
             $r
+        }
+        'VulnMwCheck' {
+            Set-Status "Reading the maintenance windows of $(@($Spec.Names).Count) server(s)"
+            $r = @(Invoke-Sccm $Session $script:SccmMwRemote @(,@{ Names = @($Spec.Names) }))
+            $script:Sync.Result = $r
+            Write-Log "$($r.Count) server(s): $(@($r | Where-Object { $_.Found -and -not @($_.Windows).Count }).Count) without a maintenance window, $(@($r | Where-Object { -not $_.Found }).Count) not found" 'OK'
         }
         'VulnRollback' {
             $r = @(Invoke-VulnRollback $Session $Cfg $Spec)

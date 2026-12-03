@@ -33,6 +33,104 @@ function Get-VulnApproval([string]$Id) {
     if ($T.State.ContainsKey($Id)) { [string]$T.State[$Id].Status } else { '' }
 }
 
+# Settings of the vulnerability management features: SLA days and alerts, server owners, Tenable API, ManageEngine tickets.
+# Keys are saved per Windows user with DPAPI (never in the settings file). Returns $true when saved.
+function Show-VulnSettingsDialog($Owner) {
+    $vs = Get-VulnSettings
+    $f = New-Dialog 'Vulnerabilities - settings' 720 610
+    $tabs = New-Object Windows.Forms.TabControl -Property @{ Location = '10,10'; Size = '684,510' }; $f.Controls.Add($tabs)
+    $W = @{ F = $f; Tabs = $tabs }
+    $mk = { param($parent, $t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $parent.Controls.Add($c); $c }
+    $lbl = { param($parent, $text, $y, $x = 14) & $mk $parent Label @{ Text = $text; Location = "$x,$($y + 4)"; AutoSize = $true } | Out-Null }
+    $gray = { param($parent, $text, $y, $h = 34) & $mk $parent Label @{ Text = $text; Location = "14,$y"; Size = "640,$h"; ForeColor = 'Gray' } | Out-Null }
+    # --- SLA
+    $p1 = New-Object Windows.Forms.TabPage -Property @{ Text = 'SLA and alerts' }; $tabs.TabPages.Add($p1)
+    & $gray $p1 'Days to fix a vulnerability, counted from the first scan that found it. Overdue and due-soon vulnerabilities show in red/orange in tab 4 and in the alert e-mail.' 10
+    $y = 54
+    foreach ($s in 'Critical', 'High', 'Medium', 'Low') {
+        & $lbl $p1 "$($s):" $y
+        $W["Sla$s"] = & $mk $p1 NumericUpDown @{ Location = "120,$y"; Width = 70; Minimum = 1; Maximum = 730; Value = [int]$vs.Sla.$s }
+        & $lbl $p1 'days' $y 196
+        $y += 32
+    }
+    & $lbl $p1 'Due soon = within' $y; $W.Before = & $mk $p1 NumericUpDown @{ Location = "140,$y"; Width = 60; Minimum = 0; Maximum = 60; Value = [int]$vs.AlertBeforeDays }; & $lbl $p1 'days of the due date' $y 206
+    $y += 40
+    $W.Auto = & $mk $p1 CheckBox @{ Text = 'Send the SLA alert e-mail after every scheduled run (to the alert recipients and to each owner team)'; Location = "14,$y"; Size = '640,22'; Checked = [bool]$vs.SlaAlerts }
+    & $gray $p1 'The e-mail uses the SMTP server of Settings > Reports and alerts. Only overdue and due-soon vulnerabilities are sent; nothing is sent when there are none.' ($y + 26)
+    # --- owners
+    $p2 = New-Object Windows.Forms.TabPage -Property @{ Text = 'Server owners' }; $tabs.TabPages.Add($p2)
+    & $gray $p2 'One row per team. Servers: names or IP addresses with * wildcards, separated by ; (for example SRV-SQL*;10.1.2.*). The first matching row wins. Each team gets an e-mail with only its own servers.' 10
+    $W.Grid = & $mk $p2 DataGridView @{ Location = '14,50'; Size = '646,410'; AllowUserToAddRows = $true; AllowUserToDeleteRows = $true; RowHeadersWidth = 24; AutoSizeColumnsMode = 'Fill'; BackgroundColor = [Drawing.SystemColors]::Window }
+    foreach ($c in @(@('Team', 'Team', 25), @('Email', 'E-mail', 30), @('Match', 'Servers (names / IPs)', 45))) { $col = New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = $c[0]; HeaderText = $c[1]; FillWeight = $c[2] }; [void]$W.Grid.Columns.Add($col) }
+    foreach ($o in @($vs.Owners)) { [void]$W.Grid.Rows.Add([string]$o.Team, [string]$o.Email, [string]$o.Match) }
+    # --- Tenable API
+    $p3 = New-Object Windows.Forms.TabPage -Property @{ Text = 'Tenable API' }; $tabs.TabPages.Add($p3)
+    & $gray $p3 'Read the open findings straight from Tenable (tab 2: From Tenable API) instead of exporting a file, and start a rescan of fixed servers (tab 4). Use API keys of a Tenable user with read access to the scans.' 10
+    & $lbl $p3 'Tenable:' 54; $W.Kind = & $mk $p3 ComboBox @{ Location = '150,54'; Width = 380; DropDownStyle = 'DropDownList' }
+    $W.Kind.Items.AddRange(@('Tenable Vulnerability Management (cloud)', 'Tenable Security Center (on premises)')); $W.Kind.SelectedIndex = $(if ($vs.Tenable.Kind -eq 'sc') { 1 } else { 0 })
+    & $lbl $p3 'Address:' 88; $W.TUrl = & $mk $p3 TextBox @{ Location = '150,88'; Width = 380; Text = [string]$vs.Tenable.Url }
+    & $lbl $p3 'Access key:' 122; $W.Ak = & $mk $p3 TextBox @{ Location = '150,122'; Width = 380; UseSystemPasswordChar = $true }
+    & $lbl $p3 'Secret key:' 156; $W.Sk = & $mk $p3 TextBox @{ Location = '150,156'; Width = 380; UseSystemPasswordChar = $true }
+    $hasT = [bool](Get-VulnSecret 'tenable-access')
+    & $gray $p3 $(if ($hasT) { 'Keys are saved for this Windows user (encrypted). Leave the boxes empty to keep them.' } else { 'No keys saved yet.' }) 188 18
+    & $lbl $p3 'Severities:' 216
+    $W.Sev = @{}; $x = 150
+    foreach ($s in 'critical', 'high', 'medium', 'low') { $W.Sev[$s] = & $mk $p3 CheckBox @{ Text = (Get-Culture).TextInfo.ToTitleCase($s); Location = "$x,216"; AutoSize = $true; Checked = (@($vs.Tenable.Severities) -contains $s) }; $x += 90 }
+    & $lbl $p3 'Rescan with scan ID:' 250; $W.ScanId = & $mk $p3 TextBox @{ Location = '150,250'; Width = 120; Text = [string]$vs.Tenable.ScanId }
+    & $gray $p3 'Optional: the scan picked first when you click Rescan in Tenable (cloud only).' 278 18
+    $W.TRemove = & $mk $p3 Button @{ Text = 'Remove saved keys'; Location = '150,310'; Size = '150,28'; Enabled = $hasT }
+    $W.TRemove.Add_Click({ Remove-VulnSecret 'tenable-access'; Remove-VulnSecret 'tenable-secret'; $this.Enabled = $false; $this.Text = 'Keys removed' })
+    $W.Kind.Add_SelectedIndexChanged({ $w = $script:VulnSetDlg; if ($w.Kind.SelectedIndex -eq 0 -and -not $w.TUrl.Text.Trim()) { $w.TUrl.Text = 'https://cloud.tenable.com' } elseif ($w.Kind.SelectedIndex -eq 1 -and $w.TUrl.Text -eq 'https://cloud.tenable.com') { $w.TUrl.Text = 'https://' } })
+    # --- tickets
+    $p4 = New-Object Windows.Forms.TabPage -Property @{ Text = 'Tickets (ServiceDesk Plus)' }; $tabs.TabPages.Add($p4)
+    & $gray $p4 'ManageEngine ServiceDesk Plus: tab 4 creates one request per vulnerability with its fix, servers and SLA date. On premises: the address (https://sdp.company.local:8080) and a technician API key. Cloud: the portal address and a Zoho OAuth client (self client) with its refresh token.' 10 48
+    & $lbl $p4 'Address:' 64; $W.Url = & $mk $p4 TextBox @{ Location = '170,64'; Width = 470; Text = [string]$vs.Ticket.Url }
+    $W.Cloud = & $mk $p4 CheckBox @{ Text = 'ServiceDesk Plus Cloud (OAuth)'; Location = '170,94'; AutoSize = $true; Checked = [bool]$vs.Ticket.Cloud }
+    & $lbl $p4 'Technician API key:' 124; $W.Key = & $mk $p4 TextBox @{ Location = '170,124'; Width = 300; UseSystemPasswordChar = $true }
+    & $lbl $p4 'OAuth client ID:' 158; $W.Cid = & $mk $p4 TextBox @{ Location = '170,158'; Width = 300; Text = [string]$vs.Ticket.ClientId }
+    & $lbl $p4 'Client secret:' 192; $W.Csec = & $mk $p4 TextBox @{ Location = '170,192'; Width = 300; UseSystemPasswordChar = $true }
+    & $lbl $p4 'Refresh token:' 226; $W.Rt = & $mk $p4 TextBox @{ Location = '170,226'; Width = 300; UseSystemPasswordChar = $true }
+    & $lbl $p4 'Zoho data center:' 260; $W.Dc = & $mk $p4 ComboBox @{ Location = '170,260'; Width = 90; DropDownStyle = 'DropDownList' }
+    $W.Dc.Items.AddRange(@('com', 'eu', 'in', 'com.au', 'jp', 'ca', 'sa', 'uk', 'com.cn')); $W.Dc.SelectedItem = $(if ($vs.Ticket.Dc) { [string]$vs.Ticket.Dc } else { 'com' }); if ($W.Dc.SelectedIndex -lt 0) { $W.Dc.SelectedIndex = 0 }
+    & $gray $p4 $(if (Get-VulnSecret 'sdp-key') { 'A technician API key is saved for this Windows user. Leave the key boxes empty to keep what is saved.' } elseif (Get-VulnSecret 'sdp-refresh-token') { 'An OAuth client secret and refresh token are saved for this Windows user. Leave the boxes empty to keep them.' } else { 'No key saved yet.' }) 290 18
+    & $lbl $p4 'Requester:' 320; $W.Req = & $mk $p4 TextBox @{ Location = '170,320'; Width = 200; Text = [string]$vs.Ticket.Requester }
+    & $lbl $p4 'Group:' 354; $W.Grp = & $mk $p4 TextBox @{ Location = '170,354'; Width = 200; Text = [string]$vs.Ticket.Group }
+    & $lbl $p4 'Category:' 388; $W.Cat = & $mk $p4 TextBox @{ Location = '170,388'; Width = 200; Text = [string]$vs.Ticket.Category }
+    & $lbl $p4 'Technician:' 422; $W.Tech = & $mk $p4 TextBox @{ Location = '170,422'; Width = 200; Text = [string]$vs.Ticket.Technician }
+    & $gray $p4 'Names exactly as in ServiceDesk Plus; leave empty for its defaults.' 452 18
+    $cloudSync = { $w = $script:VulnSetDlg; $c = $w.Cloud.Checked; $w.Key.Enabled = -not $c; foreach ($x in @($w.Cid, $w.Csec, $w.Rt, $w.Dc)) { $x.Enabled = $c } }
+    $W.Cloud.Add_CheckedChanged($cloudSync)
+    $W.Save = & $mk $f Button @{ Text = 'Save'; Location = '504,530'; Size = '90,30' }
+    $cn = & $mk $f Button @{ Text = 'Cancel'; Location = '604,530'; Size = '90,30'; DialogResult = 'Cancel' }
+    $f.CancelButton = $cn
+    $script:VulnSetDlg = $W
+    & $cloudSync
+    $W.Save.Add_Click({
+        $w = $script:VulnSetDlg; $vs = Get-VulnSettings
+        $tu = $w.TUrl.Text.Trim(); $su = $w.Url.Text.Trim()
+        if ($tu -and $tu -ne 'https://' -and $tu -notmatch '^https://[\w\.\-]+(:\d+)?(/.*)?$') { [Windows.Forms.MessageBox]::Show('The Tenable address must start with https://', 'Tenable', 'OK', 'Warning') | Out-Null; $w.Tabs.SelectedIndex = 2; return }
+        if ($su -and $su -notmatch '^https?://[\w\.\-]+(:\d+)?(/.*)?$') { [Windows.Forms.MessageBox]::Show('The ServiceDesk Plus address must start with https://', 'Tenable', 'OK', 'Warning') | Out-Null; $w.Tabs.SelectedIndex = 3; return }
+        $owners = @(foreach ($r in $w.Grid.Rows) { if ($r.IsNewRow) { continue }; $t = [string]$r.Cells['Team'].Value; if (-not $t.Trim()) { continue }; [pscustomobject]@{ Team = $t.Trim(); Email = ([string]$r.Cells['Email'].Value).Trim(); Match = ([string]$r.Cells['Match'].Value).Trim() } })
+        foreach ($s in 'Critical', 'High', 'Medium', 'Low') { $vs.Sla.$s = [int]$w["Sla$s"].Value }
+        $vs.AlertBeforeDays = [int]$w.Before.Value; $vs.SlaAlerts = $w.Auto.Checked; $vs.Owners = $owners
+        $vs.Tenable.Kind = if ($w.Kind.SelectedIndex -eq 1) { 'sc' } else { 'io' }; $vs.Tenable.Url = $(if ($tu -eq 'https://') { '' } else { $tu }); $vs.Tenable.ScanId = $w.ScanId.Text.Trim()
+        $vs.Tenable.Severities = @($w.Sev.Keys | Where-Object { $w.Sev[$_].Checked })
+        $vs.Ticket.Url = $su; $vs.Ticket.Cloud = $w.Cloud.Checked; $vs.Ticket.ClientId = $w.Cid.Text.Trim(); $vs.Ticket.Dc = [string]$w.Dc.SelectedItem
+        $vs.Ticket.Requester = $w.Req.Text.Trim(); $vs.Ticket.Group = $w.Grp.Text.Trim(); $vs.Ticket.Category = $w.Cat.Text.Trim(); $vs.Ticket.Technician = $w.Tech.Text.Trim()
+        Save-VulnSettings $vs
+        if ($w.Ak.Text.Trim()) { Save-VulnSecret 'tenable-access' $w.Ak.Text.Trim() }
+        if ($w.Sk.Text.Trim()) { Save-VulnSecret 'tenable-secret' $w.Sk.Text.Trim() }
+        if ($w.Key.Text.Trim()) { Save-VulnSecret 'sdp-key' $w.Key.Text.Trim() }
+        if ($w.Csec.Text.Trim()) { Save-VulnSecret 'sdp-client-secret' $w.Csec.Text.Trim() }
+        if ($w.Rt.Text.Trim()) { Save-VulnSecret 'sdp-refresh-token' $w.Rt.Text.Trim() }
+        $w.F.DialogResult = 'OK'; $w.F.Close()
+    })
+    if ($script:VulnSettingsHook) { & $script:VulnSettingsHook $W }
+    $ok = $f.ShowDialog($Owner) -eq 'OK'
+    $f.Dispose()
+    $ok
+}
+
 function Show-VulnerabilitiesDialog {
     $dlg = New-Dialog 'Vulnerabilities (Tenable) - find the fix, then remediate with SCCM' 1180 800
     $T = @{ Dlg = $dlg; Vulns = @(); Suggested = @{}; State = (Read-VulnState); HostRows = @(); Matched = $null; Products = @(Get-VersionScanProducts) }
@@ -43,7 +141,8 @@ function Show-VulnerabilitiesDialog {
     $pA = New-Object Windows.Forms.TabPage -Property @{ Text = '1. Find the fixes (report without IPs)' }
     $pB = New-Object Windows.Forms.TabPage -Property @{ Text = '2. Remediate (IP list + SCCM)' }
     $pC = New-Object Windows.Forms.TabPage -Property @{ Text = '3. Results (before / after)' }
-    $tabs.TabPages.AddRange(@($pA, $pB, $pC))
+    $pD = New-Object Windows.Forms.TabPage -Property @{ Text = '4. Track (scans, SLA, exceptions)' }
+    $tabs.TabPages.AddRange(@($pA, $pB, $pC, $pD))
     $mk = { param($parent, $t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $parent.Controls.Add($c); $c }
 
     # ============================================================ tab 1: find the fixes
@@ -65,13 +164,13 @@ function Show-VulnerabilitiesDialog {
     & $lbl 'Severity:'; $T.FSev = & $mk $row2 ComboBox @{ Width = 90; DropDownStyle = 'DropDownList' }
     $T.FSev.Items.AddRange(@('All', 'Critical', 'High', 'Medium', 'Low'))
     & $lbl 'Status:'; $T.FStat = & $mk $row2 ComboBox @{ Width = 170; DropDownStyle = 'DropDownList' }
-    $T.FStat.Items.AddRange(@('All', 'No fix yet', 'Fix found, not reviewed', 'Approved', 'Rejected', 'Exploited (CISA KEV)'))
+    $T.FStat.Items.AddRange(@('All', 'No fix yet', 'Fix found, not reviewed', 'Approved', 'Rejected', 'Exploited (CISA KEV)', 'Overdue (SLA)', 'Accepted risk (exception)'))
     & $lbl 'Fix from:'; $T.FSrc = & $mk $row2 ComboBox @{ Width = 170; DropDownStyle = 'DropDownList' }
     $T.FSrc.Items.Add('All') | Out-Null
     $T.GroupFix = & $mk $row2 CheckBox @{ Text = 'Group by fix'; AutoSize = $true; Margin = New-Object Windows.Forms.Padding(12, 5, 2, 0) }
     $T.FSev.SelectedIndex = 0; $T.FStat.SelectedIndex = 0; $T.FSrc.SelectedIndex = 0
     $T.Lv = & $mk $pA ListView @{ Location = '10,102'; Size = '1124,194'; View = 'Details'; FullRowSelect = $true; GridLines = $true; HideSelection = $false; MultiSelect = $true }
-    foreach ($c in @(@('Plugin', 62), @('Vulnerability', 270), @('Severity', 64), @('CVSS', 44), @('Found', 46), @('Exploited', 72), @('EPSS', 50), @('Fix', 104), @('Fix from', 112), @('Confidence', 82), @('Approval', 90), @('CVE', 120))) { [void]$T.Lv.Columns.Add($c[0], $c[1]) }
+    foreach ($c in @(@('Plugin', 62), @('Vulnerability', 236), @('Severity', 64), @('CVSS', 44), @('Found', 46), @('Exploited', 72), @('EPSS', 50), @('Fix', 96), @('Fix from', 108), @('Confidence', 80), @('Approval', 86), @('CVE', 80), @('SLA due', 100))) { [void]$T.Lv.Columns.Add($c[0], $c[1]) }
     $T.Lv.ShowItemToolTips = $true
     $T.Action = & $mk $pA Label @{ Text = 'Select a vulnerability to see its fix.'; Location = '10,300'; Size = '1124,18'; Font = $bold; AutoEllipsis = $true }
     $T.Sources = & $mk $pA TextBox @{ Location = '10,320'; Size = '1124,58'; Multiline = $true; ReadOnly = $true; ScrollBars = 'Vertical'; BackColor = [Drawing.SystemColors]::Window }
@@ -112,14 +211,18 @@ function Show-VulnerabilitiesDialog {
     # ============================================================ tab 2: remediate
     & $mk $pB Label @{ Text = 'Import the list of affected servers with their IP addresses (Excel .xlsx, CSV, or the .nessus file). Match to SCCM finds each server by IP, then by name. Tick the vulnerabilities to remediate: each gets its own collection (pilot servers first) and its approved fix. This list stays on this PC.'; Location = '10,6'; Size = '1124,34'; ForeColor = 'Gray' } | Out-Null
     $T.ImportB = & $mk $pB Button @{ Text = 'Import IP list...'; Location = '10,44'; Size = '150,28' }
-    $T.HostFile = & $mk $pB Label @{ Text = 'No list imported yet.'; Location = '170,50'; Size = '680,18'; AutoEllipsis = $true }
-    $T.Match = & $mk $pB Button @{ Text = 'Match to SCCM'; Location = '1004,44'; Size = '130,28'; Enabled = $false }
+    $T.HostFile = & $mk $pB Label @{ Text = 'No list imported yet.'; Location = '170,50'; Size = '330,18'; AutoEllipsis = $true }
+    $rowB0 = & $mk $pB FlowLayoutPanel @{ Location = '504,40'; Size = '634,34'; WrapContents = $false; FlowDirection = 'RightToLeft' }
+    $T.Match = & $fb $rowB0 'Match to SCCM' 110 @{ Enabled = $false; Font = $bold }
+    $T.MwCheck = & $fb $rowB0 'Check maintenance windows' 100 @{ Enabled = $false }
+    $T.Owners = & $fb $rowB0 'Email owners...' 100 @{ Enabled = $false }
+    $T.FromApi = & $fb $rowB0 'From Tenable API...' 100
     $T.Groups = & $mk $pB ListView @{ Location = '10,80'; Size = '1124,200'; View = 'Details'; FullRowSelect = $true; GridLines = $true; CheckBoxes = $true; HideSelection = $false; MultiSelect = $false }
     foreach ($c in @(@('Plugin', 66), @('Vulnerability', 360), @('Severity', 70), @('Servers', 60), @('In SCCM', 64), @('Not found', 70), @('Fix', 130), @('Approval', 110), @('Fix action', 170))) { [void]$T.Groups.Columns.Add($c[0], $c[1]) }
     $T.Groups.ShowItemToolTips = $true
     $T.HostsTitle = & $mk $pB Label @{ Text = 'Servers of the selected vulnerability:'; Location = '10,286'; Size = '1124,18' }
     $T.Hosts = & $mk $pB ListView @{ Location = '10,304'; Size = '1124,170'; View = 'Details'; FullRowSelect = $true; GridLines = $true }
-    foreach ($c in @(@('IP address', 120), @('Name in the report', 260), @('SCCM device', 200), @('Matched by', 170), @('SCCM client', 90))) { [void]$T.Hosts.Columns.Add($c[0], $c[1]) }
+    foreach ($c in @(@('IP address', 110), @('Name in the report', 190), @('SCCM device', 160), @('Matched by', 100), @('SCCM client', 76), @('Owner', 110), @('Maintenance window', 370))) { [void]$T.Hosts.Columns.Add($c[0], $c[1]) }
     $grp = New-Object Windows.Forms.GroupBox -Property @{ Text = 'Remediate the ticked vulnerabilities'; Location = '10,480'; Size = '1124,160' }
     $pB.Controls.Add($grp)
     & $mk $grp Label @{ Text = 'Limiting collection:'; Location = '12,28'; AutoSize = $true } | Out-Null
@@ -147,6 +250,37 @@ function Show-VulnerabilitiesDialog {
     $T.Res.MultiSelect = $true
     $T.StatusC = & $mk $pC Label @{ Text = ''; Location = '10,624'; Size = '1124,36'; ForeColor = 'Gray' }
 
+    # ============================================================ tab 4: track (scan history, SLA, exceptions, tickets)
+    & $mk $pD Label @{ Text = 'Every imported report is kept as a scan (on this PC). Compare two scans to see what was fixed, what is new and what came back. SLA due dates count from the first scan that found a vulnerability. An exception (accepted risk) stops the SLA until it expires.'; Location = '10,6'; Size = '1124,34'; ForeColor = 'Gray' } | Out-Null
+    $rowD = & $mk $pD FlowLayoutPanel @{ Location = '6,40'; Size = '1132,34'; WrapContents = $false }
+    & $mk $rowD Label @{ Text = 'Compare scan'; AutoSize = $true; Margin = New-Object Windows.Forms.Padding(3, 9, 3, 0) } | Out-Null
+    $T.OldScan = & $mk $rowD ComboBox @{ Width = 300; DropDownStyle = 'DropDownList'; Margin = New-Object Windows.Forms.Padding(3, 5, 3, 0) }
+    & $mk $rowD Label @{ Text = 'with'; AutoSize = $true; Margin = New-Object Windows.Forms.Padding(3, 9, 3, 0) } | Out-Null
+    $T.NewScan = & $mk $rowD ComboBox @{ Width = 300; DropDownStyle = 'DropDownList'; Margin = New-Object Windows.Forms.Padding(3, 5, 3, 0) }
+    $T.Compare = & $fb $rowD 'Compare' 90 @{ Font = $bold }
+    & $mk $rowD Label @{ Text = 'Show:'; AutoSize = $true; Margin = New-Object Windows.Forms.Padding(12, 9, 3, 0) } | Out-Null
+    $T.FTrack = & $mk $rowD ComboBox @{ Width = 170; DropDownStyle = 'DropDownList'; Margin = New-Object Windows.Forms.Padding(3, 5, 3, 0) }
+    $T.FTrack.Items.AddRange(@('All', 'Reopened', 'New', 'Still open', 'Fixed', 'Overdue (SLA)', 'Due soon (SLA)', 'Accepted risk (exception)')); $T.FTrack.SelectedIndex = 0
+    $T.TrackSum = & $mk $pD Label @{ Text = 'No scan recorded yet: import a Tenable report in tab 1 or 2.'; Location = '10,78'; Size = '1124,18'; Font = $bold }
+    $T.Trk = & $mk $pD ListView @{ Location = '10,98'; Size = '1124,440'; View = 'Details'; FullRowSelect = $true; GridLines = $true; HideSelection = $false }
+    foreach ($c in @(@('Plugin', 62), @('Vulnerability', 270), @('Severity', 64), @('Server', 130), @('Status', 80), @('First seen', 80), @('Days open', 66), @('SLA due', 130), @('Owner', 100), @('Exception', 90), @('Ticket', 60))) { [void]$T.Trk.Columns.Add($c[0], $c[1]) }
+    $rowD2 = & $mk $pD FlowLayoutPanel @{ Location = '6,544'; Size = '1132,34'; WrapContents = $false }
+    $T.Except = & $fb $rowD2 'Accept risk (exception)...' 100
+    $T.Revoke = & $fb $rowD2 'Revoke exception' 100
+    $T.Ticket = & $fb $rowD2 'Create ticket (ServiceDesk Plus)' 100
+    $T.Rescan = & $fb $rowD2 'Rescan in Tenable...' 100
+    $T.ExportD = & $fb $rowD2 'Export CSV...' 90
+    $rowD3 = & $mk $pD FlowLayoutPanel @{ Location = '6,580'; Size = '1132,34'; WrapContents = $false }
+    $T.Report = & $fb $rowD3 'Management report...' 100 @{ Font = $bold }
+    $T.SlaNow = & $fb $rowD3 'Send SLA alert now' 100
+    $T.VSettings = & $fb $rowD3 'Settings: SLA, owners, Tenable API, tickets...' 100
+    $T.StatusD = & $mk $pD Label @{ Text = ''; Location = '10,620'; Size = '1124,36'; ForeColor = 'Gray' }
+    $tipD = New-Object Windows.Forms.ToolTip
+    $tipD.SetToolTip($T.Except, 'Accept the risk of the selected vulnerability until a date (reason and approver are required). It has no SLA while the exception is active.')
+    $tipD.SetToolTip($T.Ticket, 'Creates a request in ManageEngine ServiceDesk Plus with the vulnerability, its fix, the servers and the SLA date')
+    $tipD.SetToolTip($T.Rescan, 'Asks Tenable Vulnerability Management (cloud) to scan the selected servers again with one of your scans')
+    $tipD.SetToolTip($T.Report, 'One HTML page for management: open vulnerabilities, overdue, exploited, fixed since the last scan, trend, mean time to fix, exceptions. No server names.')
+
     $T.Close = & $mk $dlg Button @{ Text = 'Close'; Location = '1062,718'; Size = '100,30'; DialogResult = 'Cancel' }
     $dlg.CancelButton = $T.Close
 
@@ -158,12 +292,14 @@ function Show-VulnerabilitiesDialog {
         $q = $T.Search.Text.Trim(); $fs = [string]$T.FSev.SelectedItem; $fst = [string]$T.FStat.SelectedItem; $fsrc = [string]$T.FSrc.SelectedItem
         $sel = if ($T.Lv.SelectedItems.Count) { [string]$T.Lv.SelectedItems[0].Tag.PluginId } else { '' }
         $rows = New-Object System.Collections.ArrayList; $srcs = New-Object System.Collections.Generic.HashSet[string]
+        $slaSet = Get-VulnSettings; $slaFirst = Get-VulnFirstSeen; $slaEx = @(Get-VulnExceptions)
         foreach ($v in @($T.Vulns)) {
             $id = [string]$v.PluginId
             $f = Get-VulnFixFor $v
             $ap = Get-VulnApproval $id
             $rk = $T.Risk[$id]
             $src = Get-VulnFixSourceName $f
+            $due = Get-VulnDue $id ([string]$v.Severity) $slaSet $slaFirst $slaEx
             [void]$srcs.Add($src)
             if ($q -and "$($v.PluginId) $($v.Name) $($v.CveText)" -notlike "*$q*") { continue }
             if ($fs -and $fs -ne 'All' -and $v.Severity -ne $fs) { continue }
@@ -174,10 +310,12 @@ function Show-VulnerabilitiesDialog {
                 'Approved' { $ap -eq 'Approved' }
                 'Rejected' { $ap -eq 'Rejected' }
                 'Exploited (CISA KEV)' { $rk -and $rk.Kev }
+                'Overdue (SLA)' { $due.State -eq 'Overdue' }
+                'Accepted risk (exception)' { $due.State -eq 'Exception' }
                 default { $true }
             }
             if (-not $ok) { continue }
-            [void]$rows.Add([pscustomobject]@{ V = $v; F = $f; Ap = $ap; Rk = $rk; Src = $src; Key = (Get-VulnFixKey $f $id); Members = @($v) })
+            [void]$rows.Add([pscustomobject]@{ V = $v; F = $f; Ap = $ap; Rk = $rk; Src = $src; Due = $due; Key = (Get-VulnFixKey $f $id); Members = @($v) })
         }
         # Group by fix: vulnerabilities with the same fix become one row (the first is the row's vulnerability).
         $T.Members = @{}
@@ -196,7 +334,7 @@ function Show-VulnerabilitiesDialog {
             0 { { [int64]("0$($_.V.PluginId)" -replace '\D', '') } } 1 { { [string]$_.V.Name } } 2 { { $script:SeverityRank[[string]$_.V.Severity] } }
             3 { { [double]("0$($_.V.Cvss)" -replace '[^\d\.]', '') } } 4 { { [int]("0$($_.V.Findings)" -replace '\D', '') } } 5 { { [int][bool]($_.Rk -and $_.Rk.Kev) } }
             6 { { if ($_.Rk -and $null -ne $_.Rk.Epss) { [double]$_.Rk.Epss } else { -1 } } } 7 { { [string]$_.F.Type } } 8 { { [string]$_.Src } }
-            9 { { [string]$_.F.Confidence } } 10 { { [string]$_.Ap } } 11 { { [string]$_.V.CveText } }
+            9 { { [string]$_.F.Confidence } } 10 { { [string]$_.Ap } } 11 { { [string]$_.V.CveText } } 12 { { if ($null -ne $_.Due.DaysLeft) { [int]$_.Due.DaysLeft } else { 99999 } } }
             default { $null }
         }
         $sorted = if ($key) { @($rows | Sort-Object $key -Descending:$T.SortDesc) }
@@ -210,7 +348,8 @@ function Show-VulnerabilitiesDialog {
             $kev = if ($rk -and $rk.Kev) { if ($rk.Ransomware) { 'YES, ransomware' } else { 'YES' } } elseif ($rk) { 'no' } else { '' }
             $epss = if ($rk -and $null -ne $rk.Epss) { '{0:0.#}%' -f ($rk.Epss * 100) } else { '' }
             $cve = if ($n -gt 1) { (@($r.Members | ForEach-Object { $_.CveText } | Where-Object { $_ }) -join ', ') } else { $v.CveText }
-            foreach ($x in @($name, $v.Severity, $v.Cvss, $found, $kev, $epss, $f.Type, $r.Src, $f.Confidence, $(if ($r.Ap) { $r.Ap } else { 'Not reviewed' }), $cve)) { [void]$it.SubItems.Add([string]$x) }
+            foreach ($x in @($name, $v.Severity, $v.Cvss, $found, $kev, $epss, $f.Type, $r.Src, $f.Confidence, $(if ($r.Ap) { $r.Ap } else { 'Not reviewed' }), $cve, $(if ($r.Due.State -eq 'Exception') { 'Exception' } else { $r.Due.Text }))) { [void]$it.SubItems.Add([string]$x) }
+            if ($r.Due.State -eq 'Overdue') { $it.SubItems[12].ForeColor = $script:VulnColors.Red } elseif ($r.Due.State -eq 'Due soon') { $it.SubItems[12].ForeColor = $script:VulnColors.Orange } elseif ($r.Due.State -eq 'Exception') { $it.SubItems[12].ForeColor = $script:VulnColors.Gray }
             $it.UseItemStyleForSubItems = $false
             $it.SubItems[2].ForeColor = Get-VulnSeverityColor $v.Severity
             if ($rk -and $rk.Kev) { $it.SubItems[5].ForeColor = $script:VulnColors.Red; $it.SubItems[5].BackColor = $script:VulnColors.RedBg }
@@ -278,6 +417,7 @@ function Show-VulnerabilitiesDialog {
         $T = $script:VulnDlg
         $r = Import-TenableReport $Path
         $T.Vulns = @($r.Vulnerabilities); $T.Suggested = @{}; $T.Risk = @{}
+        & $script:VulnRecordScan $Path
         # answers of earlier lookups (kept CacheDays days) for the vulnerabilities without a built-in fix
         $ai = Get-AiSettings
         $cache = Get-VulnFixCache $ai.CacheDays; $fromCache = 0
@@ -477,7 +617,7 @@ function Show-VulnerabilitiesDialog {
         $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
         $ps = [powershell]::Create(); $ps.Runspace = $rs
         $fns = @{}; foreach ($n in @('ConvertTo-AppVersion', 'Compare-AppVersion')) { $c = Get-Command $n -ErrorAction SilentlyContinue; if ($c) { $fns[$n] = $c.ScriptBlock.ToString() } }
-        $paths = @{ ClaudeKeyPath = $script:ClaudeKeyPath; ClaudeSettingsPath = $script:ClaudeSettingsPath; AiSettingsPath = $script:AiSettingsPath; VulnLibraryPath = $script:VulnLibraryPath }
+        $paths = @{ ClaudeKeyPath = $script:ClaudeKeyPath; ClaudeSettingsPath = $script:ClaudeSettingsPath; AiSettingsPath = $script:AiSettingsPath; VulnLibraryPath = $script:VulnLibraryPath; VulnSettingsPath = $script:VulnSettingsPath; VulnScansDir = $script:VulnScansDir; TenableNoWait = [bool]$script:TenableNoWait }
         [void]$ps.AddScript({
             param($CorePath, $Fns, $Paths, $WorkText, $Sync, $Data)
             try {
@@ -657,11 +797,14 @@ function Show-VulnerabilitiesDialog {
         $T.Hosts.BeginUpdate(); $T.Hosts.Items.Clear()
         if ($T.Groups.SelectedItems.Count) {
             $g = $T.Groups.SelectedItems[0].Tag
+            $T.OwnSet = Get-VulnSettings
             $T.HostsTitle.Text = "Servers of plugin $($g.Key) $($g.Name):"
             foreach ($r in @($g.Rows)) {
                 $it = New-Object Windows.Forms.ListViewItem([string]$r.IP)
                 $dev = if ($T.Matched) { if ($r.Device) { $r.Device } else { 'Not found in SCCM' } } else { '(click Match to SCCM)' }
-                foreach ($x in @($(if ($r.HostName) { $r.HostName } else { $r.Name }), $dev, $r.MatchedBy, $(if ($T.Matched -and $r.Device) { if ($r.Client) { 'Yes' } else { 'No' } } else { '' }))) { [void]$it.SubItems.Add([string]$x) }
+                $own = Get-VulnOwner ([string]$(if ($r.HostName) { $r.HostName } else { $r.Name })) ([string]$r.IP) $T.OwnSet
+                $mw = if ($r.Device -and $T.Mw.ContainsKey([string]$r.Device)) { $T.Mw[[string]$r.Device] } else { '' }
+                foreach ($x in @($(if ($r.HostName) { $r.HostName } else { $r.Name }), $dev, $r.MatchedBy, $(if ($T.Matched -and $r.Device) { if ($r.Client) { 'Yes' } else { 'No' } } else { '' }), $(if ($own) { $own.Team } else { '' }), $mw)) { [void]$it.SubItems.Add([string]$x) }
                 if ($T.Matched -and -not $r.Device) { $it.ForeColor = $script:VulnColors.Red } elseif ($T.Matched -and -not $r.Client) { $it.ForeColor = $script:VulnColors.Orange }
                 [void]$T.Hosts.Items.Add($it)
             }
@@ -671,10 +814,11 @@ function Show-VulnerabilitiesDialog {
     $script:VulnLoadHosts = {
         param([string]$Path)
         $T = $script:VulnDlg
-        $T.HostRows = @(Import-VulnHostList $Path); $T.Matched = $null
+        $T.HostRows = @(Import-VulnHostList $Path); $T.Matched = $null; $T.Mw = @{}
+        & $script:VulnRecordScan $Path
         $ips = @($T.HostRows | Where-Object IP | ForEach-Object IP | Select-Object -Unique).Count
         $T.HostFile.Text = "$([IO.Path]::GetFileName($Path)): $($T.HostRows.Count) row(s), $ips IP address(es), $(@($T.HostRows | Group-Object PluginId).Count) vulnerability(ies)"
-        $T.Match.Enabled = $T.HostRows.Count -gt 0
+        $T.Match.Enabled = $T.HostRows.Count -gt 0; $T.Owners.Enabled = $T.HostRows.Count -gt 0; $T.MwCheck.Enabled = $false
         & $script:VulnFillB
         if ($T.Groups.Items.Count) { $T.Groups.Items[0].Selected = $true }
     }
@@ -701,7 +845,7 @@ function Show-VulnerabilitiesDialog {
             try { if ($T.Groups.IsDisposed) { return } } catch { return }
             $T.Match.Enabled = $true
             if ($s.Failure -or $null -eq $s.Result) { $T.StatusB.Text = "Match failed: $($s.Status)"; $T.StatusB.ForeColor = $script:VulnColors.Red; return }
-            $T.Matched = @($s.Result)
+            $T.Matched = @($s.Result); $T.MwCheck.Enabled = @($T.Matched | Where-Object Device).Count -gt 0
             $nf = @($T.Matched | Where-Object { -not $_.Device }).Count
             $T.StatusB.Text = "$(@($T.Matched | Where-Object Device).Count) of $($T.Matched.Count) row(s) matched to SCCM devices$(if ($nf) { "; $nf not found (red): they have no SCCM client or another IP" })."
             & $script:VulnFillB; & $script:VulnShowHosts
@@ -720,6 +864,11 @@ function Show-VulnerabilitiesDialog {
         $items = @($items)
         if (-not $items) { return }
         $lines = @($items | ForEach-Object { "- $($_.PluginId) $($_.Name): $($_.Fix.Type), $(@($_.Devices).Count) server(s)$(if ($_.Pilot -gt 0 -and @($_.Devices).Count -gt $_.Pilot) { ", first $($_.Pilot) (pilot)" })" })
+        $allDev = @($items | ForEach-Object { $_.Devices } | ForEach-Object Name | Select-Object -Unique)
+        if ($T.Purpose.Text -eq 'Required') {
+            if (-not $T.Mw.Count) { $lines += ''; $lines += 'Maintenance windows not checked (Check maintenance windows): servers without a window install at the deadline at any hour.' }
+            else { $noMw = @($allDev | Where-Object { $T.Mw[$_] -like 'No maintenance window*' }); if ($noMw) { $lines += ''; $lines += "WARNING: $($noMw.Count) server(s) have no maintenance window and install at the deadline at any hour: $(@($noMw | Select-Object -First 10) -join ', ')$(if ($noMw.Count -gt 10) { ', ...' })" } }
+        }
         $c = Get-Cfg
         if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show("Create one collection per vulnerability (limited to '$lim') and deploy the approved fix as $($T.Purpose.Text), available $($dtAvail.Text)$(if ($T.Purpose.Text -eq 'Required') { ", deadline $($dtDeadline.Text)" })?`n`n$($lines -join "`n")", 'Tenable', 'YesNo', 'Question') -ne 'Yes') { return }
         $spec = [pscustomobject]@{ Items = $items; Limiting = $lim; Purpose = $T.Purpose.Text; Available = $dtAvail.Value; Deadline = $dtDeadline.Value; SuppressRestart = $c.SuppressRestart; UserNotification = $c.UserNotification }
@@ -832,6 +981,235 @@ function Show-VulnerabilitiesDialog {
         if (-not $ok) { $T.Promote.Enabled = $true }
     })
 
+    # ------------------------------------------------------------ tab 2: owners, maintenance windows, Tenable API
+    $T.Mw = @{}
+    $T.MwCheck.Add_Click({
+        $T = $script:VulnDlg
+        $names = @($T.Matched | Where-Object Device | ForEach-Object Device | Select-Object -Unique)
+        if (-not $names) { return }
+        $T.MwCheck.Enabled = $false
+        $ok = Start-SccmJob 'VulnMwCheck' ([pscustomobject]@{ Names = $names }) {
+            param($s)
+            $T = $script:VulnDlg
+            try { if ($T.Hosts.IsDisposed) { return } } catch { return }
+            $T.MwCheck.Enabled = $true
+            if ($s.Failure -or $null -eq $s.Result) { $T.StatusB.Text = "Maintenance window check failed: $($s.Status)"; $T.StatusB.ForeColor = $script:VulnColors.Red; return }
+            $T.Mw = @{}; foreach ($r in @($s.Result)) { $T.Mw[[string]$r.Name] = Format-VulnMw $r }
+            $no = @($T.Mw.Values | Where-Object { $_ -like 'No maintenance window*' }).Count
+            $T.StatusB.Text = "Maintenance windows read for $($T.Mw.Count) server(s)$(if ($no) { "; $no without a window (a required deployment installs there at the deadline, any hour)" })."
+            $T.StatusB.ForeColor = if ($no) { $script:VulnColors.Orange } else { $script:VulnColors.Green }
+            & $script:VulnShowHosts
+        } $T.StatusB
+        if (-not $ok) { $T.MwCheck.Enabled = $true }
+    })
+    $T.Owners.Add_Click({
+        $T = $script:VulnDlg
+        $vs = Get-VulnSettings
+        if (-not @($vs.Owners).Count) { $T.StatusB.Text = 'No owners yet: add the teams and their servers in tab 4 > Settings > Server owners.'; $T.StatusB.ForeColor = $script:VulnColors.Red; return }
+        $prev = @(Send-VulnOwnerMails $T.HostRows $T.Vulns $vs -WhatIf)
+        $mails = @($prev | Where-Object { $_ -isnot [string] })
+        if (-not $mails) { $T.StatusB.Text = "Nothing to send: $(@($prev) -join ' ')"; return }
+        if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show("E-mail each team the list of its servers and their vulnerabilities?`n`n$(@($mails | ForEach-Object { "- $($_.To): $($_.Subject)" }) -join "`n")$(@($prev | Where-Object { $_ -is [string] } | ForEach-Object { "`n$_" }))", 'Tenable', 'YesNo', 'Question') -ne 'Yes') { return }
+        $T.Dlg.Cursor = 'WaitCursor'
+        try { $res = @(Send-VulnOwnerMails $T.HostRows $T.Vulns $vs) } finally { $T.Dlg.Cursor = 'Default' }
+        $T.StatusB.Text = $res -join '; '
+        $T.StatusB.ForeColor = if ($res -match 'FAILED') { $script:VulnColors.Red } else { $script:VulnColors.Green }
+    })
+    $T.FromApi.Add_Click({
+        $T = $script:VulnDlg
+        $vs = Get-VulnSettings
+        if (-not (Get-VulnSecret 'tenable-access')) { $T.StatusB.Text = 'Set the Tenable API keys first: tab 4 > Settings > Tenable API.'; $T.StatusB.ForeColor = $script:VulnColors.Red; return }
+        if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show("Read the open findings ($(@($vs.Tenable.Severities) -join ', ')) from $(if ($vs.Tenable.Kind -eq 'sc') { 'Tenable Security Center' } else { 'Tenable Vulnerability Management' }) ($($vs.Tenable.Url))?`n`nThey fill tab 1 and tab 2 like an exported report. Large environments can take a few minutes.", 'Tenable', 'YesNo', 'Question') -ne 'Yes') { return }
+        $out = Join-Path $script:VulnScansDir "tenable-api-$(Get-Date -Format 'yyyyMMdd-HHmmss').csv"
+        New-Item -ItemType Directory -Force -Path $script:VulnScansDir | Out-Null
+        $sync = [hashtable]::Synchronized(@{ Done = $false; Status = 'Starting...'; Result = $null; Fatal = '' })
+        $T.FromApi.Enabled = $false
+        $T.ApiJob = & $script:VulnBackground {
+            param($Sync, $Data)
+            $Sync.Result = Import-TenableFromApi $Data.Out { param($t) $Sync.Status = $t }
+        } $sync @{ Out = $out }
+        $T.ApiSync = $sync
+        $tm = New-Object Windows.Forms.Timer -Property @{ Interval = 700 }
+        $tm.Add_Tick({
+            $T = $script:VulnDlg; $s = $T.ApiSync
+            try { if ($T.Hosts.IsDisposed) { $this.Stop(); return } } catch { $this.Stop(); return }
+            $T.StatusB.Text = $s.Status; $T.StatusB.ForeColor = [Drawing.SystemColors]::ControlText
+            if (-not $s.Done) { return }
+            $this.Stop(); $this.Dispose(); $T.FromApi.Enabled = $true
+            try { $T.ApiJob.Ps.EndInvoke($T.ApiJob.Handle) } catch { }; try { $T.ApiJob.Ps.Runspace.Dispose(); $T.ApiJob.Ps.Dispose() } catch { }
+            if ($s.Fatal -or -not $s.Result) { $T.StatusB.Text = "Tenable API: $($s.Fatal)"; $T.StatusB.ForeColor = $script:VulnColors.Red; return }
+            try { & $script:VulnLoadReport $s.Result.File; & $script:VulnLoadHosts $s.Result.File; $T.StatusB.Text = "Tenable API: $($s.Result.Findings) open finding(s) read into tab 1 and tab 2."; $T.StatusB.ForeColor = $script:VulnColors.Green }
+            catch { $T.StatusB.Text = "Tenable API: the findings could not be read: $($_.Exception.Message)"; $T.StatusB.ForeColor = $script:VulnColors.Red }
+        })
+        $tm.Start()
+    })
+
+    # ------------------------------------------------------------ tab 4 logic (track)
+    $script:VulnScanLabel = { param($s) "$($s.Date)  $($s.File)  ($($s.Findings) findings$(if ($s.HostLevel) { ", $($s.Hosts) servers" }))" }
+    # Records an imported report as a scan (once per file) and refreshes tab 4.
+    $script:VulnRecordScan = {
+        param([string]$Path)
+        $T = $script:VulnDlg
+        try { $null = Add-VulnScan $Path } catch { $T.StatusD.Text = "This report was not recorded as a scan: $($_.Exception.Message)" }
+        & $script:VulnFillScans
+    }
+    $script:VulnFillScans = {
+        $T = $script:VulnDlg
+        $idx = @(Get-VulnScanIndex)
+        $T.ScanIdx = $idx
+        foreach ($cb in @($T.OldScan, $T.NewScan)) { $cb.Items.Clear(); foreach ($s in $idx) { [void]$cb.Items.Add((& $script:VulnScanLabel $s)) } }
+        if ($idx.Count) { $T.NewScan.SelectedIndex = $idx.Count - 1; $T.OldScan.SelectedIndex = [Math]::Max(0, $idx.Count - 2); & $script:VulnCompare }
+    }
+    $script:VulnCompare = {
+        $T = $script:VulnDlg
+        if ($T.OldScan.SelectedIndex -lt 0 -or $T.NewScan.SelectedIndex -lt 0) { return }
+        $o = $T.ScanIdx[$T.OldScan.SelectedIndex]; $n = $T.ScanIdx[$T.NewScan.SelectedIndex]
+        try { $T.Cmp = Compare-VulnScans $o.Id $n.Id } catch { $T.TrackSum.Text = "Compare failed: $($_.Exception.Message)"; return }
+        $T.VSet = Get-VulnSettings; $T.First = Get-VulnFirstSeen; $T.Ex = @(Get-VulnExceptions); $T.Tickets = Get-VulnTickets
+        $c = $T.Cmp.Counts
+        $T.TrackSum.Text = if ($o.Id -eq $n.Id) { "Scan $($n.Date): $(@($T.Cmp.Rows).Count) open finding(s). Import a newer report to compare." } else { "$($o.Date) -> $($n.Date): $($c.Fixed) fixed, $($c.Open) still open, $($c.New) new, $($c.Reopened) reopened$(if (-not $T.Cmp.PerHost) { ' (per vulnerability: one of the scans has no servers)' })$(if ($null -ne ($m = Get-VulnMttr)) { ".  Mean days to fix: $m" })" }
+        & $script:VulnFillD
+    }
+    $script:VulnFillD = {
+        $T = $script:VulnDlg
+        if (-not $T.Cmp) { return }
+        $f = [string]$T.FTrack.SelectedItem
+        $T.Trk.BeginUpdate(); $T.Trk.Items.Clear()
+        foreach ($r in @($T.Cmp.Rows)) {
+            $d = if ($r.Status -eq 'Fixed') { $null } else { Get-VulnDue ([string]$r.PluginId) ([string]$r.Severity) $T.VSet $T.First $T.Ex }
+            $ex = Get-VulnActiveException ([string]$r.PluginId) $T.Ex
+            $ok = switch ($f) {
+                'Overdue (SLA)' { $d -and $d.State -eq 'Overdue' } 'Due soon (SLA)' { $d -and $d.State -eq 'Due soon' } 'Accepted risk (exception)' { [bool]$ex }
+                'All' { $true } default { $r.Status -eq $f }
+            }
+            if (-not $ok) { continue }
+            $own = if ($r.Host) { Get-VulnOwner ([string]$r.HostName) ([string]$r.Host) $T.VSet } else { $null }
+            $tk = $T.Tickets[[string]$r.PluginId]
+            $it = New-Object Windows.Forms.ListViewItem([string]$r.PluginId)
+            $srv = if ($r.HostName) { "$(Get-ShortHostName $r.HostName) ($($r.Host))" } else { [string]$r.Host }
+            foreach ($x in @($r.Vulnerability, $r.Severity, $srv, $r.Status, $r.FirstSeen, $r.DaysOpen, $(if ($d) { $d.Text } else { '' }), $(if ($own) { $own.Team } else { '' }), $(if ($ex) { "until $($ex.Expires)" } else { '' }), $(if ($tk) { $tk.Id } else { '' }))) { [void]$it.SubItems.Add([string]$x) }
+            $it.UseItemStyleForSubItems = $false
+            $it.SubItems[2].ForeColor = Get-VulnSeverityColor $r.Severity
+            $it.SubItems[4].ForeColor = switch ($r.Status) { 'Fixed' { $script:VulnColors.Green } 'Reopened' { $script:VulnColors.Red } 'New' { $script:VulnColors.Orange } default { [Drawing.SystemColors]::ControlText } }
+            if ($d -and $d.State -eq 'Overdue') { $it.SubItems[7].ForeColor = $script:VulnColors.Red; $it.SubItems[7].BackColor = $script:VulnColors.RedBg } elseif ($d -and $d.State -eq 'Due soon') { $it.SubItems[7].ForeColor = $script:VulnColors.Orange }
+            $it.Tag = $r
+            [void]$T.Trk.Items.Add($it)
+        }
+        $T.Trk.EndUpdate()
+        & $script:VulnShowD
+    }
+    $script:VulnShowD = {
+        $T = $script:VulnDlg
+        $sel = @($T.Trk.SelectedItems | ForEach-Object { $_.Tag })
+        $one = $sel.Count -ge 1
+        $T.Except.Enabled = $one; $T.Ticket.Enabled = $one; $T.Rescan.Enabled = $one -and @($sel | Where-Object Host).Count -gt 0
+        $T.Revoke.Enabled = $one -and [bool](Get-VulnActiveException ([string]$sel[0].PluginId) $T.Ex)
+        $T.ExportD.Enabled = $T.Trk.Items.Count -gt 0
+    }
+    $T.OldScan.Add_SelectionChangeCommitted({ & $script:VulnCompare })
+    $T.NewScan.Add_SelectionChangeCommitted({ & $script:VulnCompare })
+    $T.Compare.Add_Click({ & $script:VulnCompare })
+    $T.FTrack.Add_SelectedIndexChanged({ & $script:VulnFillD })
+    $T.Trk.Add_SelectedIndexChanged({ & $script:VulnShowD })
+    $T.ExportD.Add_Click({ Export-ListViewCsv $script:VulnDlg.Trk "vulnerability-tracking-$(Get-Date -Format 'yyyyMMdd-HHmm').csv" })
+    # Exception: reason, approver, expiry date (default 90 days).
+    $T.Except.Add_Click({
+        $T = $script:VulnDlg
+        $r = @($T.Trk.SelectedItems | ForEach-Object { $_.Tag })[0]; if (-not $r) { return }
+        $f = New-Dialog "Accept the risk: $($r.PluginId) $($r.Vulnerability)" 560 330
+        $mkx = { param($t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $f.Controls.Add($c); $c }
+        & $mkx Label @{ Text = "Plugin $($r.PluginId): $($r.Vulnerability)"; Location = '14,12'; Size = '520,34'; Font = $bold } | Out-Null
+        & $mkx Label @{ Text = 'Reason (why it cannot be fixed now, what reduces the risk):'; Location = '14,52'; AutoSize = $true } | Out-Null
+        $why = & $mkx TextBox @{ Location = '14,72'; Size = '520,70'; Multiline = $true; ScrollBars = 'Vertical' }
+        & $mkx Label @{ Text = 'Approved by:'; Location = '14,156'; AutoSize = $true } | Out-Null
+        $by = & $mkx TextBox @{ Location = '120,152'; Width = 250 }
+        & $mkx Label @{ Text = 'Expires on:'; Location = '14,190'; AutoSize = $true } | Out-Null
+        $exp = & $mkx DateTimePicker @{ Location = '120,186'; Width = 160; Format = 'Short'; Value = (Get-Date).AddDays(90); MinDate = (Get-Date).AddDays(1) }
+        & $mkx Label @{ Text = 'It shows in the management report. When it expires, the SLA applies again.'; Location = '14,222'; Size = '520,18'; ForeColor = 'Gray' } | Out-Null
+        $okb = & $mkx Button @{ Text = 'Save'; Location = '346,250'; Size = '90,30' }
+        $cn = & $mkx Button @{ Text = 'Cancel'; Location = '444,250'; Size = '90,30'; DialogResult = 'Cancel' }
+        $f.CancelButton = $cn
+        $script:VulnExc = @{ F = $f; Why = $why; By = $by; Exp = $exp; R = $r }
+        $okb.Add_Click({ $x = $script:VulnExc; try { $null = Add-VulnException ([string]$x.R.PluginId) ([string]$x.R.Vulnerability) $x.Why.Text $x.By.Text $x.Exp.Value; $x.F.DialogResult = 'OK'; $x.F.Close() } catch { [Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Tenable', 'OK', 'Warning') | Out-Null } })
+        if ($f.ShowDialog($T.Dlg) -eq 'OK') { $T.StatusD.Text = "Exception saved for plugin $($r.PluginId) until $($exp.Value.ToString('yyyy-MM-dd'))."; & $script:VulnCompare }
+        $f.Dispose()
+    })
+    $T.Revoke.Add_Click({
+        $T = $script:VulnDlg
+        $r = @($T.Trk.SelectedItems | ForEach-Object { $_.Tag })[0]; if (-not $r) { return }
+        $ex = Get-VulnActiveException ([string]$r.PluginId) $T.Ex; if (-not $ex) { return }
+        if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show("Revoke the exception of plugin $($r.PluginId) (approved by $($ex.ApprovedBy), until $($ex.Expires))? The SLA applies again.", 'Tenable', 'YesNo', 'Question') -ne 'Yes') { return }
+        Revoke-VulnException $ex.Id
+        $T.StatusD.Text = "Exception of plugin $($r.PluginId) revoked."
+        & $script:VulnCompare
+    })
+    $T.Ticket.Add_Click({
+        $T = $script:VulnDlg
+        $ids = @($T.Trk.SelectedItems | ForEach-Object { [string]$_.Tag.PluginId } | Select-Object -Unique)
+        if (-not $ids) { return }
+        $vs = Get-VulnSettings
+        if (-not ([string]$vs.Ticket.Url).Trim()) { $T.StatusD.Text = 'Set the ServiceDesk Plus address first (Settings > Tickets).'; $T.StatusD.ForeColor = $script:VulnColors.Red; return }
+        $old = @($ids | Where-Object { $T.Tickets.ContainsKey($_) })
+        if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show("Create $($ids.Count) request(s) in ServiceDesk Plus ($($vs.Ticket.Url))?$(if ($old) { "`n`n$($old.Count) already have a ticket: $(@($old | ForEach-Object { "$_ -> $($T.Tickets[$_].Id)" }) -join ', ')" })", 'Tenable', 'YesNo', 'Question') -ne 'Yes') { return }
+        $rows = @($T.Cmp.Rows | Where-Object { $_.Status -ne 'Fixed' })
+        $msgs = foreach ($id in $ids) {
+            $g = @($rows | Where-Object { [string]$_.PluginId -eq $id })
+            $v = @($T.Vulns | Where-Object { [string]$_.PluginId -eq $id })[0]
+            if (-not $v) { $v = [pscustomobject]@{ PluginId = $id; Name = @($T.Cmp.Rows | Where-Object { [string]$_.PluginId -eq $id })[0].Vulnerability; Severity = @($T.Cmp.Rows | Where-Object { [string]$_.PluginId -eq $id })[0].Severity; Cvss = ''; CveText = ''; Synopsis = ''; Solution = '' } }
+            $fix = if ($T.State.ContainsKey($id)) { $T.State[$id].Fix } else { $null }
+            $hr = @($g | Where-Object Host | ForEach-Object { [pscustomobject]@{ PluginId = $id; IP = $_.Host; Name = $_.HostName } })
+            try {
+                $T.Dlg.Cursor = 'WaitCursor'
+                $tk = New-SdpTicket (New-VulnTicketData $v $fix $hr (Get-VulnDue $id ([string]$v.Severity) $T.VSet $T.First $T.Ex)) $vs
+                $null = Save-VulnTicket $id $tk.Id $tk.Url
+                "$id -> request $($tk.Id)"
+            } catch { "$id FAILED: $($_.Exception.Message)" } finally { $T.Dlg.Cursor = 'Default' }
+        }
+        $T.StatusD.Text = "ServiceDesk Plus: $(@($msgs) -join '; ')"
+        $T.StatusD.ForeColor = if (@($msgs) -match 'FAILED') { $script:VulnColors.Red } else { $script:VulnColors.Green }
+        $T.Tickets = Get-VulnTickets; & $script:VulnFillD
+    })
+    $T.Rescan.Add_Click({
+        $T = $script:VulnDlg
+        $targets = @($T.Trk.SelectedItems | ForEach-Object { [string]$_.Tag.Host } | Where-Object { $_ -and $_ -ne '*' } | Select-Object -Unique)
+        if (-not $targets) { return }
+        $T.Dlg.Cursor = 'WaitCursor'
+        try { $scans = @(Get-TenableScans) } catch { $T.Dlg.Cursor = 'Default'; [Windows.Forms.MessageBox]::Show("The Tenable scans could not be read.`n`n$($_.Exception.Message)", 'Tenable', 'OK', 'Warning') | Out-Null; return }
+        $T.Dlg.Cursor = 'Default'
+        if (-not $scans) { $T.StatusD.Text = 'Tenable has no scan you can start: create one in Tenable first.'; return }
+        $f = New-Dialog 'Rescan in Tenable' 520 200
+        $l = New-Object Windows.Forms.Label -Property @{ Text = "Scan $($targets.Count) server(s) again with:"; Location = '14,14'; AutoSize = $true }; $f.Controls.Add($l)
+        $cb = New-Object Windows.Forms.ComboBox -Property @{ Location = '14,40'; Width = 480; DropDownStyle = 'DropDownList' }; $f.Controls.Add($cb)
+        foreach ($s in $scans) { [void]$cb.Items.Add("$($s.Name)  [$($s.Status)]  #$($s.Id)") }
+        $def = [string](Get-VulnSettings).Tenable.ScanId
+        $cb.SelectedIndex = [Math]::Max(0, [array]::IndexOf(@($scans.Id), $def))
+        $okb = New-Object Windows.Forms.Button -Property @{ Text = 'Start scan'; Location = '300,110'; Size = '96,30'; DialogResult = 'OK' }; $f.Controls.Add($okb)
+        $cn = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Location = '402,110'; Size = '90,30'; DialogResult = 'Cancel' }; $f.Controls.Add($cn)
+        $f.AcceptButton = $okb; $f.CancelButton = $cn
+        if ($f.ShowDialog($T.Dlg) -ne 'OK' -or $cb.SelectedIndex -lt 0) { $f.Dispose(); return }
+        $sid = $scans[$cb.SelectedIndex].Id; $f.Dispose()
+        try { $r = Start-TenableRescan $sid $targets; $T.StatusD.Text = "Tenable scan $sid started for $($r.Targets) server(s). Import its report when it finishes to compare." ; $T.StatusD.ForeColor = $script:VulnColors.Green }
+        catch { $T.StatusD.Text = "Rescan failed: $($_.Exception.Message)"; $T.StatusD.ForeColor = $script:VulnColors.Red }
+    })
+    $T.Report.Add_Click({
+        $T = $script:VulnDlg
+        if (-not @(Get-VulnScanIndex).Count) { $T.StatusD.Text = 'Import a Tenable report first.'; return }
+        $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'Web page (*.html)|*.html'; FileName = "vulnerability-report-$(Get-Date -Format 'yyyy-MM-dd').html" }
+        if ($d.ShowDialog() -ne 'OK') { return }
+        try { $r = New-VulnReport $d.FileName (Get-VulnSettings) $T.Risk; $T.StatusD.Text = "Report saved: $($r.File) ($($r.Open) open, $($r.Overdue) overdue)."; try { Start-Process $r.File } catch { } }
+        catch { [Windows.Forms.MessageBox]::Show("The report could not be made.`n`n$($_.Exception.Message)", 'Tenable', 'OK', 'Warning') | Out-Null }
+    })
+    $T.SlaNow.Add_Click({
+        $T = $script:VulnDlg
+        $prev = @(Send-VulnSlaAlert (Get-VulnSettings) -WhatIf)
+        if (-not @($prev | Where-Object { $_ -isnot [string] })) { $T.StatusD.Text = "$(@($prev) -join ' ') (or no recipient: Settings > Reports and alerts)."; return }
+        $to = @($prev | Where-Object { $_ -isnot [string] } | ForEach-Object To)
+        if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show("Send the SLA alert to: $($to -join '; ')?", 'Tenable', 'YesNo', 'Question') -ne 'Yes') { return }
+        $T.Dlg.Cursor = 'WaitCursor'
+        try { $T.StatusD.Text = (@(Send-VulnSlaAlert (Get-VulnSettings)) -join '; ') } finally { $T.Dlg.Cursor = 'Default' }
+    })
+    $T.VSettings.Add_Click({ if (Show-VulnSettingsDialog $script:VulnDlg.Dlg) { & $script:VulnCompare; & $script:VulnFillA } })
+
     # ------------------------------------------------------------ start
     if ($script:Lists) {
         $T.Limit.Items.AddRange(@($script:Lists.Collections | Where-Object { $_ }))
@@ -843,6 +1221,7 @@ function Show-VulnerabilitiesDialog {
     if ($T.Vulns) { $T.File.Text = "$($T.Vulns.Count) reviewed vulnerability(ies) from earlier. Import a report to see all."; & $script:VulnFillA }
     & $script:VulnFillB
     & $script:VulnFillC $null
+    & $script:VulnFillScans; & $script:VulnShowD
     Set-Branding $dlg 'Vulnerabilities' -FooterOnly
     if ($script:DialogProbe) { & $script:DialogProbe $dlg 'tenable'; return }
     [void]$dlg.ShowDialog((Get-OwnerForm))

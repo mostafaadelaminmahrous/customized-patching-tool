@@ -458,6 +458,82 @@ $b2 = Get-AiSettings
 Check 'chain settings: saved and read back' ((@($b2.FreeAi) -join ',') -eq 'Groq,Ollama' -and $b2.PaidApi -eq '' -and $b2.WebEngine -eq 'SearXNG' -and $b2.SearxUrl -eq 'http://searx.local' -and $b2.CacheDays -eq 3)
 Remove-Item -LiteralPath $script:AiSettingsPath, $script:ClaudeSettingsPath -ErrorAction SilentlyContinue
 
+# 9e. Vulnerability management: scan history, rescan comparison, SLA, exceptions, owners, report, tickets, Tenable API.
+$script:VulnScansDir = Join-Path $tmp 'scans'; $script:VulnExceptionsPath = Join-Path $tmp 'vuln-exceptions.json'
+$script:VulnSettingsPath = Join-Path $tmp 'vuln-settings.json'; $script:VulnTicketsPath = Join-Path $tmp 'vuln-tickets.json'
+$script:ClaudeKeyPath = Join-Path $tmp 'claude-api.key'
+$src = @(Import-Csv -LiteralPath (Join-Path $data 'tenable-sample.csv'))
+$s1 = Join-Path $tmp 'scan1.csv'; $s2 = Join-Path $tmp 'scan2.csv'; $s3 = Join-Path $tmp 'scan3.csv'
+$src | Export-Csv -LiteralPath $s1 -NoTypeInformation -Encoding UTF8
+$new = $src | Where-Object { $_.'Plugin ID' -eq '63155' } | Select-Object -First 1 | ForEach-Object { $x = $_.PSObject.Copy(); $x.Host = '10.1.1.22'; $x }
+@($src | Where-Object { -not (($_.'Plugin ID' -eq '57608' -and $_.Host -eq '10.1.1.20') -or $_.'Plugin ID' -eq '166555') }) + @($new) | Export-Csv -LiteralPath $s2 -NoTypeInformation -Encoding UTF8
+@(Import-Csv -LiteralPath $s2) + @($src | Where-Object { $_.'Plugin ID' -eq '166555' }) | Export-Csv -LiteralPath $s3 -NoTypeInformation -Encoding UTF8
+$a1 = Add-VulnScan $s1 'first' (Get-Date).AddDays(-40)
+$a1b = Add-VulnScan $s1 'again' (Get-Date)
+$a2 = Add-VulnScan $s2 '' (Get-Date).AddDays(-10)
+$a3 = Add-VulnScan $s3 '' (Get-Date)
+Check 'scans: recorded per server, the same file only once' ($a1.HostLevel -and $a1.Vulns -ge 9 -and $a1b.Id -eq $a1.Id -and @(Get-VulnScanIndex).Count -eq 3) ($a1 | Out-String)
+$c = Compare-VulnScans $a1.Id $a2.Id
+$cs = @{}; foreach ($r in $c.Rows) { $cs["$($r.PluginId)|$($r.Host)"] = $r.Status }
+Check 'compare: fixed, still open and new per server' ($c.PerHost -and $cs['57608|10.1.1.20'] -eq 'Fixed' -and $cs['166555|10.1.1.21'] -eq 'Fixed' -and $cs['63155|10.1.1.22'] -eq 'New' -and $cs['104743|10.1.1.23'] -eq 'Still open' -and $c.Counts.Fixed -eq 2 -and $c.Counts.New -eq 1) ($c.Counts | Out-String)
+$c2 = Compare-VulnScans $a2.Id $a3.Id
+Check 'compare: back after a fix = Reopened' (@($c2.Rows | Where-Object { $_.PluginId -eq '166555' -and $_.Status -eq 'Reopened' }).Count -eq 1 -and $c2.Counts.Reopened -eq 1)
+$mt = Get-VulnMttr
+Check 'MTTR from the fixed findings (30 days)' ($mt -ge 29 -and $mt -le 31) "got $mt"
+$vs = Get-VulnSettings; $vs.Sla.Medium = 30; $vs.Owners = @([pscustomobject]@{ Team = 'SQL team'; Email = 'sql@example.com'; Match = 'SRV-SQL*;10.1.1.21' }); Save-VulnSettings $vs
+$vs = Get-VulnSettings
+Check 'settings: SLA days and owners saved' ($vs.Sla.Medium -eq 30 -and $vs.Sla.Critical -eq 15 -and @($vs.Owners).Count -eq 1)
+$d57 = Get-VulnDue '57608' 'Medium' $vs
+$d201 = Get-VulnDue '201234' 'Critical' $vs
+Check 'SLA: first seen 40 days ago = overdue for Medium (30) and Critical (15)' ($d57.State -eq 'Overdue' -and $d57.DaysLeft -eq -10 -and $d201.State -eq 'Overdue') "$($d57.Text) / $($d201.Text)"
+$e = $null; try { Add-VulnException '57608' 'SMB' 'reason' 'CISO' (Get-Date).AddDays(-1) | Out-Null } catch { $e = $_.Exception.Message }
+Check 'exception: expiry in the past refused' ($e -match 'future')
+$e = $null; try { Add-VulnException '57608' 'SMB' '' 'CISO' (Get-Date).AddDays(30) | Out-Null } catch { $e = $_.Exception.Message }
+Check 'exception: reason required' ($e -match 'reason')
+$ex1 = Add-VulnException '57608' 'SMB Signing not required' 'Legacy printers need SMB without signing' 'CISO' (Get-Date).AddDays(60)
+Check 'exception: no SLA while it is active' ((Get-VulnDue '57608' 'Medium' $vs).State -eq 'Exception' -and (Get-VulnExceptionState $ex1) -eq 'Active')
+Revoke-VulnException $ex1.Id
+Check 'exception: revoked = SLA again' ((Get-VulnDue '57608' 'Medium' $vs).State -eq 'Overdue' -and (Get-VulnExceptionState @(Get-VulnExceptions)[0]) -eq 'Revoked')
+Check 'owners: by server name and by IP' ((Get-VulnOwner 'srv-sql-01.contoso.local' '' $vs).Team -eq 'SQL team' -and (Get-VulnOwner '' '10.1.1.21' $vs).Team -eq 'SQL team' -and -not (Get-VulnOwner 'SRV-WEB-02' '10.1.1.23' $vs))
+$origNotify = ${function:Get-NotifySettings}
+function Get-NotifySettings { [pscustomobject]@{ SmtpServer = 'smtp.example.com'; SmtpPort = 25; From = 'tool@example.com'; To = 'secops@example.com'; UseSsl = $false; UseCredential = $false } }
+$al = @(Send-VulnSlaAlert $vs -WhatIf)
+$own = @($al | Where-Object { $_.To -eq 'sql@example.com' })[0]
+Check 'SLA alert: one mail for all, one for the SQL team with only its servers' ($al.Count -eq 2 -and $al[0].To -eq 'secops@example.com' -and $own -and $own.Html -match '10\.1\.1\.21' -and $own.Html -notmatch '10\.1\.1\.23') (($al | ForEach-Object { "$($_.To): $($_.Subject)" }) -join ' | ')
+$om = @(Send-VulnOwnerMails @(Import-VulnHostList $s3) $rep.Vulnerabilities $vs -WhatIf)
+Check 'owner mails: SQL team mail, the rest reported as without owner' (@($om | Where-Object { $_.To -eq 'sql@example.com' }).Count -eq 1 -and @($om | Where-Object { $_ -is [string] -and $_ -match 'without an owner' }).Count -eq 1) (($om | ForEach-Object { if ($_ -is [string]) { $_ } else { $_.To } }) -join ' | ')
+$rp = New-VulnReport (Join-Path $tmp 'report.html') $vs @{ '187901' = [pscustomobject]@{ Kev = $true } }
+$html = Get-Content -LiteralPath $rp.File -Raw
+Check 'report: KPIs, trend, top risks, exceptions; no IP addresses' ($html -match 'Top open risks' -and $html -match '<svg' -and $html -match 'Overdue \(SLA\)' -and $html -match 'Exceptions' -and $html -match 'Yes \(CISA KEV\)' -and $html -notmatch '10\.1\.1\.') "open $($rp.Open), overdue $($rp.Overdue)"
+$td = New-VulnTicketData $by['166555'] $fx['166555'] @(Import-VulnHostList $s3) (Get-VulnDue '166555' 'High' $vs)
+Check 'ticket: subject, High priority, servers and fix in the text' ($td.Subject -like 'Vulnerability 166555:*' -and $td.Priority -eq 'High' -and $td.Servers -eq 1 -and $td.Description -match 'EnableCertPaddingCheck') ($td | Out-String)
+$vs.Ticket.Url = 'https://sdp.example.local:8080'; $vs.Ticket.Group = 'Windows'; Save-VulnSettings $vs
+Save-VulnSecret 'sdp-key' 'TEST-KEY-123'
+function Invoke-RestMethod { param($Method, $Uri, $Headers, [switch]$UseBasicParsing, $ContentType, $Body) $script:SdpCall = @{ Uri = $Uri; Headers = $Headers; Body = $Body }; [pscustomobject]@{ response_status = [pscustomobject]@{ status = 'success' }; request = [pscustomobject]@{ id = '4711' } } }
+$tk = New-SdpTicket $td (Get-VulnSettings)
+Remove-Item function:Invoke-RestMethod
+$tb = [Uri]::UnescapeDataString(($script:SdpCall.Body -replace '^input_data=', '')) | ConvertFrom-Json
+Check 'ManageEngine: request sent with the API key, group and subject' ($tk.Id -eq '4711' -and $script:SdpCall.Uri -eq 'https://sdp.example.local:8080/api/v3/requests' -and $script:SdpCall.Headers.authtoken -eq 'TEST-KEY-123' -and $tb.request.group.name -eq 'Windows' -and $tb.request.subject -like 'Vulnerability 166555*') ($script:SdpCall | Out-String)
+Save-VulnTicket '166555' $tk.Id $tk.Url | Out-Null
+Check 'ticket number kept per vulnerability' ((Get-VulnTickets)['166555'].Id -eq '4711')
+Remove-VulnSecret 'sdp-key'
+$origApi = ${function:Invoke-TenableApi}
+function Invoke-TenableApi([string]$Method, [string]$Uri, $Body = $null, [int]$TimeoutSec = 120) {
+    if ($Uri -match '/vulns/export$') { $script:TioBody = $Body; return [pscustomobject]@{ export_uuid = 'u-1' } }
+    if ($Uri -match '/status$') { return [pscustomobject]@{ status = 'FINISHED'; chunks_available = @(1) } }
+    if ($Uri -match '/chunks/1$') { return @([pscustomobject]@{ severity = 'high'; port = [pscustomobject]@{ port = 445; protocol = 'tcp' }; asset = [pscustomobject]@{ ipv4 = '10.9.9.9'; fqdn = @('srv-x.contoso.local'); netbios_name = 'SRV-X' }
+        plugin = [pscustomobject]@{ id = 166555; name = 'WinVerifyTrust Signature Validation CVE-2013-3900 Mitigation (EnableCertPaddingCheck)'; cve = @('CVE-2013-3900'); cvss3_base_score = 7.4; synopsis = 's'; description = 'd'; solution = 'Set the value.'; see_also = @('https://msrc.microsoft.com/x') } }) }
+    throw "unexpected $Uri"
+}
+$script:TenableNoWait = $true
+$ti = Import-TenableFromApi (Join-Path $tmp 'tio.csv')
+$tr = Import-TenableReport $ti.File
+$th = @(Import-VulnHostList $ti.File)
+Check 'Tenable.io import: export, chunks, a CSV the window reads with hosts' ($ti.Findings -eq 1 -and $tr.Vulnerabilities[0].PluginId -eq '166555' -and $th[0].IP -eq '10.9.9.9' -and @($script:TioBody.filters.state) -contains 'OPEN') ($th | Out-String)
+Set-Item function:Invoke-TenableApi $origApi
+Check 'maintenance window text' ((Format-VulnMw ([pscustomobject]@{ Found = $true; Windows = @() })) -match 'No maintenance window' -and (Format-VulnMw ([pscustomobject]@{ Found = $true; Windows = @([pscustomobject]@{ Type = 1; Description = 'Occurs every Sunday 02:00'; Collection = 'MW Sun' }) })) -match 'Sunday' -and (Format-VulnMw ([pscustomobject]@{ Found = $false })) -match 'Not found')
+Set-Item function:Get-NotifySettings $origNotify
+
 # 10. The window.
 . (Join-Path $root 'PatchingCore.ps1'); . (Join-Path $root 'SccmCore.ps1')   # real functions again
 $script:VulnStatePath = Join-Path $tmp 'vulnerabilities.json'; $script:VulnRunsPath = Join-Path $tmp 'remediation.json'
@@ -522,6 +598,9 @@ try {
         $T.FStat.SelectedItem = 'All'; $T.FSev.SelectedItem = 'Critical'; [Windows.Forms.Application]::DoEvents()
         Check 'filter: severity Critical' (@($T.Lv.Items | Where-Object { $_.SubItems[2].Text -ne 'Critical' }).Count -eq 0 -and $T.Lv.Items.Count -ge 1)
         $T.FSev.SelectedItem = 'All'; [Windows.Forms.Application]::DoEvents()
+        $T.FStat.SelectedItem = 'Overdue (SLA)'; [Windows.Forms.Application]::DoEvents()
+        Check 'tab 1: SLA due column, Overdue filter' ($T.Lv.Columns.Count -eq 13 -and $T.Lv.Items.Count -ge 1 -and $T.Lv.Items[0].SubItems[12].Text -match 'late') "got $($T.Lv.Items.Count) / $(if ($T.Lv.Items.Count) { $T.Lv.Items[0].SubItems[12].Text })"
+        $T.FStat.SelectedItem = 'All'; [Windows.Forms.Application]::DoEvents()
         Check 'filter: Fix from lists the sources' ($T.FSrc.Items.Count -ge 3 -and @($T.FSrc.Items) -contains 'Built-in template') (@($T.FSrc.Items) -join ', ')
         $T.GroupFix.Checked = $true; [Windows.Forms.Application]::DoEvents()
         $sum = (@($T.Lv.Items | ForEach-Object { if ($_.Text -match '^(\d+) plugins$') { [int]$Matches[1] } else { 1 } }) | Measure-Object -Sum).Sum
@@ -586,6 +665,34 @@ try {
         $T.Tabs.SelectedIndex = 2; [Windows.Forms.Application]::DoEvents()
         Check 'dialog: before/after summary' ($T.Summary.Text -match '1 fixed, 1 failed, 1 waiting' -and $T.Promote.Enabled) $T.Summary.Text
         Save-Shot $dlg 'tenable-3-results.png'
+        # tab 4: the imports above were recorded as scans; compare, SLA, exception, settings
+        $T.Tabs.SelectedIndex = 3; [Windows.Forms.Application]::DoEvents()
+        Check 'tab 4: imports recorded as scans, newest compared' ($T.NewScan.Items.Count -ge 4 -and $T.Trk.Items.Count -gt 0 -and $T.TrackSum.Text -match '->') "$($T.NewScan.Items.Count) scans / $($T.TrackSum.Text)"
+        $T.OldScan.SelectedIndex = 0; $T.NewScan.SelectedIndex = 1; & $script:VulnCompare; [Windows.Forms.Application]::DoEvents()
+        $fx4 = @($T.Trk.Items | Where-Object { $_.SubItems[4].Text -eq 'Fixed' }).Count
+        $T.FTrack.SelectedItem = 'Overdue (SLA)'; [Windows.Forms.Application]::DoEvents()
+        Check 'tab 4: fixed rows and overdue filter' ($fx4 -eq 2 -and $T.Trk.Items.Count -ge 1 -and @($T.Trk.Items | Where-Object { $_.SubItems[7].Text -notmatch 'late' }).Count -eq 0) "fixed $fx4, overdue $($T.Trk.Items.Count)"
+        $sql = @($T.Trk.Items | Where-Object { $_.SubItems[3].Text -match '10\.1\.1\.21' })[0]
+        Check 'tab 4: owner team shown' ($sql -and $sql.SubItems[8].Text -eq 'SQL team')
+        $T.FTrack.SelectedItem = 'All'; [Windows.Forms.Application]::DoEvents()
+        $null = Add-VulnException '104743' 'TLS 1.0' 'Old SQL clients need TLS 1.0 until the upgrade' 'CISO' (Get-Date).AddDays(30); & $script:VulnCompare
+        $T.FTrack.SelectedItem = 'Accepted risk (exception)'; [Windows.Forms.Application]::DoEvents()
+        Check 'tab 4: exception listed, SLA stopped' ($T.Trk.Items.Count -ge 1 -and @($T.Trk.Items | Where-Object { $_.Text -ne '104743' -or $_.SubItems[9].Text -notmatch 'until' }).Count -eq 0) "got $($T.Trk.Items.Count)"
+        $T.Trk.Items[0].Selected = $true; [Windows.Forms.Application]::DoEvents()
+        Save-Shot $dlg 'tenable-4-track.png'
+        Check 'tab 4: revoke enabled for it' ($T.Revoke.Enabled -and $T.Except.Enabled -and $T.Ticket.Enabled)
+        $T.Revoke.PerformClick(); [Windows.Forms.Application]::DoEvents()
+        Check 'tab 4: revoked' (-not (Get-VulnActiveException '104743') -and $T.Trk.Items.Count -eq 0)
+        $T.FTrack.SelectedItem = 'All'
+        $cut4 = @(@($T.Except, $T.Revoke, $T.Ticket, $T.Rescan, $T.ExportD, $T.Report, $T.SlaNow, $T.VSettings) | Where-Object { $_.Right -gt $_.Parent.ClientSize.Width -or $_.PreferredSize.Width -gt $_.Width } | ForEach-Object Text)
+        Check 'tab 4: buttons show their whole text and fit' (-not $cut4) ($cut4 -join ', ')
+        $script:VulnSettingsHook = { param($W) $W.F.Add_Shown({ $w = $script:VulnSetDlg; $w.SlaHigh.Value = 20; [void]$w.Grid.Rows.Add('Web team', 'web@example.com', '10.1.1.23'); [Windows.Forms.Application]::DoEvents(); Save-Shot $w.F 'tenable-settings.png'; $w.Tabs.SelectedIndex = 3; [Windows.Forms.Application]::DoEvents(); Save-Shot $w.F 'tenable-settings-tickets.png'; $w.Save.PerformClick() }) }
+        $saved = Show-VulnSettingsDialog $dlg
+        $script:VulnSettingsHook = $null
+        $vs4 = Get-VulnSettings
+        Check 'settings dialog: SLA and owners saved' ($saved -and $vs4.Sla.High -eq 20 -and @($vs4.Owners).Count -eq 2 -and $vs4.Ticket.Url -eq 'https://sdp.example.local:8080') "$saved $($vs4.Sla.High) $(@($vs4.Owners).Count)"
+        $T.Tabs.SelectedIndex = 1; $g.Selected = $true; & $script:VulnShowHosts; [Windows.Forms.Application]::DoEvents()
+        Check 'tab 2: owner column filled' ($T.Hosts.Columns.Count -eq 7 -and @($T.Hosts.Items | Where-Object { $_.SubItems[5].Text -eq 'SQL team' }).Count -ge 1)
         $dlg.Close(); $dlg.Dispose()
     }
     Show-VulnerabilitiesDialog
