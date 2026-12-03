@@ -12,7 +12,7 @@
 # Every block that talks to SCCM runs through Invoke-Sccm, so it works with the SCCM console on this PC
 # or with PowerShell remoting to the server, exactly like publishing.
 
-$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback', 'VulnMwCheck')
+$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback', 'VulnMwCheck', 'RunScript', 'RunScriptStatus')
 $script:RolloutsPath = Join-Path $PSScriptRoot 'rollouts.json'
 
 # ---------------------------------------------------------------- device names
@@ -565,6 +565,17 @@ function Invoke-SccmExtra($Session, $Cfg, [string]$Action, $Spec) {
             $script:Sync.Result = $r
             $r
         }
+        'RunScript' {
+            $r = Invoke-RunScriptJob $Session $Spec
+            $script:Sync.Result = $r
+            [pscustomobject]@{ Product = $r.Publish.Name; Current = ''; Version = ''; Result = $(if ($r.Run) { 'Started' } elseif ($r.Publish.Approved) { 'Published' } else { 'Waiting for approval' }); File = ''; Reason = ''; Fix = ''; Detail = (@($r.Publish.Messages) -join '; '); Note = (@($r.Publish.Messages) -join '; ') }
+        }
+        'RunScriptStatus' {
+            Set-Status 'Reading the script results from SCCM'
+            $r = @(Invoke-Sccm $Session $script:SccmRunScriptStatusRemote @(,@{ OperationId = $Spec.OperationId }))
+            $script:Sync.Result = $r
+            Write-Log "Operation $($Spec.OperationId): $($r.Count) device result(s)" 'OK'
+        }
         'VulnMwCheck' {
             Set-Status "Reading the maintenance windows of $(@($Spec.Names).Count) server(s)"
             $r = @(Invoke-Sccm $Session $script:SccmMwRemote @(,@{ Names = @($Spec.Names) }))
@@ -598,3 +609,4 @@ function Invoke-RetireOld($Session, $Cfg, [string]$BaseName) {
 
 # Vulnerability remediation from Tenable reports (stage 1: fixes without hosts; stage 2: collections + deployment).
 . (Join-Path $PSScriptRoot 'TenableCore.ps1')
+. (Join-Path $PSScriptRoot 'ScriptsCore.ps1')

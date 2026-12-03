@@ -558,6 +558,8 @@ try {
     $script:VulnStatePath = Join-Path $tmp 'vulnerabilities.json'; $script:VulnRunsPath = Join-Path $tmp 'remediation.json'
     $script:ClaudeKeyPath = Join-Path $tmp 'claude-api.key'; $script:ClaudeSettingsPath = Join-Path $tmp 'claude-api.json'
     $script:VulnLibraryPath = Join-Path $tmp 'fix-library-gui'; $script:AiSettingsPath = Join-Path $tmp 'ai-settings.json'
+    $script:VulnScansDir = Join-Path $tmp 'scans'; $script:VulnExceptionsPath = Join-Path $tmp 'vuln-exceptions.json'
+    $script:VulnSettingsPath = Join-Path $tmp 'vuln-settings.json'; $script:VulnTicketsPath = Join-Path $tmp 'vuln-tickets.json'
     Remove-Item -LiteralPath $script:AiSettingsPath, $script:ClaudeSettingsPath -ErrorAction SilentlyContinue
     Check 'Vulnerabilities button is on the tab' ($btnVuln.Parent -eq $form -and $btnVuln.Text -eq 'Vulnerabilities (Tenable)...')
     $row = @($script:ExtraButtons | Sort-Object Left)

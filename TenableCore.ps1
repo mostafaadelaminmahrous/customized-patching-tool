@@ -556,6 +556,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
 
 # The text for Claude (browser, no API): vulnerability details only, never hosts or IPs.
 function New-VulnPrompt($Vuln, $Intel = $null) {
+    if ($Vuln.PSObject.Properties['Prompt'] -and $Vuln.Prompt) { return ([string]$Vuln.Prompt) + "`n" + (Format-VulnIntelForPrompt $Intel) }   # Run Scripts: describe a problem
     $desc = Remove-HostData ([string]$Vuln.Description); if ($desc.Length -gt 3000) { $desc = $desc.Substring(0, 3000) + ' ...' }
     @"
 You are helping a Windows server administrator fix a vulnerability found by Tenable Nessus on Windows servers managed with Microsoft SCCM.
@@ -884,7 +885,8 @@ function Invoke-VulnRollback($Session, $Cfg, $Spec) {
             $content = Join-Path (Join-Path $Cfg.Share 'VulnerabilityFixes') "$($it.PluginId)-rollback-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
             New-Item -ItemType Directory -Force -Path $content | Out-Null
             Set-Content -LiteralPath (Join-Path $content 'rollback.ps1') -Value $it.Rollback -Encoding UTF8
-            $detect = if (([string]$it.Detect).Trim()) { New-VulnSccmDetect $it.Detect 1 } else { "if (-not (Get-ChildItem (Join-Path `$env:ProgramData 'CustomizedPatchingToolollback') -Filter '*.json' -ErrorAction SilentlyContinue)) { 'Done' }" }
+            $detect = if (([string]$it.Detect).Trim()) { New-VulnSccmDetect $it.Detect 1 } else { "if (-not (Get-ChildItem (Join-Path `$env:ProgramData 'CustomizedPatchingTool
+ollback') -Filter '*.json' -ErrorAction SilentlyContinue)) { 'Done' }" }
             $app = @(Invoke-Sccm $Session $script:SccmVulnAppRemote @(,@{ AppName = $software; ContentFolder = $content; Detect = $detect; Reboot = [bool]$it.Reboot; DPGroup = $Cfg.DPGroup; Folder = 'Vulnerability fixes'; InstallScript = 'rollback.ps1' }))
             foreach ($l in $app) { Write-Log "Plugin $($it.PluginId): $l" 'OK' }
             $d = @{ App = $software; Collection = $r.Collection; Purpose = 'Required'; Available = (Get-Date); Deadline = (Get-Date); SuppressRestart = [bool]$Spec.SuppressRestart; UserNotification = $Spec.UserNotification }
@@ -1834,11 +1836,11 @@ function Compare-VulnScans([string]$OldId, [string]$NewId) {
     $o = @($idx | Where-Object Id -eq $OldId)[0]; $n = @($idx | Where-Object Id -eq $NewId)[0]
     if (-not $o -or -not $n) { throw 'Scan not found.' }
     $perHost = [bool]$o.HostLevel -and [bool]$n.HostLevel
-    $key = if ($perHost) { { "$($_.PluginId)|$($_.Host)" } } else { { "$($_.PluginId)|*" } }
-    $old = @{}; foreach ($r in @(Get-VulnScanRows $OldId)) { $old[(& $key)] = $r }
-    $new = @{}; foreach ($r in @(Get-VulnScanRows $NewId)) { $new[(& $key)] = $r }
+    $key = if ($perHost) { { param($x) "$($x.PluginId)|$($x.Host)" } } else { { param($x) "$($x.PluginId)|*" } }
+    $old = @{}; foreach ($r in @(Get-VulnScanRows $OldId)) { $old[(& $key $r)] = $r }
+    $new = @{}; foreach ($r in @(Get-VulnScanRows $NewId)) { $new[(& $key $r)] = $r }
     $before = New-Object System.Collections.Generic.HashSet[string]
-    foreach ($e in @($idx | Where-Object { (Get-InvariantDate $_.Date) -lt (Get-InvariantDate $o.Date) })) { foreach ($r in @(Get-VulnScanRows $e.Id)) { [void]$before.Add((& $key)) } }
+    foreach ($e in @($idx | Where-Object { (Get-InvariantDate $_.Date) -lt (Get-InvariantDate $o.Date) })) { foreach ($r in @(Get-VulnScanRows $e.Id)) { [void]$before.Add((& $key $r)) } }
     $first = Get-VulnFirstSeen
     $nd = Get-InvariantDate $n.Date
     $out = foreach ($k in @(@($old.Keys) + @($new.Keys) | Select-Object -Unique)) {
@@ -1858,10 +1860,10 @@ function Get-VulnMttr {
     $first = Get-VulnFirstSeen; $days = New-Object System.Collections.Generic.List[double]
     for ($i = 1; $i -lt $idx.Count; $i++) {
         if ([bool]$idx[$i - 1].HostLevel -ne [bool]$idx[$i].HostLevel) { continue }
-        $k = if ($idx[$i].HostLevel) { { "$($_.PluginId)|$($_.Host)" } } else { { "$($_.PluginId)|*" } }
-        $now = New-Object System.Collections.Generic.HashSet[string]; foreach ($r in @(Get-VulnScanRows $idx[$i].Id)) { [void]$now.Add((& $k)) }
+        $k = if ($idx[$i].HostLevel) { { param($x) "$($x.PluginId)|$($x.Host)" } } else { { param($x) "$($x.PluginId)|*" } }
+        $now = New-Object System.Collections.Generic.HashSet[string]; foreach ($r in @(Get-VulnScanRows $idx[$i].Id)) { [void]$now.Add((& $k $r)) }
         $when = Get-InvariantDate $idx[$i].Date
-        foreach ($r in @(Get-VulnScanRows $idx[$i - 1].Id)) { $key = & $k; if (-not $now.Contains($key) -and $first[$key]) { $days.Add([Math]::Max(0, ($when - $first[$key]).TotalDays)) } }
+        foreach ($r in @(Get-VulnScanRows $idx[$i - 1].Id)) { $key = & $k $r; if (-not $now.Contains($key) -and $first[$key]) { $days.Add([Math]::Max(0, ($when - $first[$key]).TotalDays)) } }
     }
     if (-not $days.Count) { return $null }
     [Math]::Round(($days | Measure-Object -Average).Average, 1)
