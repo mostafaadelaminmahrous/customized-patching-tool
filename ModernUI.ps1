@@ -955,6 +955,14 @@ function Save-ModernShot([string]$Name) {
             $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($sub, [int]$pt.X, [int]$pt.Y, $pw, $ph); $g.Dispose(); $sub.Dispose()
         }
     }
+    if ($El.PageHealth.Visibility -eq 'Visible' -and $El.HealthHost.Child) {
+        $pt = $El.HealthHost.TransformToAncestor($c).Transform((New-Object Windows.Point(0, 0)))
+        $pw = [int]$El.HealthHost.ActualWidth; $ph = [int]$El.HealthHost.ActualHeight
+        if ($pw -gt 0 -and $ph -gt 0) {
+            $sub = New-Object Drawing.Bitmap($pw, $ph); $El.HealthHost.Child.DrawToBitmap($sub, (New-Object Drawing.Rectangle(0, 0, $pw, $ph)))
+            $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($sub, [int]$pt.X, [int]$pt.Y, $pw, $ph); $g.Dispose(); $sub.Dispose()
+        }
+    }
     $p = Join-Path $Probe $Name; $bmp.Save($p, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $ms.Dispose()
     $p
 }

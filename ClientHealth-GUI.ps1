@@ -169,19 +169,21 @@ Add-Ch $chCol.Panel Label @{ Text = "Checks: ping, DNS, RPC 135, CcmExec service
 $chBtnRun = Add-Ch $chCol.Panel Button @{ Text = 'Check machines'; Location = "4,$($y + 196)"; Size = '292,34'; Font = $chBold }
 $chBtnStop = Add-Ch $chCol.Panel Button @{ Text = 'Stop'; Location = "4,$($y + 234)"; Size = '292,26'; Enabled = $false }
 
-$chLblSum = Add-Ch $hp Label @{ Text = 'Paste machines on the left, then click "Check machines".'; Location = '320,12'; Size = '640,22'; Anchor = $LR; Font = $chBold; ForeColor = $script:Grey }
+$chLblSum = Add-Ch $hp Label @{ Text = 'Paste machines on the left, then click "Check machines".'; Location = '320,12'; Size = '760,22'; Anchor = $LR; Font = $chBold; ForeColor = $script:Grey; AutoEllipsis = $true }
 $chChkProblems = Add-Ch $hp CheckBox @{ Text = 'Problems only'; Location = '1090,12'; AutoSize = $true; Anchor = [Windows.Forms.AnchorStyles]'Top, Right' }
 $chGrid = New-ChGrid $hp
-foreach ($c in @(@('Machine', 'Machine', 120), @('IP', 'IP', 95), @('Status', 'Status', 120), @('Version', 'Client version', 105), @('Site', 'Site', 45), @('Policy', 'Last policy', 110), @('HwInv', 'HW inventory', 110), @('Wmi', 'Client WMI', 75), @('Mp', 'MP reachable', 85), @('Disk', 'Disk C:', 90), @('Reboot', 'Reboot', 60), @('Fix', 'Suggested fix', 400))) {
+foreach ($c in @(@('Machine', 'Machine', 110), @('IP', 'IP', 88), @('Status', 'Status', 122), @('Fix', 'Suggested fix', 400), @('Version', 'Client version', 100), @('Site', 'Site', 42), @('Policy', 'Last policy', 95), @('HwInv', 'HW inventory', 95), @('Wmi', 'Client WMI', 72), @('Mp', 'MP reachable', 82), @('Disk', 'Disk C:', 90), @('Reboot', 'Reboot', 56))) {
     [void]$chGrid.Columns.Add((New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = $c[0]; HeaderText = $c[1]; Width = $c[2] }))
 }
-$chGrid.Columns['Fix'].AutoSizeMode = 'Fill'; $chGrid.Columns['Fix'].MinimumWidth = 200
-$chBtnStart = Add-Ch $hp Button @{ Text = 'Start CcmExec'; Location = '320,610'; Size = '110,30'; Anchor = $BL }
-$chBtnRepair = Add-Ch $hp Button @{ Text = 'Repair client'; Location = '434,610'; Size = '110,30'; Anchor = $BL }
-$chBtnPolicy = Add-Ch $hp Button @{ Text = 'Trigger policy + inventory'; Location = '548,610'; Size = '170,30'; Anchor = $BL }
-$chBtnCopy = Add-Ch $hp Button @{ Text = 'Copy problem names'; Location = '722,610'; Size = '140,30'; Anchor = $BL }
-$chBtnPorts = Add-Ch $hp Button @{ Text = 'Port check these...'; Location = '866,610'; Size = '130,30'; Anchor = $BL }
-$chBtnExport = Add-Ch $hp Button @{ Text = 'Export report...'; Location = '1090,610'; Size = '110,30'; Anchor = $BR }
+$chGrid.Columns['Fix'].MinimumWidth = 200
+# Action buttons in a row that wraps, so a narrow window never hides one.
+$chFlow = Add-Ch $hp FlowLayoutPanel @{ Location = '318,606'; Size = '886,40'; Anchor = $BLR; WrapContents = $false; AutoScroll = $true }
+$chBtnStart = Add-Ch $chFlow Button @{ Text = 'Start CcmExec'; Size = '108,30' }
+$chBtnRepair = Add-Ch $chFlow Button @{ Text = 'Repair client'; Size = '100,30' }
+$chBtnPolicy = Add-Ch $chFlow Button @{ Text = 'Trigger policy + inventory'; Size = '168,30' }
+$chBtnCopy = Add-Ch $chFlow Button @{ Text = 'Copy problem names'; Size = '136,30' }
+$chBtnPorts = Add-Ch $chFlow Button @{ Text = 'Port check these...'; Size = '128,30' }
+$chBtnExport = Add-Ch $chFlow Button @{ Text = 'Export report...'; Size = '112,30' }
 $chTip.SetToolTip($chBtnStart, 'Start the SMS Agent Host service (CcmExec) on the selected machines (sets it to Automatic if it was disabled).')
 $chTip.SetToolTip($chBtnRepair, 'Run the SCCM client repair (like ccmrepair.exe) on the selected machines. It takes 10-20 minutes.')
 $chTip.SetToolTip($chBtnPolicy, 'Machine policy retrieval, policy evaluation and hardware inventory on the selected machines.')
@@ -199,7 +201,7 @@ function Add-ChRow($Item) {
     $disk = if ($null -ne $r.DiskFreePercent) { "$($r.DiskFreeGB) GB ($($r.DiskFreePercent)%)" } else { '-' }
     $reb = if ($null -eq $r.RebootPending) { '-' } elseif ($r.RebootPending) { 'Yes' } else { 'No' }
     $st = $v.Status; if (@($v.Issues).Count -gt 1) { $st += " (+$(@($v.Issues).Count - 1))" }
-    $i = $chGrid.Rows.Add($r.Name, $r.IP, $st, $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }), $(if ($r.SiteCode) { $r.SiteCode } else { '-' }), (Format-ChDate $r.LastPolicy), (Format-ChDate $r.LastHwInventory), $wmi, $mp, $disk, $reb, (@($v.Issues | ForEach-Object Fix) -join '  |  '))
+    $i = $chGrid.Rows.Add($r.Name, $r.IP, $st, (@($v.Issues | ForEach-Object Fix) -join '  |  '), $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }), $(if ($r.SiteCode) { $r.SiteCode } else { '-' }), (Format-ChDate $r.LastPolicy), (Format-ChDate $r.LastHwInventory), $wmi, $mp, $disk, $reb)
     $row = $chGrid.Rows[$i]; $row.Tag = $Item
     Set-LevelStyle $row.Cells['Status'] $v.Level
     if ($wmi -eq 'Broken') { Set-LevelStyle $row.Cells['Wmi'] 'Bad' } elseif ($wmi -eq 'OK') { Set-LevelStyle $row.Cells['Wmi'] 'Ok' }
@@ -367,7 +369,7 @@ Add-Ch $ptCol.Panel Label @{ Text = 'Timeout (ms):'; Location = "2,$($y + 278)";
 $ptNumTimeout = Add-Ch $ptCol.Panel NumericUpDown @{ Location = "100,$($y + 274)"; Size = '80,23'; Minimum = 500; Maximum = 10000; Increment = 500; Value = [Math]::Max(500, [Math]::Min(10000, [int]$script:ChState.TimeoutMs)) }
 $ptBtnRun = Add-Ch $ptCol.Panel Button @{ Text = 'Check ports'; Location = "4,$($y + 306)"; Size = '292,34'; Font = $chBold }
 
-$ptLblSum = Add-Ch $pp Label @{ Text = 'Paste clients on the left, then click "Check ports". Closed ports turn red.'; Location = '320,12'; Size = '640,22'; Anchor = $LR; Font = $chBold; ForeColor = $script:Grey }
+$ptLblSum = Add-Ch $pp Label @{ Text = 'Paste clients on the left, then click "Check ports". Closed ports turn red.'; Location = '320,12'; Size = '760,22'; Anchor = $LR; Font = $chBold; ForeColor = $script:Grey; AutoEllipsis = $true }
 $ptChkClosed = Add-Ch $pp CheckBox @{ Text = 'Closed only'; Location = '1100,12'; AutoSize = $true; Anchor = [Windows.Forms.AnchorStyles]'Top, Right' }
 $ptGrid = New-ChGrid $pp
 $ptGrid.Height = 420
@@ -405,7 +407,7 @@ function Show-PtRows {
     }
     $bad = @($script:PtRows | Where-Object { (Get-PortScanVerdict $_ $script:PtPorts).Level -eq 'Bad' }).Count
     $off = @($script:PtRows | Where-Object { (Get-PortScanVerdict $_ $script:PtPorts).Level -in 'Offline', 'Unknown' }).Count
-    $ptLblSum.Text = "$(@($script:PtRows).Count) client(s):  $bad with closed ports,  $(@($script:PtRows).Count - $bad - $off) all open,  $off offline or not found$(if (@($script:PtRows).Count) { '   (tested from ' + @($script:PtRows)[0].From + ')' })"
+    $ptLblSum.Text = "$(@($script:PtRows).Count) client(s):  $bad with closed ports,  $(@($script:PtRows).Count - $bad - $off) all open,  $off offline or not found$(if (@($script:PtRows).Count) { '   (from ' + @($script:PtRows)[0].From + ')' })"
     $ptLblSum.ForeColor = if ($bad) { $script:Red } elseif ($off) { $script:Amber } else { $script:Green }
     $ptTxtTicket.Text = (New-PortTicketText $script:PtRows $script:PtPorts) -replace "`r?`n", "`r`n"
     $ptBtnCopy.Enabled = $ptBtnExport.Enabled = [bool]@($script:PtRows).Count

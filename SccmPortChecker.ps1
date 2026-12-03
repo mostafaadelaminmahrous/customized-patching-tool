@@ -306,7 +306,8 @@ Add-C $head Label @{ Text = 'SCCM Port Checker'; Location = '14,7'; AutoSize = $
 Add-C $head Label @{ Text = "$(if ($brand.Company) { $brand.Company + '  |  ' })Checks the ports this client needs to reach the SCCM servers"; Location = '16,31'; AutoSize = $true; ForeColor = $fore } | Out-Null
 $foot = Add-C $form Panel @{ Dock = 'Bottom'; Height = 24; BackColor = [Drawing.Color]::FromArgb(45, 45, 48) }
 Add-C $foot Label @{ Text = 'Developed by Mostafa Adel Amin'; Dock = 'Fill'; TextAlign = 'MiddleCenter'; ForeColor = [Drawing.Color]::White; Font = New-Object Drawing.Font('Segoe UI', 8.5, [Drawing.FontStyle]::Bold) } | Out-Null
-$body = Add-C $form Panel @{ Dock = 'Fill' }
+# Fixed design size (1044 x 605) so anchors are measured right; it fills the window at the end.
+$body = Add-C $form Panel @{ Location = '0,52'; Size = '1044,605' }
 $body.BringToFront()
 
 Add-C $body Label @{ Text = 'SCCM servers to check (name or IP, one per line: management point, distribution point, update point...)'; Location = '14,12'; AutoSize = $true; Font = $bold } | Out-Null
@@ -325,19 +326,19 @@ $lblInfo = Add-C $body Label @{ Text = "This client: $($local.Name)   IP: $($loc
 $btnRun = Add-C $body Button @{ Text = 'Check ports'; Location = '892,150'; Size = '140,32'; Anchor = $R; BackColor = $accent; ForeColor = $fore; FlatStyle = 'Flat'; Font = $bold }
 $lblSum = Add-C $body Label @{ Text = 'Enter the servers and click "Check ports". Red = closed: needs a firewall rule.'; Location = '16,180'; Size = '860,22'; Anchor = $LR; Font = $bold; ForeColor = [Drawing.Color]::Gray }
 
-$grid = Add-C $body DataGridView @{ Location = '16,206'; Size = '1016,374'; Anchor = $ALL; ReadOnly = $true; AllowUserToAddRows = $false; AllowUserToDeleteRows = $false; RowHeadersVisible = $false; SelectionMode = 'FullRowSelect'; BackgroundColor = [Drawing.Color]::White; BorderStyle = 'FixedSingle'; AutoSizeRowsMode = 'None'; ColumnHeadersHeightSizeMode = 'AutoSize' }
-foreach ($c in @(@('Server', 'Server', 150), @('IP', 'IP', 105), @('Port', 'Port', 80), @('Status', 'Status', 70), @('Role', 'To role', 230), @('Purpose', 'What SCCM uses it for', 330), @('Detail', 'Detail', 250))) {
+$grid = Add-C $body DataGridView @{ Location = '16,206'; Size = '1016,340'; Anchor = $ALL; ReadOnly = $true; AllowUserToAddRows = $false; AllowUserToDeleteRows = $false; RowHeadersVisible = $false; SelectionMode = 'FullRowSelect'; BackgroundColor = [Drawing.Color]::White; BorderStyle = 'FixedSingle'; AutoSizeRowsMode = 'None'; ColumnHeadersHeightSizeMode = 'AutoSize' }
+foreach ($c in @(@('Server', 'Server', 140), @('IP', 'IP', 100), @('Port', 'Port', 78), @('Status', 'Status', 70), @('Role', 'To role', 210), @('Purpose', 'What SCCM uses it for', 330), @('Detail', 'Detail', 220))) {
     $col = New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = $c[0]; HeaderText = $c[1]; Width = $c[2] }
     [void]$grid.Columns.Add($col)
 }
 $grid.Columns['Purpose'].AutoSizeMode = 'Fill'
 $grid.DefaultCellStyle.SelectionBackColor = [Drawing.Color]::FromArgb(230, 236, 243); $grid.DefaultCellStyle.SelectionForeColor = [Drawing.Color]::Black
 
-$chkClosedOnly = Add-C $body CheckBox @{ Text = 'Show closed only'; Location = '16,590'; AutoSize = $true; Anchor = $BL }
-$btnCopy = Add-C $body Button @{ Text = 'Copy ticket text'; Location = '150,586'; Size = '130,30'; Anchor = $BL; Enabled = $false }
-$btnHtml = Add-C $body Button @{ Text = 'Save report'; Location = '286,586'; Size = '110,30'; Anchor = $BL; Enabled = $false }
-$btnOpen = Add-C $body Button @{ Text = 'Open report'; Location = '402,586'; Size = '110,30'; Anchor = $BL; Enabled = $false }
-$lblSaved = Add-C $body Label @{ Text = 'UDP ports (PXE, Wake on LAN, multicast) cannot be tested with a connection test.'; Location = '524,593'; Size = '508,20'; Anchor = [Windows.Forms.AnchorStyles]'Bottom, Left, Right'; ForeColor = [Drawing.Color]::Gray; AutoEllipsis = $true }
+$chkClosedOnly = Add-C $body CheckBox @{ Text = 'Show closed only'; Location = '16,562'; AutoSize = $true; Anchor = $BL }
+$btnCopy = Add-C $body Button @{ Text = 'Copy ticket text'; Location = '150,558'; Size = '130,30'; Anchor = $BL; Enabled = $false }
+$btnHtml = Add-C $body Button @{ Text = 'Save report'; Location = '286,558'; Size = '110,30'; Anchor = $BL; Enabled = $false }
+$btnOpen = Add-C $body Button @{ Text = 'Open report'; Location = '402,558'; Size = '110,30'; Anchor = $BL; Enabled = $false }
+$lblSaved = Add-C $body Label @{ Text = 'UDP ports (PXE, Wake on LAN, multicast) cannot be tested with a connection test.'; Location = '524,565'; Size = '508,20'; Anchor = [Windows.Forms.AnchorStyles]'Bottom, Left, Right'; ForeColor = [Drawing.Color]::Gray; AutoEllipsis = $true }
 
 $script:Rows = @(); $script:Saved = $null
 function Update-Count { $n = @(ConvertTo-ServerList $txt.Text).Count; $lblCount.Text = "$n server(s)" }
@@ -407,6 +408,8 @@ $btnHtml.Add_Click({
     $lblSaved.Text = "Report saved: $($script:Saved.Html)"
 })
 $btnOpen.Add_Click({ if ($script:Saved) { Start-Process $script:Saved.Html } })
+$body.Dock = 'Fill'
+$form.Add_Shown({ $txt.SelectionLength = 0; $txt.SelectionStart = $txt.TextLength })
 $form.AcceptButton = $null
 Update-Count
 if ($env:SPT_TEST -eq 'portchecker') {
