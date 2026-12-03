@@ -540,6 +540,9 @@ $script:VulnStatePath = Join-Path $tmp 'vulnerabilities.json'; $script:VulnRunsP
 Remove-Item -LiteralPath $script:VulnStatePath -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
+# An error in a click or selection handler must fail the test, not open the WinForms error box (that hangs the run).
+try { [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException) } catch { }
+[System.Windows.Forms.Application]::add_ThreadException({ param($s, $e) Check "no error in the window ($($e.Exception.Message))" $false ($e.Exception.ToString()) })
 $host1 = New-Object Windows.Forms.Form -Property @{ Size = New-Object Drawing.Size(1100, 900); StartPosition = 'Manual'; Location = New-Object Drawing.Point(-3000, 0); ShowInTaskbar = $false }
 $tabs = New-Object Windows.Forms.TabControl -Property @{ Dock = 'Fill' }
 $page = New-Object Windows.Forms.TabPage -Property @{ Text = 'SCCM' }
