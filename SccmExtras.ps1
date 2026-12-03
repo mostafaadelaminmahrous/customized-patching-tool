@@ -12,7 +12,7 @@
 # Every block that talks to SCCM runs through Invoke-Sccm, so it works with the SCCM console on this PC
 # or with PowerShell remoting to the server, exactly like publishing.
 
-$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote')
+$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback')
 $script:RolloutsPath = Join-Path $PSScriptRoot 'rollouts.json'
 
 # ---------------------------------------------------------------- device names
@@ -562,6 +562,11 @@ function Invoke-SccmExtra($Session, $Cfg, [string]$Action, $Spec) {
         }
         'VulnPromote' {
             $r = @(Invoke-VulnPromote $Session $Cfg @($Spec.Ids))
+            $script:Sync.Result = $r
+            $r
+        }
+        'VulnRollback' {
+            $r = @(Invoke-VulnRollback $Session $Cfg $Spec)
             $script:Sync.Result = $r
             $r
         }

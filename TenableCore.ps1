@@ -99,7 +99,42 @@ function Set-RegValue([string]$Key, [string]$Name, $Value, [string]$Kind = 'DWor
     try { $k.SetValue($Name, $Value, [Microsoft.Win32.RegistryValueKind]$Kind) } finally { $k.Close() }
 }
 '@
-function New-SchannelTemplate([string]$Title, [string[]]$Protocols, [string[]]$Ciphers) {
+# Fix and rollback scripts: the fix keeps the values it changes (only the first time) in
+# %ProgramData%\CustomizedPatchingTool\rollback\<id>.json; the rollback script puts them back.
+$script:RegBackupHelper = @'
+function Remove-RegValue([string]$Key, [string]$Name) {
+    $k = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64').CreateSubKey($Key)
+    try { $k.DeleteValue($Name, $false) } finally { $k.Close() }
+}
+function Get-RegBackupFile([string]$Id) { Join-Path $env:ProgramData "CustomizedPatchingTool\rollback\$Id.json" }
+function Save-RegBackup([string]$Id, $Items) {
+    $f = Get-RegBackupFile $Id
+    if (Test-Path -LiteralPath $f) { return }
+    New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+    $rows = @(foreach ($i in $Items) { [pscustomobject]@{ Key = $i[0]; Name = $i[1]; Kind = $i[3]; Value = (Get-RegValue $i[0] $i[1]) } })
+    ConvertTo-Json -InputObject $rows -Depth 4 | Set-Content -LiteralPath $f -Encoding UTF8
+}
+function Restore-RegBackup([string]$Id) {
+    $f = Get-RegBackupFile $Id
+    if (-not (Test-Path -LiteralPath $f)) { return $false }
+    foreach ($b in (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json)) {
+        if ($null -eq $b.Value) { Remove-RegValue $b.Key $b.Name; continue }
+        $v = switch ([string]$b.Kind) { 'DWord' { [int]$b.Value } 'QWord' { [long]$b.Value } 'MultiString' { [string[]]@($b.Value) } default { [string]$b.Value } }
+        Set-RegValue $b.Key $b.Name $v $b.Kind
+    }
+    Remove-Item -LiteralPath $f -Force
+    $true
+}
+'@
+# The rollback script of a registry fix: restores the values saved by the fix on that server.
+function New-RegRollback([string]$Id, [string]$Title, [bool]$Reboot) {
+    $script:RegHelper + "`n" + $script:RegBackupHelper + "`n" + @"
+if (Restore-RegBackup '$Id') { '$($Title -replace "'", "''"): the previous settings are back.$(if ($Reboot) { ' A restart is needed before it takes effect.' })'; exit $(if ($Reboot) { 3010 } else { 0 }) }
+'Nothing to roll back: the fix saved no backup on this server (it was not run here, or it was rolled back already).'; exit 0
+"@
+}
+function New-SchannelTemplate([string]$Title, [string[]]$Protocols, [string[]]$Ciphers, [string]$Id = '') {
+    if (-not $Id) { $Id = 'schannel-' + (($Title -replace '[^\w]+', '-').Trim('-').ToLower()) }
     $pList = ($Protocols | ForEach-Object { "'$_'" }) -join ', '
     $cList = ($Ciphers | ForEach-Object { "'$_'" }) -join ', '
     $detect = $script:RegHelper + @"
@@ -110,8 +145,12 @@ foreach (`$c in @($cList)) { if (`$c) { `$v = Get-RegValue "SYSTEM\CurrentContro
 if (`$bad) { "AFFECTED: `$(`$bad -join ', ')"; exit 1 }
 'NOT AFFECTED'; exit 0
 "@
-    $fix = $script:RegHelper + @"
+    $fix = $script:RegHelper + "`n" + $script:RegBackupHelper + @"
 
+`$items = New-Object System.Collections.ArrayList
+foreach (`$p in @($pList)) { if (`$p) { foreach (`$side in 'Server', 'Client') { foreach (`$n in 'Enabled', 'DisabledByDefault') { [void]`$items.Add(@("SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\`$p\`$side", `$n, 0, 'DWord')) } } } }
+foreach (`$c in @($cList)) { if (`$c) { [void]`$items.Add(@("SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Ciphers\`$c", 'Enabled', 0, 'DWord')) } }
+Save-RegBackup '$Id' `$items
 foreach (`$p in @($pList)) { if (`$p) { foreach (`$side in 'Server', 'Client') {
     Set-RegValue "SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\`$p\`$side" 'Enabled' 0
     Set-RegValue "SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\`$p\`$side" 'DisabledByDefault' 1 } } }
@@ -119,7 +158,7 @@ foreach (`$c in @($cList)) { if (`$c) { Set-RegValue "SYSTEM\CurrentControlSet\C
 '$($Title): done. A restart is needed before it takes effect.'
 exit 3010
 "@
-    @{ Detect = $detect; Fix = $fix; Reboot = $true }
+    @{ Detect = $detect; Fix = $fix; Reboot = $true; Rollback = (New-RegRollback $Id $Title $true) }
 }
 # Each template: Match (regex on plugin name), optional Ids (plugin IDs), Type, Action, Detect, Fix, Reboot, Note.
 $script:VulnTemplates = @(
@@ -131,8 +170,10 @@ $v = Get-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'R
 if ($v -ne 1) { "AFFECTED: RequireSecuritySignature = $v"; exit 1 }
 'NOT AFFECTED: RequireSecuritySignature = 1'; exit 0
 '@
-       Fix = $script:RegHelper + @'
+       Rollback = (New-RegRollback 'smb-signing' 'SMB signing' $false)
+       Fix = $script:RegHelper + "`n" + $script:RegBackupHelper + @'
 
+Save-RegBackup 'smb-signing' @(@('SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', 'RequireSecuritySignature', 1, 'DWord'), @('SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', 'EnableSecuritySignature', 1, 'DWord'))
 Set-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'RequireSecuritySignature' 1
 Set-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'EnableSecuritySignature' 1
 'SMB signing required: done (applies to new SMB sessions).'
@@ -147,8 +188,25 @@ try { $v = (Get-SmbServerConfiguration -ErrorAction Stop).EnableSMB1Protocol } c
 if ($v) { 'AFFECTED: SMBv1 server enabled'; exit 1 }
 'NOT AFFECTED: SMBv1 server disabled'; exit 0
 '@
-       Fix = $script:RegHelper + @'
+       Rollback = $script:RegHelper + "`n" + $script:RegBackupHelper + @'
 
+$bf = Get-RegBackupFile 'smbv1'
+if (-not (Test-Path -LiteralPath $bf)) { 'Nothing to roll back: the fix saved no backup on this server.'; exit 0 }
+$b = Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json
+if ($b.Smb1) { try { Set-SmbServerConfiguration -EnableSMB1Protocol $true -Force -ErrorAction Stop } catch { } }
+if ($null -eq $b.Reg) { Remove-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1' } else { Set-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1' ([int]$b.Reg) }
+Remove-Item -LiteralPath $bf -Force
+'SMBv1 server setting is back as before. A restart is needed before it takes effect.'
+exit 3010
+'@
+       Fix = $script:RegHelper + "`n" + $script:RegBackupHelper + @'
+
+$bf = Get-RegBackupFile 'smbv1'
+if (-not (Test-Path -LiteralPath $bf)) {
+    $on = $null; try { $on = [bool](Get-SmbServerConfiguration -ErrorAction Stop).EnableSMB1Protocol } catch { }
+    New-Item -ItemType Directory -Force -Path (Split-Path $bf) | Out-Null
+    ConvertTo-Json -InputObject @{ Smb1 = $on; Reg = (Get-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1') } | Set-Content -LiteralPath $bf -Encoding UTF8
+}
 try { Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force -ErrorAction Stop } catch { }
 Set-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1' 0
 'SMBv1 server turned off. A restart is needed before it takes effect.'
@@ -163,8 +221,10 @@ $b = Get-RegValue 'SOFTWARE\Wow6432Node\Microsoft\Cryptography\Wintrust\Config' 
 if ("$a" -ne '1' -or "$b" -ne '1') { "AFFECTED: EnableCertPaddingCheck = '$a' / '$b'"; exit 1 }
 'NOT AFFECTED'; exit 0
 '@
-       Fix = $script:RegHelper + @'
+       Rollback = (New-RegRollback 'wintrust' 'EnableCertPaddingCheck' $true)
+       Fix = $script:RegHelper + "`n" + $script:RegBackupHelper + @'
 
+Save-RegBackup 'wintrust' @(@('SOFTWARE\Microsoft\Cryptography\Wintrust\Config', 'EnableCertPaddingCheck', '1', 'String'), @('SOFTWARE\Wow6432Node\Microsoft\Cryptography\Wintrust\Config', 'EnableCertPaddingCheck', '1', 'String'))
 Set-RegValue 'SOFTWARE\Microsoft\Cryptography\Wintrust\Config' 'EnableCertPaddingCheck' '1' 'String'
 Set-RegValue 'SOFTWARE\Wow6432Node\Microsoft\Cryptography\Wintrust\Config' 'EnableCertPaddingCheck' '1' 'String'
 'EnableCertPaddingCheck set. A restart is needed before it takes effect.'
@@ -180,12 +240,28 @@ $bad = foreach ($s in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' -E
 if ($bad) { "AFFECTED: $(@($bad) -join ', ')"; exit 1 }
 'NOT AFFECTED'; exit 0
 '@
+       Rollback = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\unquoted-path.json'
+if (-not (Test-Path -LiteralPath $bf)) { 'Nothing to roll back: the fix saved no backup on this server.'; exit 0 }
+foreach ($b in (Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json)) {
+    $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$($b.Service)"
+    if (Test-Path -LiteralPath $k) { Set-ItemProperty -LiteralPath $k -Name ImagePath -Value $b.ImagePath; "Restored $($b.Service)" }
+}
+Remove-Item -LiteralPath $bf -Force
+'Service paths are back as before.'; exit 0
+'@
        Fix = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\unquoted-path.json'
+$old = New-Object System.Collections.ArrayList
+if (Test-Path -LiteralPath $bf) { foreach ($b in (Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json)) { [void]$old.Add($b) } }
 $n = 0
 foreach ($s in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction SilentlyContinue) {
     $p = (Get-ItemProperty -LiteralPath $s.PSPath -Name ImagePath -ErrorAction SilentlyContinue).ImagePath
     if ($p -and $p -notmatch '^\s*"' -and $p -match '^\s*(?<exe>[^"]*?\.exe)(?<rest>.*)$' -and $Matches.exe -match ' ' -and $Matches.exe -notmatch '^\s*(\\\?\?\\|\\SystemRoot|%)') {
         $new = '"' + $Matches.exe.Trim() + '"' + $Matches.rest
+        if (-not @($old | Where-Object { $_.Service -eq $s.PSChildName })) { [void]$old.Add([pscustomobject]@{ Service = $s.PSChildName; ImagePath = $p }) }
+        New-Item -ItemType Directory -Force -Path (Split-Path $bf) | Out-Null
+        ConvertTo-Json -InputObject @($old) -Depth 3 | Set-Content -LiteralPath $bf -Encoding UTF8
         Set-ItemProperty -LiteralPath $s.PSPath -Name ImagePath -Value $new
         "Fixed $($s.PSChildName): $new"; $n++
     }
@@ -196,21 +272,23 @@ exit 0
 )
 $t = New-SchannelTemplate 'TLS 1.0/1.1 off' @('TLS 1.0', 'TLS 1.1') @()
 $script:VulnTemplates += @{ Key = 'tls-legacy'; Ids = @('104743', '157288', '121010'); Match = 'TLS Version 1\.[01]'; Type = 'Disable protocol'; Action = 'Turn off TLS 1.0 and TLS 1.1 (SCHANNEL)'
-    Reboot = $true; Note = 'Old clients and apps that only speak TLS 1.0/1.1 (old SQL clients, old .NET apps) stop connecting. Test on the pilot first.'; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = 'Old clients and apps that only speak TLS 1.0/1.1 (old SQL clients, old .NET apps) stop connecting. Test on the pilot first.'; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 $t = New-SchannelTemplate 'SSL 2.0/3.0 off' @('SSL 2.0', 'SSL 3.0') @()
 $script:VulnTemplates += @{ Key = 'ssl-legacy'; Ids = @('20007', '78479'); Match = 'SSL Version 2 and 3|SSLv3|POODLE'; Type = 'Disable protocol'; Action = 'Turn off SSL 2.0 and SSL 3.0 (SCHANNEL)'
-    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 $t = New-SchannelTemplate 'Triple DES off' @() @('Triple DES 168')
 $script:VulnTemplates += @{ Key = 'sweet32'; Ids = @('42873'); Match = 'SWEET32|Medium Strength Cipher'; Type = 'Config hardening'; Action = 'Turn off the Triple DES cipher (SWEET32)'
-    Reboot = $true; Note = 'Very old clients (Windows XP / Server 2003) may no longer connect.'; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = 'Very old clients (Windows XP / Server 2003) may no longer connect.'; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 $t = New-SchannelTemplate 'RC4 off' @() @('RC4 128/128', 'RC4 64/128', 'RC4 56/128', 'RC4 40/128')
 $script:VulnTemplates += @{ Key = 'rc4'; Ids = @('65821'); Match = '\bRC4\b'; Type = 'Config hardening'; Action = 'Turn off the RC4 ciphers'
-    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 
 # More templates (registry settings): each setting is @(Key under HKLM, Name, Value, Kind).
 # $Guard: optional code that ends the detection early (for example "not a domain controller").
 # $After: optional code run after the settings are written (for example restarting one service).
-function New-RegTemplate([string]$Title, $Settings, [bool]$Reboot, [string]$Guard = '', [string]$After = '') {
+function New-RegTemplate([string]$Title, $Settings, [bool]$Reboot, [string]$Guard = '', [string]$After = '', [string]$Id = '') {
+    if (-not $Id) { $Id = 'reg-' + (($Title -replace '[^\w]+', '-').Trim('-').ToLower()) }
+    if ($Id.Length -gt 60) { $Id = $Id.Substring(0, 60) }
     $want = '$want = New-Object System.Collections.ArrayList' + "`n" + (@(foreach ($s in $Settings) {
         $v = if ($s[2] -is [string]) { "'" + ($s[2] -replace "'", "''") + "'" } else { [string]$s[2] }
         "[void]`$want.Add(@('$($s[0])', '$($s[1])', $v, '$(if ($s.Count -gt 3) { $s[3] } else { 'DWord' })'))"
@@ -220,9 +298,9 @@ $bad = foreach ($w in $want) { $v = Get-RegValue $w[0] $w[1]; if ("$v" -ne "$($w
 if ($bad) { "AFFECTED: $(@($bad) -join '; ')"; exit 1 }
 'NOT AFFECTED: all settings are in place'; exit 0
 '@
-    $fix = $script:RegHelper + "`n" + $want + "`n" + 'foreach ($w in $want) { Set-RegValue $w[0] $w[1] $w[2] $w[3] }' + "`n" + $(if ($After) { "$After`n" }) +
+    $fix = $script:RegHelper + "`n" + $script:RegBackupHelper + "`n" + $want + "`n" + "Save-RegBackup '$Id' `$want`n" + 'foreach ($w in $want) { Set-RegValue $w[0] $w[1] $w[2] $w[3] }' + "`n" + $(if ($After) { "$After`n" }) +
         "'$($Title -replace "'", "''"): done.$(if ($Reboot) { ' A restart is needed before it takes effect.' })'`nexit $(if ($Reboot) { 3010 } else { 0 })`n"
-    @{ Detect = $detect; Fix = $fix; Reboot = $Reboot }
+    @{ Detect = $detect; Fix = $fix; Reboot = $Reboot; Rollback = (New-RegRollback $Id $Title $Reboot) }
 }
 $lsa = 'SYSTEM\CurrentControlSet\Control\Lsa'
 $rdp = 'SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
@@ -279,12 +357,12 @@ foreach ($d in @(
        Note = 'Domain controllers only. Applications that use simple LDAP binds without TLS stop working: check event 2889 on the DCs first.'; Guard = $dcGuard
        Set = @(@('SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LDAPServerIntegrity', 2), @('SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LdapEnforceChannelBinding', 1)) }
 )) {
-    $t = New-RegTemplate $d.Action $d.Set $d.Reboot ([string]$d.Guard) ([string]$d.After)
-    $script:VulnTemplates += @{ Key = $d.Key; Ids = $d.Ids; Match = $d.Match; Type = $d.Type; Action = $d.Action; Reboot = $d.Reboot; Note = $d.Note; Detect = $t.Detect; Fix = $t.Fix }
+    $t = New-RegTemplate $d.Action $d.Set $d.Reboot ([string]$d.Guard) ([string]$d.After) $d.Key
+    $script:VulnTemplates += @{ Key = $d.Key; Ids = $d.Ids; Match = $d.Match; Type = $d.Type; Action = $d.Action; Reboot = $d.Reboot; Note = $d.Note; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 }
 $t = New-SchannelTemplate 'Weak ciphers off' @() @('NULL', 'DES 56/56', 'RC2 40/128', 'RC2 56/128', 'RC2 128/128')
 $script:VulnTemplates += @{ Key = 'weak-ciphers'; Ids = @('26928'); Match = 'NULL Cipher|Weak Cipher Suites|EXPORT Cipher|Low Strength Cipher|Anonymous Cipher'; Type = 'Config hardening'; Action = 'Turn off the NULL, DES and RC2 ciphers (SCHANNEL)'
-    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 $script:VulnTemplates += @{ Key = 'powershell-v2'; Ids = @(); Match = 'PowerShell (2\.0|v2|Version 2)'; Type = 'Config hardening'; Action = 'Remove Windows PowerShell 2.0'; Reboot = $true
     Note = 'Old scripts that start powershell.exe -Version 2 stop working (rare).'
     Detect = @'
@@ -292,7 +370,22 @@ $on = @(foreach ($n in 'MicrosoftWindowsPowerShellV2Root', 'MicrosoftWindowsPowe
 if ($on) { "AFFECTED: $($on -join ', ') enabled"; exit 1 }
 'NOT AFFECTED: PowerShell 2.0 is not installed'; exit 0
 '@
+    Rollback = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\powershell-v2.json'
+if (-not (Test-Path -LiteralPath $bf)) { 'Nothing to roll back: the fix saved no backup on this server.'; exit 0 }
+foreach ($n in (Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json)) {
+    try { Enable-WindowsOptionalFeature -Online -FeatureName $n -NoRestart -ErrorAction Stop | Out-Null; "$n turned back on." } catch { "$($n): $($_.Exception.Message)" }
+}
+Remove-Item -LiteralPath $bf -Force
+'PowerShell 2.0 is back. A restart may be needed.'; exit 3010
+'@
     Fix = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\powershell-v2.json'
+if (-not (Test-Path -LiteralPath $bf)) {
+    $on = @(foreach ($n in 'MicrosoftWindowsPowerShellV2Root', 'MicrosoftWindowsPowerShellV2') { try { $f = Get-WindowsOptionalFeature -Online -FeatureName $n -ErrorAction Stop; if ($f.State -eq 'Enabled') { $n } } catch { } })
+    New-Item -ItemType Directory -Force -Path (Split-Path $bf) | Out-Null
+    ConvertTo-Json -InputObject @($on) | Set-Content -LiteralPath $bf -Encoding UTF8
+}
 foreach ($n in 'MicrosoftWindowsPowerShellV2', 'MicrosoftWindowsPowerShellV2Root') {
     try { $f = Get-WindowsOptionalFeature -Online -FeatureName $n -ErrorAction Stop; if ($f.State -eq 'Enabled') { Disable-WindowsOptionalFeature -Online -FeatureName $n -NoRestart -ErrorAction Stop | Out-Null; "$n turned off." } } catch { "$($n): $($_.Exception.Message)" }
 }
@@ -308,7 +401,24 @@ $bad = foreach ($i in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Net
 if ($bad) { "AFFECTED: NetBIOS on for $(@($bad).Count) adapter(s)"; exit 1 }
 'NOT AFFECTED: NetBIOS over TCP/IP is off'; exit 0
 '@
+    Rollback = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\netbios.json'
+if (-not (Test-Path -LiteralPath $bf)) { 'Nothing to roll back: the fix saved no backup on this server.'; exit 0 }
+foreach ($b in (Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json)) {
+    $k = "HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\$($b.Name)"
+    if (-not (Test-Path -LiteralPath $k)) { continue }
+    if ($null -eq $b.Value) { Remove-ItemProperty -LiteralPath $k -Name NetbiosOptions -ErrorAction SilentlyContinue } else { Set-ItemProperty -LiteralPath $k -Name NetbiosOptions -Value ([int]$b.Value) -Type DWord }
+}
+Remove-Item -LiteralPath $bf -Force
+'NetBIOS settings are back as before. A restart makes sure it applies everywhere.'; exit 3010
+'@
     Fix = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\netbios.json'
+if (-not (Test-Path -LiteralPath $bf)) {
+    $rows = @(foreach ($i in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction SilentlyContinue) { [pscustomobject]@{ Name = $i.PSChildName; Value = (Get-ItemProperty -LiteralPath $i.PSPath -Name NetbiosOptions -ErrorAction SilentlyContinue).NetbiosOptions } })
+    New-Item -ItemType Directory -Force -Path (Split-Path $bf) | Out-Null
+    ConvertTo-Json -InputObject $rows | Set-Content -LiteralPath $bf -Encoding UTF8
+}
 $n = 0
 foreach ($i in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction SilentlyContinue) {
     Set-ItemProperty -LiteralPath $i.PSPath -Name NetbiosOptions -Value 2 -Type DWord; $n++
@@ -348,6 +458,23 @@ if (`$have) { "NOT AFFECTED: `$(`$have.HotFixID -join ', ') installed"; exit 0 }
 "@
 }
 
+# Rollback of a Windows update fix: uninstalls the KBs that are installed (wusa, no restart).
+function New-KbRollback([string[]]$Kbs) {
+    $list = ($Kbs | ForEach-Object { "'$_'" }) -join ', '
+    @"
+# Uninstalls these updates if they are installed. A cumulative update can often not be removed
+# (wusa then reports an error): roll back with a restore point or backup in that case.
+`$rc = 0
+foreach (`$kb in @($list)) {
+    if (-not (Get-HotFix -Id "KB`$kb" -ErrorAction SilentlyContinue)) { "KB`$kb is not installed"; continue }
+    `$p = Start-Process wusa.exe -ArgumentList "/uninstall /kb:`$kb /quiet /norestart" -Wait -PassThru
+    "KB`$kb uninstall: exit `$(`$p.ExitCode)"
+    if (`$p.ExitCode -eq 3010) { `$rc = 3010 } elseif (`$p.ExitCode -ne 0 -and `$rc -eq 0) { `$rc = 1 }
+}
+exit `$rc
+"@
+}
+
 # Finds the fix for one vulnerability without any API. $Products: the tool's products (Key, AppName, Pattern, Version)
 # and $SccmApps: application names in SCCM (to deliver an upgrade). Returns a fix object.
 function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
@@ -355,7 +482,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
     $sources = New-Object System.Collections.Generic.List[object]
     $src = { param($ok, $name, $detail) $sources.Add([pscustomobject]@{ Ok = [bool]$ok; Source = $name; Detail = $detail }) }
     if ($Vuln.Solution) { & $src $true 'Tenable Solution field' (($Vuln.Solution -split "`n")[0].Trim()) }
-    $fix = [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Manual'; Action = ''; Detect = ''; Fix = ''; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
+    $fix = [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Manual'; Action = ''; Detect = ''; Fix = ''; Rollback = ''; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
         Reboot = $false; Note = ''; Confidence = 'Needs review'; Source = 'Built-in'; Sources = $sources }
 
     # 0. Your own fix library (fix-library folder): saved or imported fixes win over the built-in ones.
@@ -363,7 +490,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
     $lib = @($own | Where-Object { @($_.Ids) -contains [string]$Vuln.PluginId })[0]
     if (-not $lib) { $lib = @($own | Where-Object { $_.Match -and $Vuln.Name -match $_.Match })[0] }
     if ($lib) {
-        $fix.Type = [string]$lib.Type; $fix.Action = [string]$lib.Action; $fix.Detect = [string]$lib.Detect; $fix.Fix = [string]$lib.Fix; $fix.Kbs = @($lib.Kbs | Where-Object { $_ })
+        $fix.Type = [string]$lib.Type; $fix.Action = [string]$lib.Action; $fix.Detect = [string]$lib.Detect; $fix.Fix = [string]$lib.Fix; $fix.Rollback = [string]$lib.Rollback; $fix.Kbs = @($lib.Kbs | Where-Object { $_ })
         $fix.Reboot = [bool]$lib.Reboot; $fix.Note = [string]$lib.Note; $fix.Confidence = 'High'; $fix.Source = 'Your fix library'
         & $src $true "Your fix library: $($lib.Key)" "$($lib.Action)$(if ($lib.SavedBy) { " (saved by $($lib.SavedBy) $($lib.Saved))" })"
         return $fix
@@ -372,7 +499,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
     $tpl = @($script:VulnTemplates | Where-Object { $_.Ids -contains [string]$Vuln.PluginId })[0]
     if (-not $tpl) { $tpl = @($script:VulnTemplates | Where-Object { $Vuln.Name -match $_.Match })[0] }
     if ($tpl) {
-        $fix.Type = $tpl.Type; $fix.Action = $tpl.Action; $fix.Detect = $tpl.Detect; $fix.Fix = $tpl.Fix; $fix.Reboot = $tpl.Reboot; $fix.Note = $tpl.Note
+        $fix.Type = $tpl.Type; $fix.Action = $tpl.Action; $fix.Detect = $tpl.Detect; $fix.Fix = $tpl.Fix; $fix.Rollback = [string]$tpl.Rollback; $fix.Reboot = $tpl.Reboot; $fix.Note = $tpl.Note
         $fix.Confidence = 'High'
         & $src $true "Fix template: $($tpl.Key)" $tpl.Action
         return $fix
@@ -384,7 +511,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
     $kbs = @($kbs | Select-Object -Unique)
     if ($kbs) {
         $fix.Type = 'Windows update'; $fix.Kbs = $kbs; $fix.Action = "Install $(($kbs | ForEach-Object { "KB$_" }) -join ', ') (software update group in SCCM)"
-        $fix.Detect = New-KbDetect $kbs; $fix.Reboot = $true; $fix.Confidence = 'High'
+        $fix.Detect = New-KbDetect $kbs; $fix.Rollback = New-KbRollback $kbs; $fix.Reboot = $true; $fix.Confidence = 'High'
         $fix.Note = 'SCCM picks the update from its catalog by KB number; the software update point must have synchronized this product.'
         & $src $true 'KB numbers in the report' (($kbs | ForEach-Object { "KB$_" }) -join ', ')
         return $fix
@@ -443,25 +570,28 @@ Tenable solution: $(Remove-HostData ([string]$Vuln.Solution))
 See also: $(Remove-HostData ([string]$Vuln.SeeAlso))
 $(Format-VulnIntelForPrompt $Intel)
 
-Check the vendor's official guidance online, then give me exactly two Windows PowerShell 5.1 scripts that run as SYSTEM without any user interaction:
+Check the vendor's official guidance online, then give me exactly three Windows PowerShell 5.1 scripts that run as SYSTEM without any user interaction:
 
 1. A detection script in a code block marked ``````detect``````: it prints one line and exits 1 when this server is affected, or prints one line and exits 0 when it is not.
-2. A fix script in a code block marked ``````fix``````: it applies the vendor's fix, is safe to run twice, prints what it did, and exits 0 (or 3010 when a restart is needed). Do not restart the server.
+2. A fix script in a code block marked ``````fix``````: it applies the vendor's fix, is safe to run twice, prints what it did, and exits 0 (or 3010 when a restart is needed). Do not restart the server. Before changing anything, it saves the old values (only the first time) to a JSON file under %ProgramData%\CustomizedPatchingTool\rollback\.
+3. A rollback script in a code block marked ``````rollback``````: it reads that JSON file and puts the old values back, exits 0 (or 3010), and prints 'Nothing to roll back' when the file is missing.
 
-After the two blocks, list in a few lines: the source you used, what could break, and whether a restart is needed.
+After the three blocks, list in a few lines: the source you used, what could break, and whether a restart is needed.
 "@ -replace '``````', '```'
 }
 # Reads the detect/fix code blocks from Claude's answer (pasted back).
 function Read-VulnScriptsFromText([string]$Text) {
-    $r = @{ Detect = ''; Fix = '' }
+    $r = @{ Detect = ''; Fix = ''; Rollback = '' }
     foreach ($m in [regex]::Matches($Text, '```(?<tag>[\w\-]*)\s*\r?\n(?<code>[\s\S]*?)```')) {
         $tag = $m.Groups['tag'].Value.ToLower(); $code = $m.Groups['code'].Value.TrimEnd()
         if ($tag -match 'detect' -and -not $r.Detect) { $r.Detect = $code }
+        elseif ($tag -match 'rollback|undo|revert' -and -not $r.Rollback) { $r.Rollback = $code }
         elseif ($tag -match 'fix|remed' -and -not $r.Fix) { $r.Fix = $code }
     }
     if (-not $r.Detect -and -not $r.Fix) {
         $blocks = @([regex]::Matches($Text, '```[\w\-]*\s*\r?\n([\s\S]*?)```') | ForEach-Object { $_.Groups[1].Value.TrimEnd() })
         if ($blocks.Count -ge 2) { $r.Detect = $blocks[0]; $r.Fix = $blocks[1] }
+        if ($blocks.Count -ge 3) { $r.Rollback = $blocks[2] }
     }
     $r
 }
@@ -598,13 +728,14 @@ function Resolve-VulnHosts($HostRows, $Devices) {
 # Creates (or reuses) the application that runs an approved fix script. Detection = the vulnerability's
 # detection script turned around: "installed" = not affected, so SCCM reports success only when the fix worked.
 $script:SccmVulnAppRemote = {
-    param($S)   # AppName, ContentFolder, Detect, Reboot, DPGroup, Folder
+    param($S)   # AppName, ContentFolder, Detect, Reboot, DPGroup, Folder, optional InstallScript (default fix.ps1)
     $ErrorActionPreference = 'Stop'
     $out = New-Object System.Collections.Generic.List[string]
+    $script = if ($S.InstallScript) { $S.InstallScript } else { 'fix.ps1' }
     if (Get-CMApplication -Name $S.AppName -Fast) { $out.Add("Application '$($S.AppName)' already exists, reused"); return $out }
     New-CMApplication -Name $S.AppName -Publisher 'Customized Patching Tool' -SoftwareVersion (Get-Date -Format 'yyyy.MM.dd') -Description "Vulnerability fix created by Customized Patching Tool on $(Get-Date -Format 'yyyy-MM-dd')" -AutoInstall $true | Out-Null
     $p = @{ ApplicationName = $S.AppName; DeploymentTypeName = "$($S.AppName) - script"; ContentLocation = $S.ContentFolder
-            InstallCommand = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File fix.ps1'; InstallationBehaviorType = 'InstallForSystem'
+            InstallCommand = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script"; InstallationBehaviorType = 'InstallForSystem'
             LogonRequirementType = 'WhetherOrNotUserLoggedOn'; UserInteractionMode = 'Hidden'; MaximumRuntimeMins = 30; EstimatedRuntimeMins = 5
             RebootBehavior = $(if ($S.Reboot) { 'BasedOnExitCode' } else { 'NoAction' }); ScriptLanguage = 'PowerShell'; ScriptText = $S.Detect; Force = $true }
     Add-CMScriptDeploymentType @p | Out-Null
@@ -682,18 +813,9 @@ function Invoke-VulnRemediation($Session, $Cfg, $Spec) {
                     New-Item -ItemType Directory -Force -Path $content | Out-Null
                     Set-Content -LiteralPath (Join-Path $content 'fix.ps1') -Value $it.Fix.Fix -Encoding UTF8
                     Set-Content -LiteralPath (Join-Path $content 'detect.ps1') -Value $it.Fix.Detect -Encoding UTF8
-                    # SCCM script detection: "installed" when the script writes something and exits 0 = not affected.
-                    $detect = @"
-`$ErrorActionPreference = 'SilentlyContinue'
-`$f = Join-Path `$env:TEMP ('cpt-detect-' + [guid]::NewGuid().ToString('n') + '.ps1')
-Set-Content -LiteralPath `$f -Encoding UTF8 -Value @'
-$($it.Fix.Detect -replace "(?m)^'@", " '@")
-'@
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File `$f | Out-Null
-`$code = `$LASTEXITCODE
-Remove-Item -LiteralPath `$f -Force
-if (`$code -eq 0) { 'Not affected' }
-"@
+                    if ($it.Fix.Rollback) { Set-Content -LiteralPath (Join-Path $content 'rollback.ps1') -Value $it.Fix.Rollback -Encoding UTF8 }
+                    # SCCM script detection: "installed" when the detection script exits 0 = not affected.
+                    $detect = New-VulnSccmDetect $it.Fix.Detect 0
                     $app = @(Invoke-Sccm $Session $script:SccmVulnAppRemote @(,@{ AppName = $software; ContentFolder = $content; Detect = $detect; Reboot = [bool]$it.Fix.Reboot; DPGroup = $Cfg.DPGroup; Folder = 'Vulnerability fixes' }))
                     foreach ($l in $app) { Write-Log "Plugin $($it.PluginId): $l" 'OK' }
                     $d = @{ App = $software; Collection = $colName; Purpose = $Spec.Purpose; Available = $Spec.Available; Deadline = $Spec.Deadline; SuppressRestart = [bool]$Spec.SuppressRestart; UserNotification = $Spec.UserNotification }
@@ -714,6 +836,67 @@ if (`$code -eq 0) { 'Not affected' }
         }
     }
     $results
+}
+# SCCM script detection made from a vulnerability's detection script. $When = the exit code that means "installed":
+# 0 for a fix (not affected any more), 1 for a rollback (affected again = the old settings are back).
+function New-VulnSccmDetect([string]$Detect, [int]$When = 0) {
+    @"
+`$ErrorActionPreference = 'SilentlyContinue'
+`$f = Join-Path `$env:TEMP ('cpt-detect-' + [guid]::NewGuid().ToString('n') + '.ps1')
+Set-Content -LiteralPath `$f -Encoding UTF8 -Value @'
+$($Detect -replace "(?m)^'@", " '@")
+'@
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File `$f | Out-Null
+`$code = `$LASTEXITCODE
+Remove-Item -LiteralPath `$f -Force
+if (`$code -eq $When) { 'Done' }
+"@
+}
+# Removes the deployment of the fix from the vulnerability's collection (so SCCM does not apply it again).
+$script:SccmVulnUndeployRemote = {
+    param($S)   # Collection, Software
+    $ErrorActionPreference = 'Stop'
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($d in @(Get-CMDeployment -CollectionName $S.Collection | Where-Object { $_.SoftwareName -eq $S.Software })) {
+        try {
+            if ([int]$d.FeatureType -eq 1) { Remove-CMApplicationDeployment -Name $S.Software -CollectionName $S.Collection -Force }
+            else { try { Remove-CMSoftwareUpdateDeployment -DeploymentId $d.DeploymentID -Force } catch { Remove-CMUpdateGroupDeployment -DeploymentId $d.DeploymentID -Force } }
+            $out.Add("Deployment of '$($S.Software)' removed from '$($S.Collection)'")
+        } catch { $out.Add("Could not remove the deployment of '$($S.Software)': $($_.Exception.Message)") }
+    }
+    if (-not $out.Count) { $out.Add("No deployment of '$($S.Software)' on '$($S.Collection)'") }
+    $out
+}
+# Rolls back fixes that were deployed: the fix deployment is removed, then a 'VULN-<id> rollback' application
+# (the fix's rollback script) is deployed to the same collection. $Spec.Items: RunId, PluginId, Rollback, Detect, Reboot.
+function Invoke-VulnRollback($Session, $Cfg, $Spec) {
+    $runs = @(Read-VulnRuns)
+    foreach ($it in @($Spec.Items)) {
+        Assert-NotCancelled
+        $r = @($runs | Where-Object { $_.Id -eq $it.RunId })[0]
+        $label = "$($it.PluginId) rollback"
+        try {
+            if (-not $r) { throw 'This remediation run is no longer in the list.' }
+            if (-not ([string]$it.Rollback).Trim()) { throw 'This fix has no rollback script.' }
+            Set-Status "Plugin $($it.PluginId): rolling back on '$($r.Collection)'"
+            foreach ($l in @(Invoke-Sccm $Session $script:SccmVulnUndeployRemote @(,@{ Collection = $r.Collection; Software = $r.Software }))) { Write-Log "Plugin $($it.PluginId): $l" 'OK' }
+            $software = "VULN-$($it.PluginId) rollback"
+            $content = Join-Path (Join-Path $Cfg.Share 'VulnerabilityFixes') "$($it.PluginId)-rollback-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+            New-Item -ItemType Directory -Force -Path $content | Out-Null
+            Set-Content -LiteralPath (Join-Path $content 'rollback.ps1') -Value $it.Rollback -Encoding UTF8
+            $detect = if (([string]$it.Detect).Trim()) { New-VulnSccmDetect $it.Detect 1 } else { "if (-not (Get-ChildItem (Join-Path `$env:ProgramData 'CustomizedPatchingToolollback') -Filter '*.json' -ErrorAction SilentlyContinue)) { 'Done' }" }
+            $app = @(Invoke-Sccm $Session $script:SccmVulnAppRemote @(,@{ AppName = $software; ContentFolder = $content; Detect = $detect; Reboot = [bool]$it.Reboot; DPGroup = $Cfg.DPGroup; Folder = 'Vulnerability fixes'; InstallScript = 'rollback.ps1' }))
+            foreach ($l in $app) { Write-Log "Plugin $($it.PluginId): $l" 'OK' }
+            $d = @{ App = $software; Collection = $r.Collection; Purpose = 'Required'; Available = (Get-Date); Deadline = (Get-Date); SuppressRestart = [bool]$Spec.SuppressRestart; UserNotification = $Spec.UserNotification }
+            Write-Log "Plugin $($it.PluginId): $(@(Invoke-Sccm $Session $script:SccmDeployRemote @(,$d)) -join '; ')" 'OK'
+            $r.Status = 'Rolled back'
+            Write-VulnRuns $runs
+            [pscustomobject]@{ Product = $label; Current = ''; Version = $r.Collection; Result = 'Rolled back'; File = $software; Reason = ''; Fix = ''; Detail = "$software -> $($r.Collection)"; Note = "$software -> $($r.Collection)" }
+        } catch {
+            Write-Log "Plugin $($it.PluginId): $($_.Exception.Message)" 'ERROR'
+            New-FailResult $label $_
+        }
+    }
 }
 # After the pilot: the servers still waiting join the vulnerability's collection (same deployment).
 function Invoke-VulnPromote($Session, $Cfg, [string[]]$Ids) {
@@ -853,7 +1036,7 @@ function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-o
     [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Claude (API)'; Detail = "$served, $inTok input + $outTok output tokens$(if ($WebSearch) { ', with web search' })" })
     foreach ($u in @($urls | Select-Object -First 6)) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Source'; Detail = $u }) }
     if ($notes.Length -gt 1200) { $notes = $notes.Substring(0, 1200) + ' ...' }
-    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = 'Run the fix script from Claude (application in SCCM)'; Detect = $p.Detect; Fix = $p.Fix; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
+    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = 'Run the fix script from Claude (application in SCCM)'; Detect = $p.Detect; Fix = $p.Fix; Rollback = [string]$p.Rollback; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
         Reboot = ($p.Fix -match 'exit\s+3010'); Note = ($notes -replace '\s+', ' '); Confidence = 'Needs review'; Source = 'Claude (API)'; Sources = @($sources) }
 }
 
@@ -877,7 +1060,7 @@ function ConvertTo-VulnLibraryEntry($Fix, $Vuln) {
     $id = [string]$(if ($Vuln) { $Vuln.PluginId } else { $Fix.PluginId })
     $name = if ($Vuln) { [string]$Vuln.Name } else { '' }
     [pscustomobject][ordered]@{ Key = "plugin-$id"; Ids = @($id); Match = ''; Name = $name; Type = [string]$Fix.Type; Action = [string]$Fix.Action
-        Detect = [string]$Fix.Detect; Fix = [string]$Fix.Fix; Kbs = @($Fix.Kbs | Where-Object { $_ }); Reboot = [bool]$Fix.Reboot; Note = [string]$Fix.Note
+        Detect = [string]$Fix.Detect; Fix = [string]$Fix.Fix; Rollback = [string]$Fix.Rollback; Kbs = @($Fix.Kbs | Where-Object { $_ }); Reboot = [bool]$Fix.Reboot; Note = [string]$Fix.Note
         Origin = [string]$Fix.Source; SavedBy = "$env:USERDOMAIN\$env:USERNAME"; Saved = (Get-Date).ToString('yyyy-MM-dd HH:mm') }
 }
 # Saves one fix (normally an approved one) to the library. App upgrades are not saved: they depend on what is in SCCM.
@@ -886,7 +1069,7 @@ function Save-VulnLibraryEntry($Fix, $Vuln) {
     if ($Fix.Type -eq 'Windows update') { if (-not @($Fix.Kbs).Count) { throw 'This fix has no KB number.' } }
     elseif (-not ([string]$Fix.Detect).Trim() -or -not ([string]$Fix.Fix).Trim()) { throw 'Only a fix with both a detection script and a fix script can be saved.' }
     $e = ConvertTo-VulnLibraryEntry $Fix $Vuln
-    foreach ($s in @($e.Detect, $e.Fix)) { if ($s) { $p = @(Test-VulnScript $s); if ($p) { throw "Not saved: $($p -join ' ')" } } }
+    foreach ($s in @($e.Detect, $e.Fix, $e.Rollback)) { if ($s) { $p = @(Test-VulnScript $s); if ($p) { throw "Not saved: $($p -join ' ')" } } }
     New-Item -ItemType Directory -Force -Path $script:VulnLibraryPath | Out-Null
     $file = Join-Path $script:VulnLibraryPath ("$($e.Key).json")
     $e | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
@@ -1201,7 +1384,7 @@ function ConvertTo-AiFix($Vuln, [string]$Text, $Urls, [string]$Source, [string]$
     foreach ($u in @($links | Select-Object -First 6)) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Source'; Detail = $u }) }
     if ($notes.Length -gt 1200) { $notes = $notes.Substring(0, 1200) + ' ...' }
     $who = $Source -replace ' \(API\)$', ''
-    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = "Run the fix script from $who (application in SCCM)"; Detect = $p.Detect; Fix = $p.Fix; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
+    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = "Run the fix script from $who (application in SCCM)"; Detect = $p.Detect; Fix = $p.Fix; Rollback = [string]$p.Rollback; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
         Reboot = ($p.Fix -match 'exit\s+3010'); Note = ($notes -replace '\s+', ' '); Confidence = 'Needs review'; Source = $Source; Sources = @($sources) }
 }
 # Quick key check: a tiny request to the provider.

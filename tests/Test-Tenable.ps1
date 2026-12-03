@@ -39,7 +39,7 @@ $script:VulnRunsPath = Join-Path $tmp 'remediation.json'
 $script:VulnLibraryPath = Join-Path $tmp 'fix-library'; $script:AiSettingsPath = Join-Path $tmp 'ai-settings.json'
 $script:ClaudeKeyPath = Join-Path $tmp 'claude-api.key'; $script:ClaudeSettingsPath = Join-Path $tmp 'claude-api.json'
 Check 'TenableCore loaded by SccmExtras' ([bool](Get-Command Import-TenableReport -ErrorAction SilentlyContinue))
-Check 'Vuln actions are SCCM actions' (@('VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote' | Where-Object { $script:SccmExtraActions -notcontains $_ }).Count -eq 0)
+Check 'Vuln actions are SCCM actions' (@('VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback' | Where-Object { $script:SccmExtraActions -notcontains $_ }).Count -eq 0)
 
 # 3. Stage 1: the report, without hosts.
 $rep = Import-TenableReport (Join-Path $data 'tenable-sample.csv')
@@ -152,7 +152,8 @@ try {
 }
 
 # 5. Templates for real, in a registry sandbox: detect = affected, fix, detect = not affected.
-$sandbox = { param([string]$s) $s.Replace("OpenBaseKey('LocalMachine', 'Registry64').OpenSubKey(`$Key)", "OpenBaseKey('CurrentUser', 'Registry64').OpenSubKey('SOFTWARE\CPT-Test\' + `$Key)").Replace("OpenBaseKey('LocalMachine', 'Registry64').CreateSubKey(`$Key)", "OpenBaseKey('CurrentUser', 'Registry64').CreateSubKey('SOFTWARE\CPT-Test\' + `$Key)") }
+$sandbox = { param([string]$s) $s.Replace("OpenBaseKey('LocalMachine', 'Registry64').OpenSubKey(`$Key)", "OpenBaseKey('CurrentUser', 'Registry64').OpenSubKey('SOFTWARE\CPT-Test\' + `$Key)").Replace("OpenBaseKey('LocalMachine', 'Registry64').CreateSubKey(`$Key)", "OpenBaseKey('CurrentUser', 'Registry64').CreateSubKey('SOFTWARE\CPT-Test\' + `$Key)").Replace('$env:ProgramData', "'$rbRoot'") }
+$rbRoot = Join-Path $tmp 'programdata'
 try {
     foreach ($k in 'smb-signing', 'wintrust', 'tls-legacy', 'ssl-legacy', 'sweet32', 'rc4', 'llmnr', 'wdigest', 'ntlmv1', 'null-session', 'spectre', 'printnightmare', 'rdp-nla', 'rdp-encryption', 'dh-weak', 'dotnet-tls', 'autorun', 'smbghost', 'weak-ciphers') {
         $t = @($script:VulnTemplates | Where-Object Key -eq $k)[0]
@@ -161,7 +162,12 @@ try {
         $a = Invoke-Ps $d; $b = Invoke-Ps $f; $c = Invoke-Ps $d
         Check "template $k round trip: affected -> fix -> not affected" ($a.Code -eq 1 -and $b.Code -in 0, 3010 -and $c.Code -eq 0) "detect $($a.Code) ($($a.Out)); fix $($b.Code) ($($b.Out)); detect $($c.Code) ($($c.Out))"
         Check "template $k fix is safe to run twice" ((Invoke-Ps $f).Code -in 0, 3010)
+        $r = & $sandbox ([string]$t.Rollback)
+        if (-not $r) { Check "template $k has a rollback script" $false; continue }
+        $g = Invoke-Ps $r; $h = Invoke-Ps $d; $i = Invoke-Ps $r
+        Check "template $k rollback: old settings back (affected again), second run has nothing to do" ($g.Code -in 0, 3010 -and $g.Out -match 'back' -and $h.Code -eq 1 -and $i.Code -eq 0 -and $i.Out -match 'Nothing to roll back') "rollback $($g.Code) ($($g.Out)); detect $($h.Code); again $($i.Code) ($($i.Out))"
     }
+    Check 'rollback backups stayed in the test folder' (-not (Test-Path (Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\smb-signing.json')))
 } finally { Remove-Item -LiteralPath 'HKCU:\SOFTWARE\CPT-Test' -Recurse -Force -ErrorAction SilentlyContinue }
 Check 'sandbox key removed' (-not (Test-Path 'HKCU:\SOFTWARE\CPT-Test'))
 
@@ -187,6 +193,8 @@ Check 'accepts a normal script' (@(Test-VulnScript "`$v = 1`nif (`$v) { 'ok'; ex
 $answer = "Here you go.`n`n``````detect`n`$x = 1`nexit 1`n```````n`n``````fix`nSet-ItemProperty -Path HKLM:\X -Name Y -Value 1`nexit 0`n```````nSource: vendor."
 $p = Read-VulnScriptsFromText $answer
 Check 'reads the detect and fix blocks from an answer' ($p.Detect -match 'exit 1' -and $p.Fix -match 'Set-ItemProperty')
+$p3 = Read-VulnScriptsFromText ("x`n" + '```detect' + "`nexit 1`n" + '```' + "`n" + '```fix' + "`nSet-X`n" + '```' + "`n" + '```rollback' + "`nUndo-X`n" + '```')
+Check 'reads the rollback block too' ($p3.Rollback -eq 'Undo-X' -and $p3.Fix -eq 'Set-X')
 $prompt = New-VulnPrompt $by['57608']
 Check 'prompt has no IP or host name' ($prompt -notmatch '10\.1\.1\.' -and $prompt -notmatch 'contoso\.local' -and $prompt -match 'SMB Signing') ($prompt.Substring(0, [Math]::Min(300, $prompt.Length)))
 
@@ -247,7 +255,7 @@ $inner = ($fx['57608'].Detect) -replace "(?m)^'@", " '@"
 Check 'run: wrapper holds the detection script' ($appCall.Args.Detect.Contains($inner))
 $wrapAff = (Invoke-Ps ($appCall.Args.Detect.Replace($inner, "'AFFECTED'; exit 1"))).Out
 $wrapOk = (Invoke-Ps ($appCall.Args.Detect.Replace($inner, "'NOT AFFECTED'; exit 0"))).Out
-Check 'run: wrapper says installed only when not affected' ($wrapOk -eq 'Not affected' -and $wrapAff -ne 'Not affected') "ok='$wrapOk' affected='$wrapAff'"
+Check 'run: wrapper says installed only when not affected' ($wrapOk -eq 'Done' -and $wrapAff -ne 'Done') "ok='$wrapOk' affected='$wrapAff'"
 $runs = @(Read-VulnRuns)
 Check 'run: saved with 1 server waiting' ($runs.Count -eq 1 -and @($runs[0].Waiting).Count -eq 1 -and $runs[0].Status -eq 'Pilot') ($runs | ConvertTo-Json -Depth 4)
 $ba = @(Get-VulnResults $null $cfg)
@@ -258,6 +266,20 @@ $wuSpec = $spec.PSObject.Copy(); $wuSpec.Items = @([pscustomobject]@{ PluginId =
 function Publish-SccmWindowsUpdates($Session, $Cfg, $Spec) { $script:WuSpec = $Spec; @([pscustomobject]@{ Item = 'x'; Status = 'Deployed'; Detail = 'ok' }) }
 $res2 = @(Invoke-VulnRemediation $null $cfg $wuSpec)
 Check 'run: Windows update with every OS version of the KBs' ($res2[0].Result -eq 'Deployed' -and @($script:WuSpec.Items).Count -eq 2 -and $script:WuSpec.Items[0].All -and $script:WuSpec.Collection -like 'VULN-187901*')
+Check 'run: rollback.ps1 next to fix.ps1 in the share' (Test-Path (Join-Path $appCall.Args.ContentFolder 'rollback.ps1'))
+$rbRun = @(Read-VulnRuns | Where-Object { [string]$_.PluginId -eq '57608' })[0]
+$script:Calls.Clear()
+$rbSpec = [pscustomobject]@{ SuppressRestart = $true; UserNotification = 'DisplayAll'; Items = @([pscustomobject]@{ RunId = $rbRun.Id; PluginId = '57608'; Rollback = $fx['57608'].Rollback; Detect = $fx['57608'].Detect; Reboot = $false }) }
+$rb = @(Invoke-VulnRollback $null $cfg $rbSpec)
+$rbApp = @($script:Calls | Where-Object { $_.Block -eq $script:SccmVulnAppRemote })[0]
+$rbDep = @($script:Calls | Where-Object { $_.Block -eq $script:SccmDeployRemote })[0]
+Check 'rollback: fix deployment removed, rollback app deployed as required, run marked' ($rb[0].Result -eq 'Rolled back' -and @($script:Calls | Where-Object { $_.Block -eq $script:SccmVulnUndeployRemote }).Count -eq 1 -and $rbApp.Args.InstallScript -eq 'rollback.ps1' -and $rbApp.Args.AppName -eq 'VULN-57608 rollback' -and (Test-Path (Join-Path $rbApp.Args.ContentFolder 'rollback.ps1')) -and $rbDep.Args.Purpose -eq 'Required' -and @(Read-VulnRuns | Where-Object { $_.Id -eq $rbRun.Id })[0].Status -eq 'Rolled back') ($rb | Out-String)
+$rbWrapAff = (Invoke-Ps ($rbApp.Args.Detect.Replace($inner, "'AFFECTED'; exit 1"))).Out
+$rbWrapOk = (Invoke-Ps ($rbApp.Args.Detect.Replace($inner, "'NOT AFFECTED'; exit 0"))).Out
+Check 'rollback: SCCM detection says done only when affected again' ($rbWrapAff -eq 'Done' -and $rbWrapOk -ne 'Done') "affected='$rbWrapAff' ok='$rbWrapOk'"
+$rbNo = @(Invoke-VulnRollback $null $cfg ([pscustomobject]@{ Items = @([pscustomobject]@{ RunId = $rbRun.Id; PluginId = '57608'; Rollback = ''; Detect = '' }) }))
+Check 'rollback: a fix without a rollback script is refused' ($rbNo[0].Result -eq 'FAILED') ($rbNo | Out-String)
+Check 'KB fix has an uninstall rollback' ($fx['187901'].Rollback -match 'wusa' -and $fx['187901'].Rollback -match '/uninstall')
 
 
 # 9b. AI mode (Claude API) with the API simulated: request shape, pause_turn, refusal, key storage.
@@ -518,6 +540,7 @@ try {
         $T.Approve.PerformClick(); [Windows.Forms.Application]::DoEvents()
         $smb = @($T.Lv.Items | Where-Object { $_.Text -eq '57608' })[0]   # the list is rebuilt after approval
         Check 'dialog: approval saved' ((Read-VulnState)['57608'].Status -eq 'Approved' -and $smb.SubItems[10].Text -eq 'Approved')
+        Check 'dialog: rollback script shown and saved with the approval' ($T.RollPage.Text -match 'undo' -and ((Read-VulnState)['57608'].Fix.Rollback -match 'Restore-RegBackup')) $T.RollPage.Text
         $T.Lv.SelectedItems.Clear(); $smb.Selected = $true; [Windows.Forms.Application]::DoEvents()
         $T.LibMenu.Items[0].PerformClick(); [Windows.Forms.Application]::DoEvents()
         Check 'dialog: approved fix saved to the fix library' ((Test-Path (Join-Path $script:VulnLibraryPath 'plugin-57608.json')) -and $T.Note.Text -match 'Saved to your fix library') $T.Note.Text
@@ -536,7 +559,7 @@ try {
             $T.Approve.PerformClick(); [Windows.Forms.Application]::DoEvents()
             Check 'dialog: pasted fix approved as a script from the AI chat' ((Read-VulnState)['99999'].Fix.Source -eq 'AI chat (pasted)' -and (Read-VulnState)['99999'].Fix.Type -eq 'Script')
         } else { Say 'NOTE  clipboard held by another program on this PC: paste checks not run here (they run on GitHub)' }
-        & $script:VulnApplyAi '200001' $aiFix
+        & $script:VulnApplyAi '200001' $aiFix; & $script:VulnFillA
         $tom = @($T.Lv.Items | Where-Object { $_.Text -eq '200001' })[0]; $T.Lv.SelectedItems.Clear(); $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
         Check 'dialog: Claude fix shown for review (editable, Needs review)' (-not $T.Fix.ReadOnly -and $T.Fix.Text -match 'Set-ItemProperty' -and $T.Action.Text -match 'Claude' -and $tom.SubItems[9].Text -eq 'Needs review' -and $tom.SubItems[8].Text -eq 'Claude (API)' -and $T.Sources.Text -match 'vendor.example.com')
         $T.Lv.SelectedItems.Clear(); foreach ($x in @($T.Lv.Items | Select-Object -First 3)) { $x.Selected = $true }; [Windows.Forms.Application]::DoEvents()

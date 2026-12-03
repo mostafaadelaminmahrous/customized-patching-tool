@@ -76,9 +76,13 @@ function Show-VulnerabilitiesDialog {
     $T.Action = & $mk $pA Label @{ Text = 'Select a vulnerability to see its fix.'; Location = '10,300'; Size = '1124,18'; Font = $bold; AutoEllipsis = $true }
     $T.Sources = & $mk $pA TextBox @{ Location = '10,320'; Size = '1124,58'; Multiline = $true; ReadOnly = $true; ScrollBars = 'Vertical'; BackColor = [Drawing.SystemColors]::Window }
     & $mk $pA Label @{ Text = 'Detection script (exit 1 = affected, exit 0 = not affected):'; Location = '10,382'; AutoSize = $true } | Out-Null
-    & $mk $pA Label @{ Text = 'Fix script (runs as SYSTEM through SCCM; exit 0, or 3010 = restart needed):'; Location = '578,382'; AutoSize = $true } | Out-Null
     $T.Detect = & $mk $pA TextBox @{ Location = '10,400'; Size = '556,148'; Multiline = $true; ScrollBars = 'Both'; WordWrap = $false; Font = $script:VulnMono; AcceptsTab = $true }
-    $T.Fix = & $mk $pA TextBox @{ Location = '578,400'; Size = '556,148'; Multiline = $true; ScrollBars = 'Both'; WordWrap = $false; Font = $script:VulnMono; AcceptsTab = $true }
+    # Fix and rollback scripts on two tabs: the rollback puts back what the fix changed (saved by the fix on each server).
+    $T.FixTabs = & $mk $pA TabControl @{ Location = '578,378'; Size = '556,170' }
+    $T.FixPage = & $mk $T.FixTabs TabPage @{ Text = 'Fix script (SYSTEM; exit 0, or 3010 = restart)' }
+    $T.RollPage = & $mk $T.FixTabs TabPage @{ Text = 'Rollback script (undo the fix)' }
+    $T.Fix = & $mk $T.FixPage TextBox @{ Dock = 'Fill'; Multiline = $true; ScrollBars = 'Both'; WordWrap = $false; Font = $script:VulnMono; AcceptsTab = $true }
+    $T.Rollback = & $mk $T.RollPage TextBox @{ Dock = 'Fill'; Multiline = $true; ScrollBars = 'Both'; WordWrap = $false; Font = $script:VulnMono; AcceptsTab = $true }
     # row A: find the fix (left). Row B: review (left) and decide (right). Buttons size to their text.
     $rowA = & $mk $pA FlowLayoutPanel @{ Location = '6,552'; Size = '1132,32'; WrapContents = $false }
     & $mk $rowA Label @{ Text = 'Find the fix:'; AutoSize = $true; Margin = New-Object Windows.Forms.Padding(4, 8, 4, 0); Font = $bold } | Out-Null
@@ -139,6 +143,8 @@ function Show-VulnerabilitiesDialog {
     foreach ($c in @(@('Plugin', 66), @('Vulnerability', 300), @('Server', 150), @('IP address', 110), @('Before', 120), @('After', 140), @('Error', 90), @('Collection', 130))) { [void]$T.Res.Columns.Add($c[0], $c[1]) }
     $T.Promote = & $mk $pC Button @{ Text = 'Add the remaining servers (after the pilot)...'; Location = '10,588'; Size = '290,28'; Enabled = $false }
     $T.ExportC = & $mk $pC Button @{ Text = 'Export CSV...'; Location = '306,588'; Size = '110,28'; Enabled = $false }
+    $T.RollBack = & $mk $pC Button @{ Text = 'Roll back the selected fix(es)...'; Location = '422,588'; Size = '230,28'; Enabled = $false }
+    $T.Res.MultiSelect = $true
     $T.StatusC = & $mk $pC Label @{ Text = ''; Location = '10,624'; Size = '1124,36'; ForeColor = 'Gray' }
 
     $T.Close = & $mk $dlg Button @{ Text = 'Close'; Location = '1062,718'; Size = '100,30'; DialogResult = 'Cancel' }
@@ -257,6 +263,11 @@ function Show-VulnerabilitiesDialog {
         $T.Fix.Text = ([string]$f.Fix) -replace "(?<!`r)`n", "`r`n"
         $T.Fix.ReadOnly = $f.Type -in 'Windows update', 'App upgrade'
         $T.Fix.BackColor = if ($T.Fix.ReadOnly) { [Drawing.SystemColors]::Control } else { [Drawing.SystemColors]::Window }
+        $T.Rollback.Text = ([string]$f.Rollback) -replace "(?<!`r)`n", "`r`n"
+        $T.Rollback.ReadOnly = $f.Type -eq 'App upgrade'
+        $T.Rollback.BackColor = if ($T.Rollback.ReadOnly) { [Drawing.SystemColors]::Control } else { [Drawing.SystemColors]::Window }
+        if ($f.Type -eq 'App upgrade') { $T.Rollback.Text = '# No rollback script: to go back, deploy the older version of the application again.' }
+        $T.RollPage.Text = if ($T.Rollback.Text.Trim() -and -not $T.Rollback.ReadOnly) { 'Rollback script (undo the fix)' } else { 'Rollback script (none yet)' }
         if ($T.Fix.ReadOnly) { $T.Fix.Text = if ($f.Type -eq 'Windows update') { "# No script: SCCM deploys $(@($f.Kbs | ForEach-Object { "KB$_" }) -join ', ') as a software update group." } else { "# No script: SCCM deploys $(if ($f.App) { "'$($f.App)'" } else { "the new version of $($f.AppPattern -replace '\*$', '') (publish it first with option 1)" })." } }
         $ap = Get-VulnApproval ([string]$v.PluginId)
         $T.Note.Text = if ($ap -eq 'Approved') { "Approved by $($T.State[[string]$v.PluginId].ApprovedBy) on $($T.State[[string]$v.PluginId].Approved). It can be remediated in tab 2." } elseif ($ap -eq 'Rejected') { 'Rejected: it will not be remediated.' } elseif ($f.Type -eq 'Manual') { 'No fix yet. Click Find fix: it asks the free sources first, then free AI, then your AI API.' } else { 'Not reviewed yet. Read the scripts, test the detection on a server or this PC, then Approve fix.' }
@@ -341,6 +352,8 @@ function Show-VulnerabilitiesDialog {
         if (-not $r.Detect -and -not $r.Fix) { [Windows.Forms.MessageBox]::Show('The clipboard has no code blocks marked detect and fix. Copy the whole answer from the AI chat and try again.', 'Tenable', 'OK', 'Information') | Out-Null; return }
         $T.Detect.Text = $r.Detect -replace "(?<!`r)`n", "`r`n"; $T.Fix.ReadOnly = $false; $T.Fix.BackColor = [Drawing.SystemColors]::Window
         $T.Fix.Text = $r.Fix -replace "(?<!`r)`n", "`r`n"
+        $T.Rollback.ReadOnly = $false; $T.Rollback.BackColor = [Drawing.SystemColors]::Window
+        $T.Rollback.Text = ([string]$r.Rollback) -replace "(?<!`r)`n", "`r`n"
         $T.PastedFor = [string]$T.Current.PluginId
         $T.Action.Text = "$($T.Current.PluginId)  $($T.Current.Name):  scripts from an AI chat (pasted) - review them before approving"
         $T.Note.Text = 'Scripts pasted from the AI chat. Read them, click Check scripts and Test detection, then Approve fix.'
@@ -351,6 +364,7 @@ function Show-VulnerabilitiesDialog {
         $msgs = @()
         if ($T.Detect.Text.Trim()) { foreach ($p in @(Test-VulnScript $T.Detect.Text)) { $msgs += "Detection: $p" } } else { $msgs += 'Detection: the script is empty.' }
         if (-not $T.Fix.ReadOnly) { foreach ($p in @(Test-VulnScript $T.Fix.Text)) { $msgs += "Fix: $p" } }
+        if (-not $T.Rollback.ReadOnly -and $T.Rollback.Text.Trim()) { foreach ($p in @(Test-VulnScript $T.Rollback.Text)) { $msgs += "Rollback: $p" } }
         , $msgs
     }
     $T.Check.Add_Click({
@@ -390,7 +404,7 @@ function Show-VulnerabilitiesDialog {
         $T = $script:VulnDlg; $v = $T.Current; if (-not $v) { return }
         $id = [string]$v.PluginId
         $base = Get-VulnFixFor $v
-        $fix = [pscustomobject]@{ PluginId = $id; Type = $base.Type; Action = $base.Action; Detect = $T.Detect.Text; Fix = ''; Kbs = @($base.Kbs); App = $base.App; AppPattern = $base.AppPattern
+        $fix = [pscustomobject]@{ PluginId = $id; Type = $base.Type; Action = $base.Action; Detect = $T.Detect.Text; Fix = ''; Rollback = $(if ($T.Rollback.ReadOnly) { '' } else { $T.Rollback.Text }); Kbs = @($base.Kbs); App = $base.App; AppPattern = $base.AppPattern
             FixedVersion = $base.FixedVersion; Reboot = [bool]$base.Reboot; Note = $base.Note; Confidence = $base.Confidence; Source = $base.Source; Sources = @(foreach ($x in $base.Sources) { $x }) }
         if (-not $T.Fix.ReadOnly) {
             $fix.Fix = $T.Fix.Text
@@ -733,7 +747,7 @@ function Show-VulnerabilitiesDialog {
             $Rows = foreach ($r in @(Read-VulnRuns)) {
                 foreach ($d in @($r.Devices)) {
                     [pscustomobject]@{ PluginId = $r.PluginId; Vulnerability = $r.Name; Server = $d.Name; IP = $d.IP; Before = 'Affected (Tenable)'
-                        After = $(if (@($r.Waiting) -contains $d.Name) { 'Waiting (after pilot)' } else { 'Not checked yet' }); Error = ''; Collection = $r.Collection; RunId = $r.Id }
+                        After = $(if ($r.Status -eq 'Rolled back') { 'Rolled back' } elseif (@($r.Waiting) -contains $d.Name) { 'Waiting (after pilot)' } else { 'Not checked yet' }); Error = ''; Collection = $r.Collection; RunId = $r.Id }
                 }
             }
         }
@@ -769,6 +783,35 @@ function Show-VulnerabilitiesDialog {
             $T.StatusC.Text = "Read from SCCM at $(Get-Date -Format 'HH:mm'). SCCM shows a result after the client has run the deployment and sent its state (can take an hour)."
         } $T.StatusC
         if (-not $ok) { $T.Refresh.Enabled = $true }
+    })
+    # Rollback: the runs of the selected rows that have an approved fix with a rollback script.
+    $script:VulnRollbackItems = {
+        $T = $script:VulnDlg
+        $ids = @($T.Res.SelectedItems | ForEach-Object { [string]$_.Tag.RunId } | Where-Object { $_ } | Select-Object -Unique)
+        @(foreach ($r in @(Read-VulnRuns | Where-Object { $ids -contains $_.Id -and $_.Status -ne 'Rolled back' })) {
+            $st = $T.State[[string]$r.PluginId]
+            if (-not $st -or -not $st.Fix -or -not ([string]$st.Fix.Rollback).Trim()) { continue }
+            [pscustomobject]@{ RunId = $r.Id; PluginId = [string]$r.PluginId; Name = $r.Name; Collection = $r.Collection; Rollback = [string]$st.Fix.Rollback; Detect = [string]$st.Fix.Detect; Reboot = [bool]$st.Fix.Reboot }
+        })
+    }
+    $T.Res.Add_SelectedIndexChanged({ $T = $script:VulnDlg; $T.RollBack.Enabled = @(& $script:VulnRollbackItems).Count -gt 0 })
+    $T.RollBack.Add_Click({
+        $T = $script:VulnDlg
+        $items = @(& $script:VulnRollbackItems)
+        if (-not $items) { $T.StatusC.Text = 'The selected rows have no fix with a rollback script.'; return }
+        $lines = @($items | ForEach-Object { "- $($_.PluginId) $($_.Name) on '$($_.Collection)'" })
+        if (-not $script:VulnNoConfirm -and [Windows.Forms.MessageBox]::Show("Roll back these fixes?`n`nThe fix deployment is removed from the collection, and the rollback script is deployed to the same servers as Required (now). The servers become affected again.`n`n$($lines -join "`n")", 'Tenable', 'YesNo', 'Warning') -ne 'Yes') { return }
+        $c = Get-Cfg
+        $T.RollBack.Enabled = $false
+        $ok = Start-SccmJob 'VulnRollback' ([pscustomobject]@{ Items = $items; SuppressRestart = $c.SuppressRestart; UserNotification = $c.UserNotification }) {
+            param($s)
+            $T = $script:VulnDlg
+            try { if ($T.Res.IsDisposed) { return } } catch { return }
+            $bad = @($s.Summary | Where-Object Result -eq 'FAILED')
+            $T.StatusC.Text = if ($bad) { "Rollback failed for: $(@($bad | ForEach-Object { "$($_.Product): $($_.Reason)" }) -join '; ')" } else { 'Rollback deployed. Click Refresh from SCCM later; run a new Tenable scan to confirm.' }
+            & $script:VulnFillC $null
+        } $T.StatusC
+        if (-not $ok) { $T.RollBack.Enabled = $true }
     })
     $T.ExportC.Add_Click({ Export-ListViewCsv $script:VulnDlg.Res "remediation-before-after-$(Get-Date -Format 'yyyyMMdd-HHmm').csv" })
     $T.Promote.Add_Click({
