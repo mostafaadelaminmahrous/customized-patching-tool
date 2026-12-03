@@ -178,15 +178,16 @@ foreach ($c in @(@('Machine', 'Machine', 110), @('IP', 'IP', 88), @('Status', 'S
 $chGrid.Columns['Fix'].MinimumWidth = 200
 # Action buttons in a row that wraps, so a narrow window never hides one.
 $chFlow = Add-Ch $hp FlowLayoutPanel @{ Location = '318,606'; Size = '886,40'; Anchor = $BLR; WrapContents = $false; AutoScroll = $true }
-$chBtnStart = Add-Ch $chFlow Button @{ Text = 'Start CcmExec'; Size = '108,30' }
-$chBtnRepair = Add-Ch $chFlow Button @{ Text = 'Repair client'; Size = '100,30' }
-$chBtnPolicy = Add-Ch $chFlow Button @{ Text = 'Trigger policy + inventory'; Size = '168,30' }
-$chBtnCopy = Add-Ch $chFlow Button @{ Text = 'Copy problem names'; Size = '136,30' }
-$chBtnPorts = Add-Ch $chFlow Button @{ Text = 'Port check these...'; Size = '128,30' }
-$chBtnExport = Add-Ch $chFlow Button @{ Text = 'Export report...'; Size = '112,30' }
+$chBtnStart = Add-Ch $chFlow Button @{ Text = 'Start CcmExec'; Size = '100,30' }
+$chBtnRepair = Add-Ch $chFlow Button @{ Text = 'Repair client'; Size = '90,30' }
+$chBtnPolicy = Add-Ch $chFlow Button @{ Text = 'Trigger policy'; Size = '100,30' }
+$chBtnCopy = Add-Ch $chFlow Button @{ Text = 'Copy names'; Size = '86,30' }
+$chBtnPorts = Add-Ch $chFlow Button @{ Text = 'Port check these'; Size = '112,30' }
+$chBtnExport = Add-Ch $chFlow Button @{ Text = 'Export report...'; Size = '104,30' }
 $chTip.SetToolTip($chBtnStart, 'Start the SMS Agent Host service (CcmExec) on the selected machines (sets it to Automatic if it was disabled).')
 $chTip.SetToolTip($chBtnRepair, 'Run the SCCM client repair (like ccmrepair.exe) on the selected machines. It takes 10-20 minutes.')
 $chTip.SetToolTip($chBtnPolicy, 'Machine policy retrieval, policy evaluation and hardware inventory on the selected machines.')
+$chTip.SetToolTip($chBtnCopy, 'Copy the names of the machines with problems.')
 $chTip.SetToolTip($chBtnPorts, 'Send the machines with problems to the Port check tab.')
 foreach ($b in $chBtnStart, $chBtnRepair, $chBtnPolicy, $chBtnCopy, $chBtnPorts, $chBtnExport) { $b.Enabled = $false }
 $script:ChItems = New-Object System.Collections.Generic.List[object]
