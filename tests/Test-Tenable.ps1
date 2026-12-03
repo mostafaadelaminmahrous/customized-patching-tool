@@ -308,7 +308,7 @@ function Invoke-AiHttp([string]$Provider, [string]$Uri, [hashtable]$Headers, $Bo
     $script:HttpReplies.Dequeue()
 }
 $aiS = Get-AiSettings
-Check 'AI providers: default is Claude, all four listed' ($aiS.Provider -eq 'Claude' -and @($script:AiProviders.Keys).Count -eq 4)
+Check 'AI providers: default is Claude, six listed (with OpenRouter and Groq)' ($aiS.Provider -eq 'Claude' -and @($script:AiProviders.Keys).Count -eq 6)
 $aiS.Provider = 'OpenAI'; $aiS.WebSearch = $true   # (9b saved web search off)
 $script:HttpReplies.Enqueue([pscustomobject]@{ model = 'gpt-6.2-astra'; status = 'completed'; usage = [pscustomobject]@{ input_tokens = 50; output_tokens = 60 }
     output = @([pscustomobject]@{ type = 'web_search_call' }, [pscustomobject]@{ type = 'message'; content = @([pscustomobject]@{ type = 'output_text'; text = $good; annotations = @([pscustomobject]@{ type = 'url_citation'; url = 'https://openai.example/kb' }) }) }) })
@@ -357,6 +357,85 @@ Check 'settings: provider, model per provider and web search saved' ($back.Provi
 Remove-Item -LiteralPath $script:AiSettingsPath, $script:ClaudeSettingsPath -ErrorAction SilentlyContinue
 Check 'settings: back to the defaults' ((Get-AiSettings).Provider -eq 'Claude')
 
+# 9d. Find fix = the search chain: free open sources first, then free AI, then the API (all simulated, no internet).
+$script:FreeCalls = New-Object System.Collections.Generic.List[string]
+$script:FreeData = [ordered]@{}
+function Invoke-FreeGet([string]$Uri, [double]$Hours = 24, [switch]$Raw) {
+    $script:FreeCalls.Add($Uri)
+    foreach ($k in $script:FreeData.Keys) { if ($Uri -match $k) { return $script:FreeData[$k] } }
+    throw "not found at $(([Uri]$Uri).Host)"
+}
+function Invoke-AiHttp([string]$Provider, [string]$Uri, [hashtable]$Headers, $Body, [string]$Method = 'Post', [int]$TimeoutSec = 600) {
+    $script:HttpCalls.Add([pscustomobject]@{ Provider = $Provider; Uri = $Uri; Headers = $Headers; Body = $(if ($null -ne $Body) { $Body | ConvertTo-Json -Depth 30 -Compress } else { '' }) })
+    if ($Uri -like '*/api/tags') { throw 'Ollama is not running' }
+    $r = $script:HttpReplies.Dequeue(); if ($r -is [string]) { throw $r }; $r
+}
+function Find-MsrcFix($Vuln) {
+    if ("$($Vuln.CveText)" -match 'CVE-2099-1111') { return [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Windows update'; Action = 'Install KB5099999'; Detect = 'exit 1'; Fix = ''; Kbs = @('5099999'); App = ''; AppPattern = ''; FixedVersion = ''; Reboot = $true; Note = ''; Confidence = 'High'; Source = 'Microsoft (MSRC)'; Sources = @([pscustomobject]@{ Ok = $true; Source = 'Microsoft (MSRC)'; Detail = '1 of 1 CVE(s) found' }) } }
+    throw 'Microsoft does not know it: this is not a Microsoft product.'
+}
+$script:NvdNoWait = $true
+$script:FreeData['known_exploited_vulnerabilities\.csv'] = "cveID,vendorProject,product,vulnerabilityName,dateAdded,shortDescription,requiredAction,dueDate,knownRansomwareCampaignUse,notes`r`nCVE-2024-20666,Microsoft,Windows,BitLocker bypass,2024-01-09,x,Apply mitigations per vendor instructions.,2024-01-30,Known,n`r`nCVE-2099-0001,Apache,Tomcat,Tomcat issue,2099-01-01,x,Upgrade Tomcat.,2099-02-01,Unknown,n"
+$script:FreeData['api\.first\.org'] = [pscustomobject]@{ data = @([pscustomobject]@{ cve = 'CVE-2024-20666'; epss = '0.42' }, [pscustomobject]@{ cve = 'CVE-2024-20674'; epss = '0.05' }) }
+$script:FreeData['nvd\.nist\.gov.*CVE-2099-0001'] = [pscustomobject]@{ vulnerabilities = @([pscustomobject]@{ cve = [pscustomobject]@{ id = 'CVE-2099-0001'
+    references = @([pscustomobject]@{ url = 'https://tomcat.apache.org/security-10.html'; tags = @('Vendor Advisory') }, [pscustomobject]@{ url = 'https://blog.example/news'; tags = @('Third Party Advisory') })
+    configurations = @([pscustomobject]@{ nodes = @([pscustomobject]@{ cpeMatch = @(
+        [pscustomobject]@{ vulnerable = $true; criteria = 'cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*'; versionEndExcluding = '9.0.98' },
+        [pscustomobject]@{ vulnerable = $true; criteria = 'cpe:2.3:a:apache:tomcat:*:*:*:*:*:*:*:*'; versionEndExcluding = '10.1.30' }) }) }) } }) }
+$script:FreeData['html\.duckduckgo\.com'] = '<div><a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fvendor.example.com%2Fadvisory%2Dappliance&amp;rut=abc">Vendor <b>advisory</b></a></div><a class="result__a" href="https://duckduckgo.com/y.js?ad=1">Ad</a>'
+$mk = { param($id, $name, $cve) [pscustomobject]@{ PluginId = $id; Name = $name; Severity = 'High'; Cvss = '8.1'; Findings = '2'; CveText = $cve; Cves = @(); Synopsis = 's'; Description = 'd'; Solution = ''; SeeAlso = '' } }
+$vMs = & $mk '900001' 'Some Windows component weakness' 'CVE-2099-1111'
+$vNvd = & $mk '900002' 'Web container multiple vulnerabilities' 'CVE-2099-0001'
+$vNone = & $mk '900003' 'Vendor appliance weak configuration' ''
+$ch = Get-AiSettings
+Check 'chain settings: defaults (free sources, DuckDuckGo, 4 free AI, Claude API, 7 days)' ($ch.FreeSources -and $ch.WebEngine -eq 'DuckDuckGo' -and (@($ch.FreeAi) -join ',') -eq 'Ollama,Gemini,OpenRouter,Groq' -and $ch.PaidApi -eq 'Claude' -and $ch.CacheDays -eq 7)
+$keys = @{ Claude = 'sk-claude'; OpenAI = ''; Gemini = ''; Ollama = ''; OpenRouter = 'or-key'; Groq = '' }
+$c0 = $script:HttpCalls.Count; $steps = New-Object System.Collections.Generic.List[string]
+$f = Find-VulnFixChain $vMs $ch @() @() $keys { param($t) $steps.Add($t) }
+Check 'chain: Microsoft KB found -> stops, no AI asked' ($f.Type -eq 'Windows update' -and $f.Source -eq 'Microsoft (MSRC)' -and $script:HttpCalls.Count -eq $c0) "$($f.Type) $($f.Source) ai calls $($script:HttpCalls.Count - $c0)"
+Check 'chain: search trail starts offline, then step 1' ($f.Sources[0].Source -like '0. *' -and @($f.Sources | Where-Object { $_.Source -eq '1. Microsoft (MSRC)' -and $_.Ok }).Count -eq 1 -and $steps.Count -ge 2) (($f.Sources | ForEach-Object Source) -join ' | ')
+$f = Find-VulnFixChain $vNvd $ch @() @() $keys
+Check 'chain: NVD fixed version -> app upgrade to the newest fixed version, no AI' ($f.Type -eq 'App upgrade' -and $f.FixedVersion -eq '10.1.30' -and $f.Source -eq 'NVD (fixed version)' -and $script:HttpCalls.Count -eq $c0) "$($f.Type) $($f.FixedVersion) $($f.Source)"
+Check 'chain: CISA KEV noted on the fix' ($f.Note -match 'CISA KEV' -and @($f.Sources | Where-Object { $_.Source -eq '1. CISA KEV' -and $_.Ok }).Count -eq 1) $f.Note
+Check 'chain: only CVE numbers / names sent to free sources' (@($script:FreeCalls | Where-Object { $_ -match '10\.1\.1\.|contoso' }).Count -eq 0)
+$script:HttpReplies.Clear()
+$script:HttpReplies.Enqueue([pscustomobject]@{ model = 'some/free-model:free'; choices = @([pscustomobject]@{ finish_reason = 'stop'; message = [pscustomobject]@{ role = 'assistant'; content = $good } }); usage = [pscustomobject]@{ prompt_tokens = 70; completion_tokens = 80 } })
+$c0 = $script:HttpCalls.Count
+$f = Find-VulnFixChain $vNone $ch @() @() $keys
+$calls = @($script:HttpCalls | Select-Object -Skip $c0)
+Check 'chain: no free source fix -> free AI in order: Ollama (not running), Gemini (no key), OpenRouter answers' ($f.Source -eq 'OpenRouter (free AI)' -and $f.Fix -match 'Set-ItemProperty' -and @($f.Sources | Where-Object { $_.Source -eq '2. Local AI (Ollama)' -and -not $_.Ok }).Count -eq 1 -and @($f.Sources | Where-Object { $_.Source -eq '2. Gemini' -and $_.Detail -match 'no key' }).Count -eq 1) (($f.Sources | ForEach-Object { "$($_.Source)=$($_.Detail)" }) -join ' | ')
+$orCall = @($calls | Where-Object { $_.Uri -eq 'https://openrouter.ai/api/v1/chat/completions' })[0]
+Check 'chain: OpenRouter called with bearer key, free model and the links found (DuckDuckGo)' ($orCall -and $orCall.Headers.Authorization -eq 'Bearer or-key' -and ($orCall.Body | ConvertFrom-Json).model -eq 'openrouter/free' -and $orCall.Body -match 'vendor.example.com/advisory-appliance') "$($orCall.Uri)"
+Check 'chain: DuckDuckGo link decoded, ad skipped' (@(Search-FreeWeb 'x' $ch).Count -eq 1 -and (Search-FreeWeb 'x' $ch)[0].Url -eq 'https://vendor.example.com/advisory-appliance')
+$script:HttpReplies.Clear(); $script:HttpReplies.Enqueue('OpenRouter rate limit reached')
+$script:ApiReplies.Enqueue(([pscustomobject]@{ model = 'claude-opus-5-5'; stop_reason = 'end_turn'; usage = [pscustomobject]@{ input_tokens = 5; output_tokens = 6 }; content = @([pscustomobject]@{ type = 'text'; text = $good }) }))
+$f = Find-VulnFixChain $vNone $ch @() @() $keys
+Check 'chain: free AI failed -> the API (Claude) answers, the failure is in the trail' ($f.Source -eq 'Claude (API)' -and @($f.Sources | Where-Object { $_.Source -eq '2. OpenRouter' -and $_.Detail -match 'rate limit' }).Count -eq 1 -and @($f.Sources | Where-Object { $_.Source -eq '3. Claude (API)' -and $_.Ok }).Count -eq 1) (($f.Sources | ForEach-Object { "$($_.Source)=$($_.Detail)" }) -join ' | ')
+$off = $ch.PSObject.Copy(); $off.FreeAi = @(); $off.PaidApi = ''; $off.FreeSources = $false
+$f = Find-VulnFixChain $vNone $off @() @() $keys
+Check 'chain: everything off -> no fix, clear message' ($f.Type -eq 'Manual' -and $f.Action -match 'No source found' -and @($f.Sources | Where-Object { $_.Detail -match 'turned off' }).Count -ge 3)
+$f = Find-VulnFixChain $by['57608'] $ch @() @() $keys
+Check 'chain: a built-in fix needs no search' ($f.Type -eq 'Config hardening' -and $f.Source -eq 'Built-in')
+$rk = Get-VulnRisk @($by['187901'], $by['57608'])
+Check 'risk: KEV (ransomware) and the highest EPSS of the CVEs' ($rk.Risk['187901'].Kev -and $rk.Risk['187901'].Ransomware -and $rk.Risk['187901'].Epss -eq 0.42 -and $rk.Risk['187901'].KevDue -eq '2024-01-30' -and -not $rk.Risk['57608'].Kev -and -not $rk.Errors) ($rk.Risk['187901'] | Out-String)
+$script:KevIndex = $null; $script:FreeData.Remove('known_exploited_vulnerabilities\.csv')
+$rk = Get-VulnRisk @($by['187901'])
+Check 'risk: an unreachable source is reported, EPSS still read' ($rk.Errors -match 'CISA KEV' -and $rk.Risk['187901'].Epss -eq 0.42)
+Save-VulnFixCache @{ '900003' = $f; '900009' = $vNone }
+$cache = Get-VulnFixCache 7
+Check 'cache: saved answers read back' ($cache.ContainsKey('900003') -and $cache['900003'].Fix.Type -eq 'Config hardening' -and $cache['900003'].Saved)
+Check 'cache: 0 days = not used' ((Get-VulnFixCache 0).Count -eq 0)
+Clear-VulnLookupCache
+Check 'cache: cleared' ((Get-VulnFixCache 7).Count -eq 0)
+$k1 = Get-VulnFixKey ([pscustomobject]@{ Type = 'Windows update'; Kbs = @('2', '1') }) 'a'; $k2 = Get-VulnFixKey ([pscustomobject]@{ Type = 'Windows update'; Kbs = @('1', '2') }) 'b'
+$k3 = Get-VulnFixKey ([pscustomobject]@{ Type = 'Script'; Source = 'Claude (API)'; Sources = @() }) 'c'
+Check 'group key: same KBs = same fix, AI scripts stay separate' ($k1 -eq $k2 -and $k3 -eq 'ONE:c')
+$ch.FreeAi = @('Groq', 'Ollama'); $ch.PaidApi = ''; $ch.WebEngine = 'SearXNG'; $ch.SearxUrl = 'http://searx.local'; $ch.CacheDays = 3
+Save-AiSettings $ch
+$b2 = Get-AiSettings
+Check 'chain settings: saved and read back' ((@($b2.FreeAi) -join ',') -eq 'Groq,Ollama' -and $b2.PaidApi -eq '' -and $b2.WebEngine -eq 'SearXNG' -and $b2.SearxUrl -eq 'http://searx.local' -and $b2.CacheDays -eq 3)
+Remove-Item -LiteralPath $script:AiSettingsPath, $script:ClaudeSettingsPath -ErrorAction SilentlyContinue
+
 # 10. The window.
 . (Join-Path $root 'PatchingCore.ps1'); . (Join-Path $root 'SccmCore.ps1')   # real functions again
 $script:VulnStatePath = Join-Path $tmp 'vulnerabilities.json'; $script:VulnRunsPath = Join-Path $tmp 'remediation.json'
@@ -386,19 +465,26 @@ try {
     $host1.Show(); [Windows.Forms.Application]::DoEvents()
     Save-Shot $host1 'tenable-sccm-tab.png'
     $script:Lists = [pscustomobject]@{ Collections = @('All Systems', 'All Servers', 'Pilot - IT Devices'); Apps = @('Mozilla Firefox 146.0', 'VMware Tools 13.0.5'); DPGroups = @('All DPs') }
-    $script:VulnNoConfirm = $true
+    $script:VulnNoConfirm = $true; $script:VulnNoNetwork = $true
     $script:DialogProbe = {
         param($dlg, $name)
         if ($name -eq 'aisettings') {
             $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object Drawing.Point(-3000, 0); $dlg.Show(); [Windows.Forms.Application]::DoEvents()
             $D = $script:AiDlg
-            Check 'AI settings: 4 providers, Claude first with its models' ($D.Prov.Items.Count -eq 4 -and $D.Current -eq 'Claude' -and $D.Model.Items.Count -eq 3 -and $D.Model.Text -eq 'claude-opus-5-5') "$($D.Prov.Items.Count) $($D.Current) $($D.Model.Text)"
+            Check 'AI settings: 6 providers, Claude first with its models' ($D.Prov.Items.Count -eq 6 -and $D.Current -eq 'Claude' -and $D.Model.Items.Count -eq 3 -and $D.Model.Text -eq 'claude-opus-5-5') "$($D.Prov.Items.Count) $($D.Current) $($D.Model.Text)"
             $D.Prov.SelectedIndex = 1; [Windows.Forms.Application]::DoEvents()
             Check 'AI settings: ChatGPT shows its own model and key box' ($D.Current -eq 'OpenAI' -and $D.Model.Text -eq $script:AiProviders.OpenAI.Models[0] -and $D.Key.Visible)
             Save-Shot $dlg 'tenable-ai-settings.png'
             $D.Prov.SelectedIndex = 3; [Windows.Forms.Application]::DoEvents()
             Check 'AI settings: Ollama needs no key (address box instead)' ($D.Current -eq 'Ollama' -and -not $D.Key.Visible -and $D.Url.Visible -and $D.Url.Text -eq 'http://localhost:11434')
             Save-Shot $dlg 'tenable-ai-ollama.png'
+            Check 'AI settings: search order shown (free sources on, 4 free AI on, Claude API)' ($D.Free.Checked -and @($D.FreeAi.Values | Where-Object Checked).Count -eq 4 -and $D.PaidKeys[$D.Paid.SelectedIndex] -eq 'Claude' -and [string]$D.Engine.SelectedItem -eq 'DuckDuckGo')
+            $D.Prov.SelectedIndex = 4; [Windows.Forms.Application]::DoEvents()
+            Check 'AI settings: OpenRouter has a key box and its free model' ($D.Current -eq 'OpenRouter' -and $D.Key.Visible -and $D.Model.Text -eq 'openrouter/free' -and -not $D.Web.Enabled)
+            $ctl = @($dlg.Controls) + @($dlg.Controls | ForEach-Object { $_.Controls })
+            $outside = @($ctl | Where-Object { $_.Visible -and $_.Parent -and $_.Right -gt $_.Parent.ClientSize.Width } | ForEach-Object Text)
+            Check 'AI settings: everything fits in the window' (-not $outside) ($outside -join ', ')
+            Save-Shot $dlg 'tenable-ai-order.png'
             $dlg.Close(); $dlg.Dispose(); return
         }
         $T = $script:VulnDlg
@@ -406,6 +492,23 @@ try {
         $dlg.Show(); [Windows.Forms.Application]::DoEvents()
         & $script:VulnLoadReport (Join-Path $data 'tenable-sample.csv'); [Windows.Forms.Application]::DoEvents()
         Check 'dialog: 9 vulnerabilities listed' ($T.Lv.Items.Count -eq 9) "got $($T.Lv.Items.Count)"
+        # risk: KEV + EPSS (simulated) -> exploited first, column filled, filter
+        & $script:VulnApplyRisk ([pscustomobject]@{ Risk = @{ '187901' = [pscustomobject]@{ Kev = $true; KevDue = '2024-01-29'; KevAction = 'Apply updates per vendor instructions.'; Ransomware = $true; Epss = 0.42 }; '57608' = [pscustomobject]@{ Kev = $false; KevDue = ''; KevAction = ''; Ransomware = $false; Epss = 0.01 } }; Errors = @() }) ''
+        Check 'risk: exploited vulnerability listed first with KEV and EPSS' ($T.Lv.Items[0].Text -eq '187901' -and $T.Lv.Items[0].SubItems[5].Text -eq 'YES, ransomware' -and $T.Lv.Items[0].SubItems[6].Text -eq '42%' -and $T.File.Text -match '1 exploited') "$($T.Lv.Items[0].Text) $($T.Lv.Items[0].SubItems[5].Text) $($T.Lv.Items[0].SubItems[6].Text) / $($T.File.Text)"
+        $T.FStat.SelectedItem = 'Exploited (CISA KEV)'; [Windows.Forms.Application]::DoEvents()
+        Check 'filter: exploited only = 1 row' ($T.Lv.Items.Count -eq 1) "got $($T.Lv.Items.Count)"
+        $T.FStat.SelectedItem = 'All'; $T.FSev.SelectedItem = 'Critical'; [Windows.Forms.Application]::DoEvents()
+        Check 'filter: severity Critical' (@($T.Lv.Items | Where-Object { $_.SubItems[2].Text -ne 'Critical' }).Count -eq 0 -and $T.Lv.Items.Count -ge 1)
+        $T.FSev.SelectedItem = 'All'; [Windows.Forms.Application]::DoEvents()
+        Check 'filter: Fix from lists the sources' ($T.FSrc.Items.Count -ge 3 -and @($T.FSrc.Items) -contains 'Built-in template') (@($T.FSrc.Items) -join ', ')
+        $T.GroupFix.Checked = $true; [Windows.Forms.Application]::DoEvents()
+        $sum = (@($T.Lv.Items | ForEach-Object { if ($_.Text -match '^(\d+) plugins$') { [int]$Matches[1] } else { 1 } }) | Measure-Object -Sum).Sum
+        Check 'group by fix: every vulnerability is in one row' ($sum -eq 9) "sum $sum"
+        $T.GroupFix.Checked = $false; [Windows.Forms.Application]::DoEvents()
+        $panels = @($T.Import.Parent, $T.Search.Parent, $T.FindFix.Parent, $T.Check.Parent, $T.Approve.Parent)
+        $cut = @(foreach ($pn in $panels) { foreach ($c in $pn.Controls) { if ($c -is [Windows.Forms.Button] -and $c.Visible -and $c.Width -lt $c.PreferredSize.Width) { $c.Text } } })
+        $off = @(foreach ($pn in $panels) { foreach ($c in $pn.Controls) { if ($c.Visible -and $c.Right -gt $pn.ClientSize.Width) { $c.Text } } })
+        Check 'dialog: tab 1 buttons show their whole text and fit in their rows' (-not $cut -and -not $off -and $T.Check.Parent.Right -le $T.Approve.Parent.Left) "cut: $($cut -join ', ') / outside: $($off -join ', ')"
         $smb = @($T.Lv.Items | Where-Object { $_.Text -eq '57608' })[0]
         $T.Lv.SelectedItems.Clear(); $smb.Selected = $true; [Windows.Forms.Application]::DoEvents()
         Check 'dialog: detection and fix scripts shown' ($T.Detect.Text -match 'RequireSecuritySignature' -and $T.Fix.Text -match 'Set-RegValue' -and $T.Approve.Enabled)
@@ -420,9 +523,6 @@ try {
         Check 'dialog: approved fix saved to the fix library' ((Test-Path (Join-Path $script:VulnLibraryPath 'plugin-57608.json')) -and $T.Note.Text -match 'Saved to your fix library') $T.Note.Text
         Check 'dialog: copy prompt menu has ChatGPT, Gemini, Claude, Copilot and copy only' ($T.PromptMenu.Items.Count -eq 6 -and $T.PromptMenu.Items[0].Text -eq 'Copy and open ChatGPT') (($T.PromptMenu.Items | ForEach-Object Text) -join ', ')
         Check 'dialog: fix library menu has 4 entries' ($T.LibMenu.Items.Count -eq 4)
-        $btns = @($T.TestHere, $T.Prompt, $T.Paste, $T.Check, $T.Reset, $T.MsLookup, $T.AskAi, $T.Reject, $T.Approve)
-        $ov = @(for ($i = 1; $i -lt $btns.Count; $i++) { if ($btns[$i].Left -lt $btns[$i - 1].Right) { $btns[$i].Text } })
-        Check 'dialog: tab 1 buttons do not overlap and fit' (-not $ov -and $btns[-1].Right -le $T.Lv.Right) ($ov -join ', ')
         & $script:VulnCopyPrompt ''
         if ($T.Note.Text -match 'clipboard is busy') { Say 'NOTE  clipboard held by another program on this PC: the prompt window fallback was used (not a failure)' }
         else { Check 'dialog: Copy only puts the prompt on the clipboard (no IPs)' ([Windows.Forms.Clipboard]::GetText() -match 'SMB Signing' -and [Windows.Forms.Clipboard]::GetText() -notmatch '10\.1\.1\.') }
@@ -438,9 +538,9 @@ try {
         } else { Say 'NOTE  clipboard held by another program on this PC: paste checks not run here (they run on GitHub)' }
         & $script:VulnApplyAi '200001' $aiFix
         $tom = @($T.Lv.Items | Where-Object { $_.Text -eq '200001' })[0]; $T.Lv.SelectedItems.Clear(); $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
-        Check 'dialog: Claude fix shown for review (editable, Needs review)' (-not $T.Fix.ReadOnly -and $T.Fix.Text -match 'Set-ItemProperty' -and $T.Action.Text -match 'Claude' -and $tom.SubItems[6].Text -eq 'Needs review' -and $T.Sources.Text -match 'vendor.example.com')
+        Check 'dialog: Claude fix shown for review (editable, Needs review)' (-not $T.Fix.ReadOnly -and $T.Fix.Text -match 'Set-ItemProperty' -and $T.Action.Text -match 'Claude' -and $tom.SubItems[9].Text -eq 'Needs review' -and $tom.SubItems[8].Text -eq 'Claude (API)' -and $T.Sources.Text -match 'vendor.example.com')
         $T.Lv.SelectedItems.Clear(); foreach ($x in @($T.Lv.Items | Select-Object -First 3)) { $x.Selected = $true }; [Windows.Forms.Application]::DoEvents()
-        Check 'dialog: Ask Claude counts the selected rows' ($T.AskAi.Text -eq 'Ask Claude (3)') $T.AskAi.Text
+        Check 'dialog: Find fix counts the selected rows' ($T.FindFix.Text -eq 'Find fix for 3 (free sources first)') $T.FindFix.Text
         $T.Lv.SelectedItems.Clear(); $tom.Selected = $true; [Windows.Forms.Application]::DoEvents()
         Save-Shot $dlg 'tenable-1b-claude.png'
         $T.Tabs.SelectedIndex = 1; [Windows.Forms.Application]::DoEvents()

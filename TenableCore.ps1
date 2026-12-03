@@ -428,7 +428,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
 }
 
 # The text for Claude (browser, no API): vulnerability details only, never hosts or IPs.
-function New-VulnPrompt($Vuln) {
+function New-VulnPrompt($Vuln, $Intel = $null) {
     $desc = Remove-HostData ([string]$Vuln.Description); if ($desc.Length -gt 3000) { $desc = $desc.Substring(0, 3000) + ' ...' }
     @"
 You are helping a Windows server administrator fix a vulnerability found by Tenable Nessus on Windows servers managed with Microsoft SCCM.
@@ -441,6 +441,7 @@ Synopsis: $(Remove-HostData ([string]$Vuln.Synopsis))
 Description: $desc
 Tenable solution: $(Remove-HostData ([string]$Vuln.Solution))
 See also: $(Remove-HostData ([string]$Vuln.SeeAlso))
+$(Format-VulnIntelForPrompt $Intel)
 
 Check the vendor's official guidance online, then give me exactly two Windows PowerShell 5.1 scripts that run as SYSTEM without any user interaction:
 
@@ -819,9 +820,9 @@ function Invoke-ClaudeApi($Body, [string]$ApiKey) {
 }
 # Asks Claude for the detection and fix scripts of one vulnerability. Returns a fix object like Find-VulnFix
 # (Source 'Claude (API)', Confidence 'Needs review': the admin reads, tests and approves it like any other fix).
-function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-opus-5-5', [bool]$WebSearch = $true) {
+function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-opus-5-5', [bool]$WebSearch = $true, $Intel = $null) {
     if (-not $ApiKey) { throw 'No Claude API key. Set it with "Claude API...".' }
-    $prompt = New-VulnPrompt $Vuln
+    $prompt = New-VulnPrompt $Vuln $Intel
     $messages = New-Object System.Collections.ArrayList
     [void]$messages.Add(@{ role = 'user'; content = $prompt })
     $body = [ordered]@{ model = $Model; max_tokens = 16000; output_config = @{ effort = 'high' }; messages = $messages
@@ -1015,7 +1016,13 @@ $script:AiProviders = [ordered]@{
     OpenAI = @{ Name = 'ChatGPT (OpenAI)'; Short = 'ChatGPT'; Models = @('gpt-6.2-astra', 'gpt-6.2-sol'); Env = 'OPENAI_API_KEY'; Site = 'platform.openai.com'; Chat = 'https://chatgpt.com/' }
     Gemini = @{ Name = 'Gemini (Google)'; Short = 'Gemini'; Models = @('gemini-4-hydrogen', 'gemini-3.8-flash'); Env = 'GEMINI_API_KEY'; Site = 'aistudio.google.com'; Chat = 'https://gemini.google.com/app' }
     Ollama = @{ Name = 'Local AI on this PC (Ollama, no key)'; Short = 'Local AI (Ollama)'; Models = @('llama3.1', 'qwen2.5-coder'); Env = ''; Site = 'ollama.com'; Chat = '' }
+    OpenRouter = @{ Name = 'OpenRouter (free models, free key)'; Short = 'OpenRouter'; Models = @('openrouter/free'); Env = 'OPENROUTER_API_KEY'; Site = 'openrouter.ai/keys'; Chat = ''; Free = $true }
+    Groq = @{ Name = 'Groq (free key)'; Short = 'Groq'; Models = @('openai/gpt-oss-120b', 'llama-3.3-70b-versatile'); Env = 'GROQ_API_KEY'; Site = 'console.groq.com/keys'; Chat = ''; Free = $true }
 }
+# Free AI tried by Find fix, in this order (only the ones that are set up: a key saved, or Ollama running).
+$script:FreeAiOrder = @('Ollama', 'Gemini', 'OpenRouter', 'Groq')
+# OpenAI-compatible chat endpoints (no web search: they get the links found in the free sources instead).
+$script:AiChatEndpoints = @{ OpenRouter = 'https://openrouter.ai/api/v1'; Groq = 'https://api.groq.com/openai/v1' }
 # Browser chats for Copy prompt (no API, no key): the prompt is copied, the site opens, the answer is pasted back.
 $script:AiChatSites = [ordered]@{ 'ChatGPT' = 'https://chatgpt.com/'; 'Gemini' = 'https://gemini.google.com/app'; 'Claude' = 'https://claude.ai/new'; 'Microsoft Copilot' = 'https://copilot.microsoft.com/' }
 $script:AiSettingsPath = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'CustomizedPatchingTool\ai-settings.json'
@@ -1041,8 +1048,11 @@ function Get-AiApiKey([string]$Provider) {
 function Remove-AiApiKey([string]$Provider) { Remove-Item -LiteralPath (Get-AiKeyPath $Provider) -Force -ErrorAction SilentlyContinue }
 function Get-AiSettings {
     $cs = Get-ClaudeSettings
-    $s = [pscustomobject]@{ Provider = 'Claude'; Models = [pscustomobject]@{ Claude = $cs.Model; OpenAI = $script:AiProviders.OpenAI.Models[0]; Gemini = $script:AiProviders.Gemini.Models[0]; Ollama = $script:AiProviders.Ollama.Models[0] }
-        WebSearch = [bool]$cs.WebSearch; OllamaUrl = 'http://localhost:11434' }
+    $models = [pscustomobject]@{ Claude = $cs.Model }
+    foreach ($k in @($script:AiProviders.Keys | Where-Object { $_ -ne 'Claude' })) { $models | Add-Member -NotePropertyName $k -NotePropertyValue $script:AiProviders[$k].Models[0] }
+    # Find fix (the search chain): 1. free open sources, 2. free AI (FreeAi, in order), 3. the API (PaidApi, '' = off).
+    $s = [pscustomobject]@{ Provider = 'Claude'; Models = $models; WebSearch = [bool]$cs.WebSearch; OllamaUrl = 'http://localhost:11434'
+        FreeSources = $true; WebEngine = 'DuckDuckGo'; SearxUrl = ''; FreeAi = @($script:FreeAiOrder); PaidApi = 'Claude'; CacheDays = 7 }
     if (Test-Path -LiteralPath $script:AiSettingsPath) {
         try {
             $j = Get-Content -LiteralPath $script:AiSettingsPath -Raw | ConvertFrom-Json
@@ -1050,6 +1060,14 @@ function Get-AiSettings {
             foreach ($k in $script:AiProviders.Keys) { if ($j.Models.$k) { $s.Models.$k = [string]$j.Models.$k } }
             if ($null -ne $j.WebSearch) { $s.WebSearch = [bool]$j.WebSearch }
             if ($j.OllamaUrl) { $s.OllamaUrl = [string]$j.OllamaUrl }
+            $has = { param($n) [bool]$j.PSObject.Properties[$n] }
+            if (& $has 'FreeSources') { $s.FreeSources = [bool]$j.FreeSources }
+            if ($j.WebEngine -in 'DuckDuckGo', 'SearXNG', 'Off') { $s.WebEngine = [string]$j.WebEngine }
+            if ($j.SearxUrl) { $s.SearxUrl = [string]$j.SearxUrl }
+            if (& $has 'FreeAi') { $s.FreeAi = @(@($j.FreeAi) | ForEach-Object { [string]$_ } | Where-Object { $script:FreeAiOrder -contains $_ }) }
+            if (& $has 'PaidApi') { $s.PaidApi = if ($script:AiProviders.Contains([string]$j.PaidApi)) { [string]$j.PaidApi } else { '' } }
+            elseif (-not $script:AiProviders[$s.Provider].Free -and $s.Provider -ne 'Ollama') { $s.PaidApi = $s.Provider }
+            if ([int]$j.CacheDays -ge 0 -and (& $has 'CacheDays')) { $s.CacheDays = [int]$j.CacheDays }
         } catch { }
     }
     $s
@@ -1099,16 +1117,20 @@ function Get-AiModelList([string]$Provider, [string]$ApiKey, $Settings) {
         'Gemini' { $r = Invoke-AiHttp $Provider 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200' @{ 'x-goog-api-key' = $ApiKey } $null 'Get' 60
                    @($r.models | Where-Object { @($_.supportedGenerationMethods) -contains 'generateContent' } | ForEach-Object { ([string]$_.name) -replace '^models/', '' } | Where-Object { $_ -match '^gemini' } | Sort-Object -Descending) }
         'Ollama' { $r = Invoke-AiHttp $Provider "$($Settings.OllamaUrl.TrimEnd('/'))/api/tags" @{} $null 'Get' 20; @($r.models | ForEach-Object { [string]$_.name }) }
+        'OpenRouter' { $r = Invoke-AiHttp $Provider 'https://openrouter.ai/api/v1/models' @{ Authorization = "Bearer $ApiKey" } $null 'Get' 60
+                       @('openrouter/free') + @($r.data | ForEach-Object { [string]$_.id } | Where-Object { $_ -like '*:free' } | Sort-Object) }
+        'Groq' { $r = Invoke-AiHttp $Provider 'https://api.groq.com/openai/v1/models' @{ Authorization = "Bearer $ApiKey" } $null 'Get' 60
+                 @($r.data | ForEach-Object { [string]$_.id } | Where-Object { $_ -notmatch 'whisper|tts|guard|playai|orpheus' } | Sort-Object) }
     }
 }
 $script:AiSystemPrompt = 'You write Windows PowerShell 5.1 scripts for server administrators. Follow the vendor''s official remediation. Keep scripts short, idempotent and non-interactive.'
 # Asks the chosen provider for the detection and fix scripts of one vulnerability. Same result shape as Find-VulnFix.
-function Invoke-AiVulnFix($Vuln, $Settings, [string]$ApiKey) {
+function Invoke-AiVulnFix($Vuln, $Settings, [string]$ApiKey, $Intel = $null) {
     $prov = [string]$Settings.Provider; $model = [string]$Settings.Models.$prov; $web = [bool]$Settings.WebSearch
     $name = $script:AiProviders[$prov].Name
-    if ($prov -eq 'Claude') { return Invoke-ClaudeVulnFix $Vuln $ApiKey $model $web }
+    if ($prov -eq 'Claude') { return Invoke-ClaudeVulnFix $Vuln $ApiKey $model $web $Intel }
     if ($prov -ne 'Ollama' -and -not $ApiKey) { throw "No $name API key. Set it in AI settings." }
-    $prompt = New-VulnPrompt $Vuln
+    $prompt = New-VulnPrompt $Vuln $Intel
     $urls = New-Object System.Collections.ArrayList; $text = ''; $usage = ''
     switch ($prov) {
         'OpenAI' {
@@ -1147,6 +1169,22 @@ function Invoke-AiVulnFix($Vuln, $Settings, [string]$ApiKey) {
             $usage = 'local model, no web search'
             $web = $false
         }
+        { $_ -in 'OpenRouter', 'Groq' } {
+            # OpenAI-compatible chat completions. No web search here (OpenRouter charges for it): the prompt carries the
+            # official links that the free sources found.
+            $body = [ordered]@{ model = $model; max_tokens = 8000; messages = @(@{ role = 'system'; content = $script:AiSystemPrompt }, @{ role = 'user'; content = $prompt }) }
+            $h = @{ Authorization = "Bearer $ApiKey" }
+            if ($prov -eq 'OpenRouter') { $h['X-Title'] = 'Customized Patching Tool' }
+            $r = Invoke-AiHttp $prov "$($script:AiChatEndpoints[$prov])/chat/completions" $h $body 'Post' 600
+            if ($r.error) { throw "$($name): $(if ($r.error.message) { $r.error.message } else { $r.error })" }
+            $ch = @($r.choices)[0]
+            if (-not $ch) { throw "$name returned no answer. Try again." }
+            if ([string]$ch.finish_reason -eq 'content_filter') { throw "$name declined this request. Use Copy prompt, or write the fix yourself." }
+            $text = [string]$ch.message.content
+            if ($r.usage) { $usage = "$($r.usage.prompt_tokens) input + $($r.usage.completion_tokens) output tokens" }
+            if ($r.model) { $model = [string]$r.model }
+            $web = $false
+        }
     }
     ConvertTo-AiFix $Vuln $text @($urls) "$($script:AiProviders[$prov].Short) (API)" "$model$(if ($usage) { ", $usage" })$(if ($web) { ', with web search' })"
 }
@@ -1173,6 +1211,324 @@ function Test-AiKey([string]$Provider, [string]$ApiKey, $Settings) {
         'Claude' { $r = Invoke-ClaudeApi ([ordered]@{ model = $m; max_tokens = 64; output_config = @{ effort = 'low' }; messages = @(@{ role = 'user'; content = 'Reply with the word OK.' }) }) $ApiKey; "The key works ($($r.model))." }
         'OpenAI' { $r = Invoke-AiHttp $Provider 'https://api.openai.com/v1/responses' @{ Authorization = "Bearer $ApiKey" } ([ordered]@{ model = $m; input = 'Reply with the word OK.'; max_output_tokens = 64 }) 'Post' 120; "The key works ($($r.model))." }
         'Gemini' { [void](Invoke-AiHttp $Provider "https://generativelanguage.googleapis.com/v1beta/models/$([Uri]::EscapeDataString($m)):generateContent" @{ 'x-goog-api-key' = $ApiKey } ([ordered]@{ contents = @(@{ role = 'user'; parts = @(@{ text = 'Reply with the word OK.' }) }); generationConfig = @{ maxOutputTokens = 64 } }) 'Post' 120); "The key works ($m)." }
+        { $_ -in 'OpenRouter', 'Groq' } { $r = Invoke-AiHttp $Provider "$($script:AiChatEndpoints[$Provider])/chat/completions" @{ Authorization = "Bearer $ApiKey" } ([ordered]@{ model = $m; max_tokens = 16; messages = @(@{ role = 'user'; content = 'Reply with the word OK.' }) }) 'Post' 120; "The key works ($(if ($r.model) { $r.model } else { $m }))." }
         'Ollama' { $l = @(Get-AiModelList 'Ollama' '' $Settings); if ($l -notcontains $m -and $l -notcontains "$($m):latest") { "Ollama is running, but model '$m' is not installed. Installed: $($l -join ', '). Run: ollama pull $m" } else { "Ollama is running and has $m." } }
     }
+}
+
+# ---------------------------------------------------------------- stage 1: Find fix = the search chain (free first)
+#   0. offline   : your fix library, the fix templates, KBs in the report, the applications this tool packages
+#   1. free open : Microsoft (MSRC), NVD, CISA KEV, the Tenable plugin page and a web search (DuckDuckGo, or your
+#      sources     own SearXNG). No key, no account. Only CVE numbers and the vulnerability name are sent.
+#   2. free AI   : Ollama on this PC, Gemini (free key), OpenRouter free models, Groq (free key), in that order,
+#                  each only when it is set up. The prompt carries what step 1 found (official links, fixed version).
+#   3. the API   : the paid provider chosen in AI settings (Claude by default).
+# It stops at the first source that gives a fix. Every step is listed in the fix's Sources (the search trail).
+# Answers are kept for CacheDays (AI settings), so opening the same report again needs no new requests.
+function Get-VulnCacheDir { Join-Path (Split-Path $script:AiSettingsPath) 'lookup-cache' }
+function Get-FreeCacheFile([string]$Uri) {
+    $sha = [Security.Cryptography.SHA1]::Create()
+    $h = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Uri))).Replace('-', '')
+    Join-Path (Get-VulnCacheDir) "$h.txt"
+}
+function Test-FreeCache([string]$Uri, [double]$Hours) {
+    $f = Get-FreeCacheFile $Uri
+    $Hours -gt 0 -and (Test-Path -LiteralPath $f) -and ((Get-Date) - (Get-Item -LiteralPath $f).LastWriteTime).TotalHours -lt $Hours
+}
+# One GET to a free public source, kept on disk for $Hours. Returns the text (-Raw) or the parsed JSON.
+function Invoke-FreeGet([string]$Uri, [double]$Hours = 24, [switch]$Raw) {
+    $f = Get-FreeCacheFile $Uri
+    if (Test-FreeCache $Uri $Hours) { $t = [IO.File]::ReadAllText($f, [Text.Encoding]::UTF8) }
+    else {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch { }
+        $hostName = ([Uri]$Uri).Host
+        try { $r = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec 60 -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CustomizedPatchingTool/1.0' }
+        catch {
+            $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+            if ($code -eq 404) { throw "not found at $hostName" }
+            if ($code -in 403, 429, 503) { throw "$hostName refused or limited the request (HTTP $code); try again later" }
+            throw "$hostName could not be reached ($($_.Exception.Message))"
+        }
+        $t = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+        try { New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null; [IO.File]::WriteAllText($f, $t, [Text.Encoding]::UTF8) } catch { }
+    }
+    if ($Raw) { return $t }
+    $t | ConvertFrom-Json
+}
+function Get-VulnCves($Vuln) { @([regex]::Matches("$($Vuln.CveText) $($Vuln.Name)", '(?i)CVE-\d{4}-\d{4,7}') | ForEach-Object { $_.Value.ToUpper() } | Select-Object -Unique) }
+
+# CISA Known Exploited Vulnerabilities (CSV feed: the JSON one is too big for ConvertFrom-Json in PowerShell 5.1).
+$script:KevIndex = $null
+function Get-KevIndex {
+    if ($null -ne $script:KevIndex) { return $script:KevIndex }
+    $csv = Invoke-FreeGet 'https://www.cisa.gov/sites/default/files/csv/known_exploited_vulnerabilities.csv' 24 -Raw
+    $ix = @{}
+    foreach ($r in @($csv | ConvertFrom-Csv)) { if ($r.cveID) { $ix[([string]$r.cveID).ToUpper()] = $r } }
+    $script:KevIndex = $ix; $ix
+}
+# FIRST EPSS: probability (0..1) that a CVE is exploited in the next 30 days. CVE -> [double].
+function Get-EpssScores([string[]]$Cves) {
+    $out = @{}; $list = @($Cves | Where-Object { $_ } | Select-Object -Unique)
+    for ($i = 0; $i -lt $list.Count; $i += 50) {
+        $chunk = @($list[$i..([Math]::Min($i + 49, $list.Count - 1))])
+        $j = Invoke-FreeGet "https://api.first.org/data/v1/epss?cve=$($chunk -join ',')" 24
+        foreach ($d in @($j.data)) { $out[([string]$d.cve).ToUpper()] = [double]$d.epss }
+    }
+    $out
+}
+# Risk of every vulnerability: in CISA KEV (actively exploited) and the highest EPSS of its CVEs. PluginId -> object.
+function Get-VulnRisk($Vulns) {
+    $res = @{}
+    $kev = $null; $kevErr = ''
+    try { $kev = Get-KevIndex } catch { $kevErr = $_.Exception.Message }
+    $all = @($Vulns | ForEach-Object { Get-VulnCves $_ } | Select-Object -Unique)
+    $epss = @{}; $epssErr = ''
+    if ($all) { try { $epss = Get-EpssScores $all } catch { $epssErr = $_.Exception.Message } }
+    foreach ($v in @($Vulns)) {
+        $cves = @(Get-VulnCves $v)
+        $k = if ($kev) { @($cves | ForEach-Object { $kev[$_] } | Where-Object { $_ })[0] } else { $null }
+        $e = @($cves | ForEach-Object { if ($epss.ContainsKey($_)) { $epss[$_] } } | Sort-Object -Descending)[0]
+        $res[[string]$v.PluginId] = [pscustomobject]@{ Kev = [bool]$k; KevDue = $(if ($k) { [string]$k.dueDate } else { '' }); KevAction = $(if ($k) { [string]$k.requiredAction } else { '' })
+            Ransomware = ($k -and [string]$k.knownRansomwareCampaignUse -eq 'Known'); Epss = $(if ($null -ne $e) { [double]$e } else { $null }) }
+    }
+    [pscustomobject]@{ Risk = $res; Errors = @(@($(if ($kevErr) { "CISA KEV: $kevErr" }), $(if ($epssErr) { "EPSS: $epssErr" })) | Where-Object { $_ }) }
+}
+
+# NVD (no key: 5 requests in 30 seconds, so the tool waits between requests that are not in the cache).
+$script:NvdLast = [datetime]::MinValue
+function Get-NvdCve([string]$Cve) {
+    $u = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=$Cve"
+    if (-not (Test-FreeCache $u 168)) {
+        $wait = 6.5 - ((Get-Date) - $script:NvdLast).TotalSeconds
+        if ($wait -gt 0 -and -not $script:NvdNoWait) { Start-Sleep -Milliseconds ([int]($wait * 1000)) }
+        $script:NvdLast = Get-Date
+    }
+    $j = Invoke-FreeGet $u 168
+    @($j.vulnerabilities)[0].cve
+}
+# From an NVD record: the vendor's patch / advisory links, and the first fixed version of an application.
+function Read-NvdFix($Cve) {
+    $links = @(@($Cve.references) | Where-Object { @($_.tags) -match '^(Patch|Vendor Advisory|Mitigation|Release Notes)$' } | ForEach-Object { [string]$_.url } | Select-Object -Unique)
+    $fixed = $null
+    foreach ($cfg in @($Cve.configurations)) {
+        foreach ($n in @($cfg.nodes)) {
+            foreach ($m in @($n.cpeMatch | Where-Object { $_.vulnerable -and $_.versionEndExcluding })) {
+                $p = ([string]$m.criteria).Split(':')
+                if ($p.Count -lt 5 -or $p[2] -ne 'a') { continue }   # applications only (Windows is Microsoft's job)
+                $c = [pscustomobject]@{ Vendor = $p[3]; Product = (($p[4] -replace '_', ' ').Trim()); Version = [string]$m.versionEndExcluding }
+                if (-not $fixed -or (Compare-AppVersion $c.Version $fixed.Version) -gt 0) { $fixed = $c }
+            }
+        }
+    }
+    [pscustomobject]@{ Id = [string]$Cve.id; Links = $links; Fixed = $fixed }
+}
+# The Tenable plugin page (public): solution and see-also, for reports exported without those columns.
+function Get-TenablePluginInfo([string]$PluginId) {
+    if ($PluginId -notmatch '^\d+$') { return $null }
+    $html = Invoke-FreeGet "https://www.tenable.com/plugins/nessus/$PluginId" 168 -Raw
+    $get = { param($name) $m = [regex]::Match($html, '"' + $name + '"\s*:\s*("(?:[^"\\]|\\.)*")'); if ($m.Success) { try { [string]($m.Groups[1].Value | ConvertFrom-Json) } catch { '' } } else { '' } }
+    $sol = & $get 'solution'
+    $see = @()
+    $m = [regex]::Match($html, '"see_also"\s*:\s*\[([^\]]*)\]')
+    if ($m.Success) { $see = @([regex]::Matches($m.Groups[1].Value, 'https?://[^"\\]+') | ForEach-Object { $_.Value } | Select-Object -Unique) }
+    if (-not $sol -and -not $see) { return $null }
+    [pscustomobject]@{ Solution = $sol; SeeAlso = $see }
+}
+# A web search without a key: DuckDuckGo's HTML page, or your SearXNG server (JSON). Returns Title + Url.
+function Search-FreeWeb([string]$Query, $Settings) {
+    $q = [Uri]::EscapeDataString($Query)
+    if ($Settings.WebEngine -eq 'SearXNG') {
+        if (-not $Settings.SearxUrl) { throw 'no SearXNG address in AI settings' }
+        $j = Invoke-FreeGet "$($Settings.SearxUrl.TrimEnd('/'))/search?q=$q&format=json" 72
+        return @(@($j.results) | Select-Object -First 8 | ForEach-Object { [pscustomobject]@{ Title = [string]$_.title; Url = [string]$_.url } })
+    }
+    $html = Invoke-FreeGet "https://html.duckduckgo.com/html/?q=$q" 72 -Raw
+    $out = New-Object System.Collections.ArrayList
+    foreach ($m in [regex]::Matches($html, '<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>')) {
+        $href = [Net.WebUtility]::HtmlDecode($m.Groups[1].Value)
+        $u = [regex]::Match($href, '[?&]uddg=([^&]+)')
+        $url = if ($u.Success) { [Uri]::UnescapeDataString($u.Groups[1].Value) } else { $href }
+        if ($url -notmatch '^https?://' -or $url -match 'duckduckgo\.com/y\.js') { continue }
+        $title = [Net.WebUtility]::HtmlDecode(($m.Groups[2].Value -replace '<[^>]+>', '')).Trim()
+        [void]$out.Add([pscustomobject]@{ Title = $title; Url = $url })
+        if ($out.Count -ge 8) { break }
+    }
+    if (-not $out.Count -and $html -match '(?i)anomaly|captcha|unusual traffic') { throw 'DuckDuckGo asked for a check (too many searches); try again later, or use your own SearXNG' }
+    @($out)
+}
+# Step 1: everything the free sources know about one vulnerability. $Step logs each source (the search trail).
+function Get-VulnIntel($Vuln, $Settings, [scriptblock]$Step) {
+    $cves = @(Get-VulnCves $Vuln | Select-Object -First 10)
+    $in = [pscustomobject]@{ Cves = $cves; Msrc = $null; Kev = $null; Fixed = $null; Links = New-Object System.Collections.ArrayList; Solution = ''; Web = @() }
+    $addLink = { param($u) if ($u -and -not $in.Links.Contains([string]$u)) { [void]$in.Links.Add([string]$u) } }
+    # Microsoft: which KBs fix these CVEs
+    if ($cves) {
+        try { $in.Msrc = Find-MsrcFix $Vuln; & $Step $true '1. Microsoft (MSRC)' "$(@($in.Msrc.Kbs).Count) update(s): $(@($in.Msrc.Kbs | Select-Object -First 4 | ForEach-Object { "KB$_" }) -join ', ')" }
+        catch { & $Step $false '1. Microsoft (MSRC)' $_.Exception.Message }
+    } else { & $Step $false '1. Microsoft (MSRC)' 'no CVE in the report' }
+    # CISA KEV: exploited in the wild, and what CISA requires
+    if ($cves) {
+        try {
+            $kev = Get-KevIndex
+            $in.Kev = @($cves | ForEach-Object { $kev[$_] } | Where-Object { $_ })[0]
+            if ($in.Kev) { & $Step $true '1. CISA KEV' "EXPLOITED in the wild ($($in.Kev.cveID)); fix by $($in.Kev.dueDate): $($in.Kev.requiredAction)" }
+            else { & $Step $false '1. CISA KEV' 'not in the list of exploited vulnerabilities' }
+        } catch { & $Step $false '1. CISA KEV' $_.Exception.Message }
+    }
+    # NVD: vendor patch links and the fixed version
+    if ($cves) {
+        $found = 0
+        foreach ($c in @($cves | Select-Object -First 5)) {
+            try {
+                $rec = Get-NvdCve $c
+                if (-not $rec) { continue }
+                $f = Read-NvdFix $rec; $found++
+                foreach ($u in @($f.Links | Select-Object -First 4)) { & $addLink $u }
+                if ($f.Fixed -and (-not $in.Fixed -or (Compare-AppVersion $f.Fixed.Version $in.Fixed.Version) -gt 0)) { $in.Fixed = $f.Fixed }
+            } catch { & $Step $false '1. NVD' "$($c): $($_.Exception.Message)"; break }
+        }
+        if ($found) { & $Step $true '1. NVD' "$found CVE record(s), $($in.Links.Count) vendor link(s)$(if ($in.Fixed) { "; fixed in $($in.Fixed.Product) $($in.Fixed.Version)" })" }
+    } else { & $Step $false '1. NVD' 'no CVE in the report' }
+    # Tenable plugin page: the solution text when the report had none
+    try {
+        $tp = Get-TenablePluginInfo ([string]$Vuln.PluginId)
+        if ($tp) {
+            $in.Solution = [string]$tp.Solution
+            foreach ($u in @($tp.SeeAlso | Select-Object -First 4)) { & $addLink $u }
+            & $Step ([bool]$tp.Solution) '1. Tenable plugin page' $(if ($tp.Solution) { ($tp.Solution -split "`n")[0].Trim() } else { 'no solution text' })
+        } else { & $Step $false '1. Tenable plugin page' 'nothing found' }
+    } catch { & $Step $false '1. Tenable plugin page' $_.Exception.Message }
+    # Web search: the vendor's advisory
+    if ($Settings.WebEngine -ne 'Off') {
+        $short = ([string]$Vuln.Name -replace '\s*[(].*', '').Trim()
+        $q = if ($cves) { $cves[0] + ' ' + $short + ' fix' } else { '"' + $Vuln.Name + '" remediation' }
+        try {
+            $in.Web = @(Search-FreeWeb $q $Settings)
+            foreach ($w in @($in.Web | Select-Object -First 4)) { & $addLink $w.Url }
+            & $Step ([bool]$in.Web) "1. Web search ($($Settings.WebEngine))" $(if ($in.Web) { "$($in.Web.Count) result(s), first: $($in.Web[0].Url)" } else { 'no results' })
+        } catch { & $Step $false "1. Web search ($($Settings.WebEngine))" $_.Exception.Message }
+    }
+    $in
+}
+# The part of the AI prompt with what step 1 found.
+function Format-VulnIntelForPrompt($Intel) {
+    if (-not $Intel) { return '' }
+    $l = @()
+    if ($Intel.Kev) { $l += "- CISA KEV: actively exploited. Required action: $($Intel.Kev.requiredAction)" }
+    if ($Intel.Fixed) { $l += "- NVD: fixed in $($Intel.Fixed.Product) $($Intel.Fixed.Version) (vendor $($Intel.Fixed.Vendor))" }
+    if ($Intel.Solution) { $l += "- Tenable solution (plugin page): $(($Intel.Solution -replace '\s+', ' ').Trim())" }
+    foreach ($u in @($Intel.Links | Select-Object -First 8)) { $l += "- Official link: $u" }
+    if (-not $l) { return '' }
+    "`nA search of free official sources found (use these, prefer the vendor's advisory):`n$($l -join "`n")"
+}
+# Key of a fix, to group vulnerabilities that share it (one KB set, one app upgrade, one template).
+function Get-VulnFixKey($Fix, [string]$Id = '') {
+    switch ([string]$Fix.Type) {
+        'Windows update' { 'KB:' + ((@($Fix.Kbs) | Sort-Object) -join ',') }
+        'App upgrade' { "APP:$($Fix.AppPattern)>=$($Fix.FixedVersion)" }
+        default { if ($Fix.Source -eq 'Built-in' -and @($Fix.Sources | Where-Object { $_.Source -like 'Fix template:*' }).Count -or $Fix.Source -eq 'Your fix library') { "TPL:$($Fix.Action)" } else { "ONE:$Id" } }
+    }
+}
+# Answers from earlier lookups (AppData\CustomizedPatchingTool\fix-cache.json): PluginId -> { Saved; Fix }.
+function Get-VulnFixCachePath { Join-Path (Split-Path $script:AiSettingsPath) 'fix-cache.json' }
+function Get-VulnFixCache([int]$Days = 7) {
+    $c = @{}
+    $p = Get-VulnFixCachePath
+    if ($Days -le 0 -or -not (Test-Path -LiteralPath $p)) { return $c }
+    try {
+        $j = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($pr in @($j.PSObject.Properties)) {
+            $e = $pr.Value
+            try { if (((Get-Date) - [datetime]::Parse([string]$e.Saved, [Globalization.CultureInfo]::InvariantCulture)).TotalDays -le $Days -and $e.Fix) { $c[$pr.Name] = $e } } catch { }
+        }
+    } catch { }
+    $c
+}
+function Save-VulnFixCache([hashtable]$Fixes) {
+    $p = Get-VulnFixCachePath
+    $all = [ordered]@{}
+    if (Test-Path -LiteralPath $p) { try { $j = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json; foreach ($pr in @($j.PSObject.Properties)) { $all[$pr.Name] = $pr.Value } } catch { } }
+    $now = (Get-Date).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    foreach ($k in @($Fixes.Keys)) { $all[[string]$k] = [pscustomobject]@{ Saved = $now; Fix = $Fixes[$k] } }
+    New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+    [pscustomobject]$all | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $p -Encoding UTF8
+}
+function Clear-VulnLookupCache {
+    Remove-Item -LiteralPath (Get-VulnFixCachePath) -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Get-VulnCacheDir) -Recurse -Force -ErrorAction SilentlyContinue
+    $script:KevIndex = $null; $script:MsrcDocs = @{}
+}
+# Is a provider usable for the chain? Returns '' when yes, else the reason.
+function Get-AiReadyReason([string]$Provider, $Settings, [string]$Key) {
+    if ($Provider -eq 'Ollama') {
+        try { [void](Invoke-AiHttp 'Ollama' "$($Settings.OllamaUrl.TrimEnd('/'))/api/tags" @{} $null 'Get' 5); return '' } catch { return "not running on this PC ($($Settings.OllamaUrl))" }
+    }
+    if (-not $Key) { return "no key saved (free key at $($script:AiProviders[$Provider].Site))" }
+    ''
+}
+# The whole chain for one vulnerability. Returns a fix object like Find-VulnFix, with the search trail in Sources.
+# $Keys: provider -> API key (optional: missing ones are read with Get-AiApiKey). $Log: called with each step.
+function Find-VulnFixChain($Vuln, $Settings, $Products = @(), $SccmApps = @(), [hashtable]$Keys = @{}, [scriptblock]$Log = $null) {
+    $trail = New-Object System.Collections.ArrayList
+    $step = { param($ok, $src, $detail) [void]$trail.Add([pscustomobject]@{ Ok = [bool]$ok; Source = [string]$src; Detail = [string]$detail }); if ($Log) { & $Log "$($src): $detail" } }
+    $done = {
+        param($Fix, [string]$Why)
+        $all = New-Object System.Collections.ArrayList
+        foreach ($t in $trail) { [void]$all.Add($t) }
+        foreach ($s in @($Fix.Sources)) { if ($s -and -not ($s.Source -like '[0-9]. *')) { [void]$all.Add($s) } }
+        $Fix.Sources = @($all)
+        if ($Why) { $Fix.Note = (@($Why, [string]$Fix.Note) | Where-Object { $_ }) -join ' ' }
+        $Fix
+    }
+    # 0. offline: a known fix (template, library, KB, app version) needs no search
+    $base = Find-VulnFix $Vuln $Products $SccmApps
+    if ($base.Type -ne 'Manual') { return $base }
+    foreach ($s in @($base.Sources)) { & $step $s.Ok "0. $($s.Source)" $s.Detail }
+    $intel = $null
+    # 1. free open sources
+    if ($Settings.FreeSources) {
+        $intel = Get-VulnIntel $Vuln $Settings $step
+        if ($intel.Msrc) { return (& $done $intel.Msrc '') }
+        $sol = if ($intel.Fixed) { "Upgrade to $($intel.Fixed.Product) $($intel.Fixed.Version) or later." } elseif ($intel.Solution) { $intel.Solution } else { '' }
+        if ($sol) {
+            $v2 = $Vuln.PSObject.Copy(); $v2.Solution = "$sol`n$($Vuln.Solution)"
+            $f = Find-VulnFix $v2 $Products $SccmApps
+            if ($f.Type -ne 'Manual') {
+                $f.Source = if ($intel.Fixed) { 'NVD (fixed version)' } else { 'Tenable plugin page' }
+                if ($intel.Kev) { $f.Note = "Exploited in the wild (CISA KEV): fix by $($intel.Kev.dueDate)." }
+                return (& $done $f '')
+            }
+        }
+    } else { & $step $false '1. Free open sources' 'turned off in AI settings' }
+    # 2. free AI, then 3. the API
+    $order = @(@($Settings.FreeAi) | Where-Object { $_ }) + @($(if ($Settings.PaidApi) { $Settings.PaidApi }))
+    $order = @($order | Select-Object -Unique)
+    if (-not @($Settings.FreeAi).Count) { & $step $false '2. Free AI' 'turned off in AI settings' }
+    foreach ($p in $order) {
+        $isFree = @($Settings.FreeAi) -contains $p
+        $label = "$(if ($isFree) { '2' } else { '3' }). $($script:AiProviders[$p].Short)$(if (-not $isFree) { ' (API)' })"
+        $key = if ($Keys.ContainsKey($p)) { [string]$Keys[$p] } else { Get-AiApiKey $p }
+        $why = Get-AiReadyReason $p $Settings $key
+        if ($why) { & $step $false $label $why; continue }
+        $s2 = $Settings.PSObject.Copy(); $s2.Provider = $p
+        try {
+            $f = Invoke-AiVulnFix $Vuln $s2 $key $intel
+            & $step $true $label "answered: $(@($f.Sources)[0].Detail)"
+            if ($isFree) { $f.Source = "$($script:AiProviders[$p].Short) (free AI)" }
+            if ($intel -and $intel.Kev) { $f.Note = "Exploited in the wild (CISA KEV): fix by $($intel.Kev.dueDate). $($f.Note)" }
+            return (& $done $f '')
+        } catch { & $step $false $label $_.Exception.Message }
+    }
+    if (-not $Settings.PaidApi) { & $step $false '3. API' 'turned off in AI settings' }
+    $base.Action = 'No source found a fix. Use Copy prompt for an AI chat in your browser, or write the fix yourself.'
+    if ($intel -and $intel.Links.Count) { $base.Note = "Read the vendor links above. $(if ($intel.Kev) { "Exploited in the wild (CISA KEV): fix by $($intel.Kev.dueDate)." })" }
+    & $done $base ''
+}
+# Short name of where a fix came from (the "Fix from" column and filter).
+function Get-VulnFixSourceName($Fix) {
+    if (-not $Fix -or $Fix.Type -eq 'Manual') { return 'None yet' }
+    $s = [string]$Fix.Source
+    if ($s -and $s -ne 'Built-in') { return $s }
+    switch ([string]$Fix.Type) { 'Windows update' { 'Report (KB)' } 'App upgrade' { 'Report (version)' } default { 'Built-in template' } }
 }
