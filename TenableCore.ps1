@@ -1476,7 +1476,7 @@ function Find-VulnFixChain($Vuln, $Settings, $Products = @(), $SccmApps = @(), [
         param($Fix, [string]$Why)
         $all = New-Object System.Collections.ArrayList
         foreach ($t in $trail) { [void]$all.Add($t) }
-        foreach ($s in @($Fix.Sources)) { if ($s -and -not ($s.Source -like '[0-9]. *')) { [void]$all.Add($s) } }
+        foreach ($s in $Fix.Sources) { if ($s -and -not ($s.Source -like '[0-9]. *')) { [void]$all.Add($s) } }
         $Fix.Sources = @($all)
         if ($Why) { $Fix.Note = (@($Why, [string]$Fix.Note) | Where-Object { $_ }) -join ' ' }
         $Fix
@@ -1484,7 +1484,7 @@ function Find-VulnFixChain($Vuln, $Settings, $Products = @(), $SccmApps = @(), [
     # 0. offline: a known fix (template, library, KB, app version) needs no search
     $base = Find-VulnFix $Vuln $Products $SccmApps
     if ($base.Type -ne 'Manual') { return $base }
-    foreach ($s in @($base.Sources)) { & $step $s.Ok "0. $($s.Source)" $s.Detail }
+    foreach ($s in $base.Sources) { & $step $s.Ok "0. $($s.Source)" $s.Detail }
     $intel = $null
     # 1. free open sources
     if ($Settings.FreeSources) {
@@ -1514,7 +1514,7 @@ function Find-VulnFixChain($Vuln, $Settings, $Products = @(), $SccmApps = @(), [
         $s2 = $Settings.PSObject.Copy(); $s2.Provider = $p
         try {
             $f = Invoke-AiVulnFix $Vuln $s2 $key $intel
-            & $step $true $label "answered: $(@($f.Sources)[0].Detail)"
+            & $step $true $label "answered: $(($f.Sources | Select-Object -First 1).Detail)"
             if ($isFree) { $f.Source = "$($script:AiProviders[$p].Short) (free AI)" }
             if ($intel -and $intel.Kev) { $f.Note = "Exploited in the wild (CISA KEV): fix by $($intel.Kev.dueDate). $($f.Note)" }
             return (& $done $f '')
