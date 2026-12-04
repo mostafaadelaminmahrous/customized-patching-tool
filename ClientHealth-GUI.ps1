@@ -67,6 +67,464 @@ function Save-ChState {
     } catch { }
 }
 
+# ================================================================ -PortsOnly: the SCCM to Agent Port Checker window
+# (WPF, same look as the main tool's modern window and the client-side SCCM Port Checker)
+if ($PortsOnly -and -not $HostPage) {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
+    Enter-SingleInstance 'AgentPorts'
+    $apBrand = [pscustomobject]@{ Company = ''; Color = '#1F4E79' }
+    $bf = Join-Path $PSScriptRoot 'branding.json'
+    if (Test-Path -LiteralPath $bf) { try { $s = Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json; if ($s.Company) { $apBrand.Company = [string]$s.Company }; if ([string]$s.Color -match '^#[0-9A-Fa-f]{6}$') { $apBrand.Color = [string]$s.Color } } catch { } }
+    $ac = [Drawing.ColorTranslator]::FromHtml($apBrand.Color)
+    $onAccent = if ((0.299 * $ac.R + 0.587 * $ac.G + 0.114 * $ac.B) / 255 -gt 0.6) { '#1B1F24' } else { '#FFFFFF' }
+    $soft = '#{0:X2}{1:X2}{2:X2}' -f [int](255 - (255 - $ac.R) * 0.12), [int](255 - (255 - $ac.G) * 0.12), [int](255 - (255 - $ac.B) * 0.12)
+
+    [xml]$apXaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="SCCM to Agent Port Checker" Width="1240" Height="820" MinWidth="960" MinHeight="600"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13" Background="#F5F6F8" Foreground="#1B1F24"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <Window.Resources>
+    <SolidColorBrush x:Key="Accent" Color="#1F4E79"/>
+    <SolidColorBrush x:Key="AccentText" Color="#FFFFFF"/>
+    <SolidColorBrush x:Key="AccentSoft" Color="#E4ECF4"/>
+    <SolidColorBrush x:Key="Line" Color="#E3E6EA"/>
+    <SolidColorBrush x:Key="SubText" Color="#5F6670"/>
+    <Style x:Key="Sub" TargetType="TextBlock"><Setter Property="Foreground" Value="{StaticResource SubText}"/><Setter Property="TextWrapping" Value="Wrap"/></Style>
+    <Style x:Key="H2" TargetType="TextBlock"><Setter Property="FontSize" Value="15"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style x:Key="Card" TargetType="Border">
+      <Setter Property="Background" Value="White"/><Setter Property="BorderBrush" Value="{StaticResource Line}"/>
+      <Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="8"/><Setter Property="Padding" Value="16,14"/>
+    </Style>
+    <Style TargetType="Button">
+      <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="#1B1F24"/>
+      <Setter Property="BorderBrush" Value="#D5DAE0"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="14,6"/><Setter Property="Margin" Value="0,0,8,0"/><Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="Opacity" Value="0.85"/></Trigger>
+              <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value="0.45"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style x:Key="Primary" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="{DynamicResource Accent}"/><Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
+      <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Padding" Value="22,9"/>
+    </Style>
+    <Style x:Key="OnAccent" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+      <Setter Property="Background" Value="#26FFFFFF"/><Setter Property="Foreground" Value="{DynamicResource AccentText}"/><Setter Property="BorderBrush" Value="#59FFFFFF"/><Setter Property="Margin" Value="0"/>
+    </Style>
+    <Style x:Key="PortChip" TargetType="CheckBox">
+      <Setter Property="Margin" Value="0,0,6,6"/><Setter Property="Cursor" Value="Hand"/><Setter Property="Foreground" Value="#1B1F24"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="CheckBox">
+            <Border x:Name="b" BorderThickness="1" BorderBrush="#D5DAE0" Background="White" CornerRadius="15" Padding="9,4,11,4">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock x:Name="m" Text="&#xE73E;" FontFamily="Segoe MDL2 Assets" FontSize="11" Margin="0,1,6,0" VerticalAlignment="Center" Foreground="{DynamicResource Accent}" Visibility="Hidden"/>
+                <ContentPresenter VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsChecked" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/><Setter TargetName="m" Property="Visibility" Value="Visible"/></Trigger>
+              <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="b" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="CheckBox"><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+    <Style TargetType="RadioButton"><Setter Property="VerticalContentAlignment" Value="Center"/></Style>
+    <Style TargetType="TextBox"><Setter Property="BorderBrush" Value="#D5DAE0"/><Setter Property="Padding" Value="6,5"/></Style>
+    <Style x:Key="Tile" TargetType="Border">
+      <Setter Property="Background" Value="#F7F8FA"/><Setter Property="BorderBrush" Value="{StaticResource Line}"/><Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="CornerRadius" Value="8"/><Setter Property="Padding" Value="14,6"/><Setter Property="Margin" Value="8,0,0,0"/><Setter Property="MinWidth" Value="92"/>
+    </Style>
+    <Style x:Key="TileNum" TargetType="TextBlock"><Setter Property="FontSize" Value="22"/><Setter Property="FontWeight" Value="SemiBold"/></Style>
+    <Style x:Key="TileLbl" TargetType="TextBlock"><Setter Property="FontSize" Value="11.5"/><Setter Property="Foreground" Value="{StaticResource SubText}"/></Style>
+    <Style TargetType="DataGrid">
+      <Setter Property="Background" Value="White"/><Setter Property="BorderThickness" Value="0"/><Setter Property="GridLinesVisibility" Value="Horizontal"/>
+      <Setter Property="HorizontalGridLinesBrush" Value="{StaticResource Line}"/><Setter Property="VerticalGridLinesBrush" Value="Transparent"/><Setter Property="HeadersVisibility" Value="Column"/>
+      <Setter Property="RowHeight" Value="34"/><Setter Property="AutoGenerateColumns" Value="False"/><Setter Property="CanUserAddRows" Value="False"/>
+      <Setter Property="CanUserDeleteRows" Value="False"/><Setter Property="IsReadOnly" Value="True"/><Setter Property="SelectionMode" Value="Extended"/>
+    </Style>
+    <Style TargetType="DataGridColumnHeader">
+      <Setter Property="Background" Value="White"/><Setter Property="Foreground" Value="{StaticResource SubText}"/><Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Padding" Value="8,8"/><Setter Property="BorderBrush" Value="{StaticResource Line}"/><Setter Property="BorderThickness" Value="0,0,0,1"/>
+    </Style>
+    <Style TargetType="DataGridRow"><Setter Property="Background" Value="{Binding RowBg}"/></Style>
+    <Style TargetType="DataGridCell">
+      <Style.Resources><Style TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/></Style></Style.Resources>
+      <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="8,0"/><Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="DataGridCell">
+            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}"><ContentPresenter VerticalAlignment="Center"/></Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="{DynamicResource AccentSoft}"/><Setter Property="Foreground" Value="#1B1F24"/></Trigger></Style.Triggers>
+    </Style>
+    <DataTemplate x:Key="ResultPill">
+      <Border Background="{Binding PillBg}" CornerRadius="10" Padding="10,2" HorizontalAlignment="Left"><TextBlock Text="{Binding Pill}" Foreground="{Binding PillFg}" FontSize="12" FontWeight="SemiBold"/></Border>
+    </DataTemplate>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border Grid.Row="0" Background="{DynamicResource Accent}" Padding="20,12">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Border Width="42" Height="42" CornerRadius="10" Background="#26FFFFFF" VerticalAlignment="Center">
+          <TextBlock Text="&#xE968;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="{DynamicResource AccentText}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <StackPanel Grid.Column="1" Margin="14,0,16,0" VerticalAlignment="Center">
+          <TextBlock Text="SCCM to Agent Port Checker" FontSize="20" FontWeight="SemiBold" Foreground="{DynamicResource AccentText}" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="SubTitle" Text="Checks, from each SCCM server, the ports SCCM needs to reach every agent" Foreground="{DynamicResource AccentText}" Opacity="0.85" TextTrimming="CharacterEllipsis"/>
+        </StackPanel>
+        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+          <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+            <TextBlock Text="REMOTING ACCOUNT" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentText}" Opacity="0.75" HorizontalAlignment="Right"/>
+            <TextBlock x:Name="AccountText" FontWeight="SemiBold" Foreground="{DynamicResource AccentText}" MaxWidth="260" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right"/>
+          </StackPanel>
+          <Button x:Name="BtnRunAs" Style="{StaticResource OnAccent}" Content="Run as..." ToolTip="Use another account for PowerShell remoting to the SCCM servers"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" Margin="16,14,16,12">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="350"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+      <!-- left: what to check -->
+      <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel>
+          <Border Style="{StaticResource Card}">
+            <StackPanel>
+              <TextBlock Text="1. Agents to check" Style="{StaticResource H2}"/>
+              <TextBlock Text="Name or IP, one per line (or import a .txt, .csv or .xlsx list)." Style="{StaticResource Sub}" Margin="0,2,0,8"/>
+              <TextBox x:Name="HostBox" Height="150" AcceptsReturn="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="13"/>
+              <Grid Margin="0,8,0,0">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <Button x:Name="BtnImport" Content="Import list..."/>
+                <Button x:Name="BtnClear" Grid.Column="1" Content="Clear"/>
+                <TextBlock x:Name="CountText" Grid.Column="2" Style="{StaticResource Sub}" TextWrapping="NoWrap" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+            <StackPanel>
+              <TextBlock Text="2. Test from" Style="{StaticResource H2}"/>
+              <RadioButton x:Name="RadServer" GroupName="from" Margin="0,8,0,0">
+                <TextBlock Text="The SCCM servers (one per line, IP or name)" TextWrapping="Wrap"/>
+              </RadioButton>
+              <TextBox x:Name="ServerBox" Height="62" Margin="20,6,0,0" AcceptsReturn="True" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="13"
+                       ToolTip="The check runs ON each SCCM server, so it tests exactly the paths the firewall team must open. Needs WinRM to each server."/>
+              <RadioButton x:Name="RadLocal" GroupName="from" Margin="0,8,0,0">
+                <TextBlock x:Name="RadLocalText" TextWrapping="Wrap"/>
+              </RadioButton>
+            </StackPanel>
+          </Border>
+          <Border Style="{StaticResource Card}" Margin="0,12,0,0">
+            <StackPanel>
+              <TextBlock Text="3. Ports (SCCM server to agent)" Style="{StaticResource H2}"/>
+              <TextBlock Text="Point at a port to see what SCCM uses it for." Style="{StaticResource Sub}" Margin="0,2,0,8"/>
+              <WrapPanel x:Name="PortPanel"/>
+              <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                <TextBlock Text="Wait for an answer" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                <ComboBox x:Name="CmbTimeout" Width="90"/>
+              </StackPanel>
+              <Button x:Name="BtnRun" Style="{StaticResource Primary}" Margin="0,14,0,0" HorizontalAlignment="Stretch">
+                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="12" Margin="0,1,8,0" VerticalAlignment="Center"/><TextBlock x:Name="BtnRunText" Text="Check ports"/></StackPanel>
+              </Button>
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ScrollViewer>
+
+      <!-- right: result -->
+      <Border Grid.Column="2" Style="{StaticResource Card}" Padding="16,14,16,12">
+        <Grid>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="120"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Grid Grid.Row="0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+              <Grid>
+                <TextBlock Text="Result" Style="{StaticResource H2}"/>
+                <CheckBox x:Name="ChkClosed" Content="Closed only" HorizontalAlignment="Right"/>
+              </Grid>
+              <Border x:Name="SumBox" Background="#EEF0F3" CornerRadius="6" Padding="10,6" Margin="0,6,0,0" HorizontalAlignment="Left">
+                <TextBlock x:Name="SumText" Text="Enter the agents on the left, then click &quot;Check ports&quot;. Closed ports turn red." Foreground="#5F6670" FontWeight="SemiBold" TextWrapping="Wrap"/>
+              </Border>
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+              <Border Style="{StaticResource Tile}"><StackPanel><TextBlock x:Name="NumAgents" Text="-" Style="{StaticResource TileNum}"/><TextBlock Text="Checks" Style="{StaticResource TileLbl}"/></StackPanel></Border>
+              <Border Style="{StaticResource Tile}"><StackPanel><TextBlock x:Name="NumBad" Text="-" Style="{StaticResource TileNum}" Foreground="#C42B1C"/><TextBlock Text="Closed ports" Style="{StaticResource TileLbl}"/></StackPanel></Border>
+              <Border Style="{StaticResource Tile}"><StackPanel><TextBlock x:Name="NumOk" Text="-" Style="{StaticResource TileNum}" Foreground="#1E7B34"/><TextBlock Text="All open" Style="{StaticResource TileLbl}"/></StackPanel></Border>
+              <Border Style="{StaticResource Tile}"><StackPanel><TextBlock x:Name="NumOff" Text="-" Style="{StaticResource TileNum}" Foreground="#9A5B00"/><TextBlock Text="Offline" Style="{StaticResource TileLbl}"/></StackPanel></Border>
+            </StackPanel>
+          </Grid>
+          <Border Grid.Row="1" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="6" Margin="0,12,0,10" Padding="1">
+            <DataGrid x:Name="Results"/>
+          </Border>
+          <StackPanel Grid.Row="2">
+            <TextBlock Text="Ticket text for the security team" FontWeight="SemiBold" Margin="0,0,0,4"/>
+            <TextBox x:Name="TicketBox" Height="104" IsReadOnly="True" FontFamily="Consolas" FontSize="12" Background="#FAFBFC" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"/>
+          </StackPanel>
+          <Grid Grid.Row="3" Margin="0,10,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal">
+              <Button x:Name="BtnCopy" Content="Copy ticket text" IsEnabled="False"/>
+              <Button x:Name="BtnExport" Content="Export report..." IsEnabled="False"/>
+            </StackPanel>
+            <Button x:Name="BtnClient" Grid.Column="2" Content="Client-side checker..." Margin="0"
+                    ToolTip="Copy the small SCCM Port Checker (agent to SCCM) to a folder or share, to run on a client"/>
+          </Grid>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="2" Background="#EDEFF2" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,5">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <TextBlock x:Name="StatusText" Text="Ready." Style="{StaticResource Sub}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
+        <TextBlock Grid.Column="1" Text="Developed by Mostafa Adel Amin" FontWeight="SemiBold" FontSize="12"/>
+        <TextBlock x:Name="FooterRight" Grid.Column="2" Text="Port list: Microsoft Learn" Style="{StaticResource Sub}" FontSize="12" HorizontalAlignment="Right" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="12,0,0,0"/>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
+'@
+    $chWin = [Windows.Markup.XamlReader]::Load((New-Object Xml.XmlNodeReader $apXaml))
+    $El = @{}; foreach ($n in $apXaml.SelectNodes('//*[@*[local-name()="Name"]]')) { $k = $n.GetAttribute('Name', 'http://schemas.microsoft.com/winfx/2006/xaml'); if ($k -and $k -notin 'b', 'm') { $El[$k] = $chWin.FindName($k) } }
+    function ConvertTo-ApBrush([string]$Hex) { $b = New-Object Windows.Media.SolidColorBrush ([Windows.Media.ColorConverter]::ConvertFromString($Hex)); $b.Freeze(); $b.PSObject.BaseObject }
+    $chWin.Resources['Accent'] = ConvertTo-ApBrush $apBrand.Color
+    $chWin.Resources['AccentText'] = ConvertTo-ApBrush $onAccent
+    $chWin.Resources['AccentSoft'] = ConvertTo-ApBrush $soft
+    # background, text, word, row background
+    $script:ApLevel = @{ Ok = @('#E6F4EA', '#1E7B34'); Bad = @('#C42B1C', '#FFFFFF'); Offline = @('#FFF4E0', '#9A5B00'); Unknown = @('#EEF0F3', '#5F6670') }
+    if ($apBrand.Company) { $El.SubTitle.Text = "$($apBrand.Company)  |  checks, from each SCCM server, the ports SCCM needs to reach every agent"; $El.FooterRight.Text = "$($apBrand.Company)  |  Port list: Microsoft Learn" }
+    $El.AccountText.Text = "$env:USERDOMAIN\$env:USERNAME"
+    $El.HostBox.Text = ([string]$script:ChState.PortHosts) -replace '\r?\n', "`r`n"
+    $El.ServerBox.Text = ([string]$script:ChState.Server) -replace '\r?\n', "`r`n"
+    $El.RadLocalText.Text = "This computer ($env:COMPUTERNAME)"
+    $El.RadServer.IsChecked = [bool]$script:ChState.FromServer; $El.RadLocal.IsChecked = -not $script:ChState.FromServer
+    foreach ($ms in 1000, 2000, 3000, 5000, 10000) { [void]$El.CmbTimeout.Items.Add("$($ms / 1000) s") }
+    $t0 = [Math]::Max(1000, [int]$script:ChState.TimeoutMs); $El.CmbTimeout.SelectedIndex = [Math]::Max(0, [array]::IndexOf([int[]](1000, 2000, 3000, 5000, 10000), @(1000, 2000, 3000, 5000, 10000 | Where-Object { $_ -ge $t0 })[0]))
+    $script:ApChips = @{}
+    foreach ($p in $script:ServerToClientPorts) {
+        $cb = New-Object Windows.Controls.CheckBox
+        $cb.Style = $chWin.Resources['PortChip']; $cb.IsChecked = (@($script:ChState.Ports) -contains $p.Key)
+        $cb.Content = if ($p.Kind -eq 'Icmp') { 'Ping' } elseif ($p.Kind -eq 'Wmi') { 'RPC dynamic' } else { "$($p.Port) $($p.Name)" }
+        $cb.ToolTip = "$($p.Label) - $($p.Name)`n$($p.Purpose)"
+        [void]$El.PortPanel.Children.Add($cb); $script:ApChips[$p.Key] = $cb
+    }
+    $script:ChCred = $null; $script:PtRows = @(); $script:PtPorts = @(); $script:PtSync = $null
+
+    function Set-ChStatus([string]$Text, [string]$Level = '') {
+        $El.StatusText.Text = $Text
+        $El.StatusText.Foreground = ConvertTo-ApBrush $(switch ($Level) { 'Bad' { '#B3261E' } 'Ok' { '#1E7B34' } default { '#5F6670' } })
+    }
+    function Set-ApSummary([string]$Text, [string]$Kind = '') {
+        $c = switch ($Kind) { 'Bad' { @('#FDE7E5', '#B3261E') } 'Warn' { @('#FFF4E0', '#9A5B00') } 'Ok' { @('#E6F4EA', '#1E7B34') } 'Busy' { @($soft, $apBrand.Color) } default { @('#EEF0F3', '#5F6670') } }
+        $El.SumBox.Background = ConvertTo-ApBrush $c[0]; $El.SumText.Foreground = ConvertTo-ApBrush $c[1]; $El.SumText.Text = $Text
+    }
+    function Get-ApTimeout { @(1000, 2000, 3000, 5000, 10000)[[Math]::Max(0, $El.CmbTimeout.SelectedIndex)] }
+    function Save-ChState {
+        try {
+            $script:ChState.PortHosts = $El.HostBox.Text; $script:ChState.FromServer = [bool]$El.RadServer.IsChecked; $script:ChState.Server = $El.ServerBox.Text.Trim()
+            $script:ChState.Ports = @($script:ServerToClientPorts | Where-Object { $script:ApChips[$_.Key].IsChecked } | ForEach-Object Key)
+            $script:ChState.TimeoutMs = Get-ApTimeout
+            $script:ChState | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $script:ChStateFile -Encoding UTF8
+        } catch { }
+    }
+    function Update-ApCount { $n = @(ConvertTo-HostList $El.HostBox.Text).Count; $El.CountText.Text = if ($n -eq 1) { '1 agent' } else { "$n agents" } }
+    # A text cell that is a colored pill (one column per port).
+    function New-ApPillColumn([string]$Header, [string]$Key, [double]$Width, [string]$Tip = '') {
+        $x = "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Border Background='{Binding B_$Key}' CornerRadius='9' Padding='8,1' HorizontalAlignment='Center' ToolTip='{Binding T_$Key}'><TextBlock Text='{Binding S_$Key}' Foreground='{Binding F_$Key}' FontSize='12' FontWeight='SemiBold'/></Border></DataTemplate>"
+        $col = New-Object Windows.Controls.DataGridTemplateColumn
+        $col.CellTemplate = [Windows.Markup.XamlReader]::Parse($x); $col.Width = New-Object Windows.Controls.DataGridLength($Width); $col.MinWidth = $Width; $col.SortMemberPath = "S_$Key"
+        $h = New-Object Windows.Controls.TextBlock -Property @{ Text = $Header; TextAlignment = 'Center' }; if ($Tip) { $h.ToolTip = $Tip }
+        $col.Header = $h; $col
+    }
+    function New-ApTextColumn([string]$Header, [string]$Path, $Width, [double]$Min) {
+        $col = New-Object Windows.Controls.DataGridTextColumn -Property @{ Header = $Header; Binding = (New-Object Windows.Data.Binding $Path); MinWidth = $Min }
+        $col.Width = if ($Width -eq '*') { New-Object Windows.Controls.DataGridLength(1, 'Star') } else { New-Object Windows.Controls.DataGridLength([double]$Width) }
+        $col
+    }
+    function Show-PtRows {
+        $g = $El.Results; $g.Columns.Clear()
+        $multi = @($script:PtRows | ForEach-Object From | Select-Object -Unique).Count -gt 1
+        if ($multi) { $g.Columns.Add((New-ApTextColumn 'From SCCM server' 'From' 130 110)) }
+        $g.Columns.Add((New-ApTextColumn 'Agent' 'Name' '*' 130)); $g.Columns.Add((New-ApTextColumn 'IP' 'IP' 108 108))
+        foreach ($p in $script:PtPorts) { $g.Columns.Add((New-ApPillColumn $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { [string]$p.Port }) $p.Key 74 "$($p.Label) - $($p.Name): $($p.Purpose)")) }
+        $rc = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = 'Result'; CellTemplate = $chWin.Resources['ResultPill']; MinWidth = 150; SortMemberPath = 'Pill' }
+        $rc.Width = New-Object Windows.Controls.DataGridLength(1, 'Star'); $g.Columns.Add($rc)
+        $items = foreach ($r in @($script:PtRows | Sort-Object Name, From)) {
+            $v = Get-PortScanVerdict $r $script:PtPorts
+            if ($El.ChkClosed.IsChecked -and $v.Level -eq 'Ok') { continue }
+            $lv = $script:ApLevel[$(if ($v.Level -in 'Ok', 'Bad', 'Offline') { $v.Level } else { 'Unknown' })]
+            $o = [ordered]@{ From = $r.From; Name = $r.Name; IP = $(if ($r.IP) { $r.IP } else { '-' }); Level = $v.Level; Pill = $v.Text; PillBg = $lv[0]; PillFg = $lv[1]; RowBg = $(if ($v.Level -eq 'Bad') { '#FDF0EE' } else { '#FFFFFF' }) }
+            foreach ($p in $script:PtPorts) {
+                $s = $r.Ports[$p.Key]
+                $k = if (-not $s) { 'none' } elseif ($s.Status -eq 'Open') { 'Ok' } elseif ($s.Status -eq 'Closed') { if ($v.Level -eq 'Offline') { 'Offline' } else { 'Bad' } } else { 'Unknown' }
+                $c = if ($k -eq 'none') { @('Transparent', '#5F6670') } else { $script:ApLevel[$k] }
+                $o["S_$($p.Key)"] = if (-not $s) { '-' } elseif ($s.Status -eq 'Open') { 'Open' } elseif ($s.Status -eq 'Closed') { 'Closed' } else { '?' }
+                $o["B_$($p.Key)"] = $c[0]; $o["F_$($p.Key)"] = $c[1]; $o["T_$($p.Key)"] = "$($p.Label) $($p.Name): $(if ($s) { $s.Detail })"
+            }
+            [pscustomobject]$o
+        }
+        $g.ItemsSource = @($items)
+        $all = @($script:PtRows); $lv = @($all | ForEach-Object { (Get-PortScanVerdict $_ $script:PtPorts).Level })
+        $bad = @($lv | Where-Object { $_ -eq 'Bad' }).Count; $off = @($lv | Where-Object { $_ -in 'Offline', 'Unknown' }).Count
+        $El.NumAgents.Text = $all.Count; $El.NumBad.Text = $bad; $El.NumOk.Text = $all.Count - $bad - $off; $El.NumOff.Text = $off
+        if ($all.Count) {
+            $from = @($all | ForEach-Object From | Select-Object -Unique)
+            $t = if ($bad) { "$bad agent check(s) have closed ports: they need a firewall rule." } elseif ($off) { 'No closed ports, but some agents are offline or not found.' } else { 'Every port is open on every agent.' }
+            if ($from.Count) { $t += "  (from $($from -join ', '))" }
+            Set-ApSummary $t $(if ($bad) { 'Bad' } elseif ($off) { 'Warn' } else { 'Ok' })
+        }
+        $El.TicketBox.Text = if ($all.Count) { (New-PortTicketText $script:PtRows $script:PtPorts) -replace "`r?`n", "`r`n" } else { '' }
+        $El.BtnCopy.IsEnabled = $El.BtnExport.IsEnabled = [bool]$all.Count
+    }
+    # Shows sample results (screenshots and tests, no network needed).
+    function Show-PtSample($PortRows, $Ports) { $script:PtPorts = $Ports; $script:PtRows = @($PortRows); Show-PtRows }
+
+    # The scan runs in one background runspace, in batches of 25 agents; from the SCCM servers it
+    # uses one remoting session per server.
+    $script:PtTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(300) }
+    $El.BtnRun.Add_Click({
+        if ($script:PtSync -and -not $script:PtSync.Done) { return }
+        $hosts = @(ConvertTo-HostList $El.HostBox.Text)
+        if (-not $hosts.Count) { Set-ApSummary 'Enter or import at least one agent (box 1).' 'Bad'; return }
+        $ports = @($script:ServerToClientPorts | Where-Object { $script:ApChips[$_.Key].IsChecked })
+        if (-not $ports.Count) { Set-ApSummary 'Tick at least one port (box 3).' 'Bad'; return }
+        $servers = if ($El.RadServer.IsChecked) { @(ConvertTo-HostList $El.ServerBox.Text) } else { @('') }
+        if ($El.RadServer.IsChecked -and -not $servers.Count) { Set-ApSummary 'Enter at least one SCCM server (box 2), or choose "This computer".' 'Bad'; return }
+        Save-ChState
+        $script:PtPorts = $ports; $script:PtRows = @(); Show-PtRows
+        $sync = [hashtable]::Synchronized(@{ Done = $false; Rows = (New-Object System.Collections.ArrayList); Count = 0; Total = $hosts.Count * $servers.Count; Error = ''; Errors = (New-Object System.Collections.ArrayList); Cancel = $false; Server = '' })
+        $script:PtSync = $sync
+        $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
+        $ps = [powershell]::Create(); $ps.Runspace = $rs
+        [void]$ps.AddScript({
+            param($Core, $Hosts, $Ports, $Timeout, $Servers, $Cred, $Sync)
+            try {
+                . $Core
+                $done = 0
+                foreach ($Server in $Servers) {
+                    if ($Sync.Cancel) { break }
+                    $Sync.Server = $(if ($Server) { $Server } else { $env:COMPUTERNAME })
+                    $session = $null
+                    if ($Server) {
+                        $p = @{ ComputerName = $Server; ErrorAction = 'Stop' }; if ($Cred) { $p.Credential = $Cred }
+                        try { $session = New-PSSession @p }
+                        catch { [void]$Sync.Errors.Add("PowerShell remoting to $Server failed: $($_.Exception.Message)"); $done += $Hosts.Count; $Sync.Count = $done; continue }
+                    }
+                    try {
+                        for ($i = 0; $i -lt $Hosts.Count -and -not $Sync.Cancel; $i += 25) {
+                            $batch = @($Hosts[$i..([Math]::Min($i + 24, $Hosts.Count - 1))])
+                            foreach ($r in @(Invoke-SccmPortScan $batch $Ports $Timeout $session)) { [void]$Sync.Rows.Add($r) }
+                            $Sync.Count = $done + [Math]::Min($i + 25, $Hosts.Count)
+                        }
+                    } catch { [void]$Sync.Errors.Add("Check from $($Sync.Server) failed: $($_.Exception.Message)") }
+                    finally { if ($session) { Remove-PSSession $session } }
+                    $done += $Hosts.Count; $Sync.Count = $done
+                }
+            } catch { $Sync.Error = $_.Exception.Message }
+            $Sync.Done = $true
+        }).AddArgument($script:ChCore).AddArgument($hosts).AddArgument($ports).AddArgument((Get-ApTimeout)).AddArgument($servers).AddArgument($script:ChCred).AddArgument($sync)
+        $sync.PS = $ps; $sync.Handle = $ps.BeginInvoke(); $sync.Started = Get-Date
+        $El.BtnRun.IsEnabled = $false; $El.BtnRunText.Text = 'Checking...'
+        Set-ApSummary "Checking $($hosts.Count) agent(s) from $(if ($servers[0]) { $servers -join ', ' } else { $env:COMPUTERNAME })..." 'Busy'
+        $script:PtTimer.Start()
+    })
+    $script:PtTimer.Add_Tick({
+        $s = $script:PtSync; if (-not $s) { $script:PtTimer.Stop(); return }
+        $sec = [int]((Get-Date) - $s.Started).TotalSeconds
+        if (-not $s.Done) { Set-ApSummary "Checking ports from $($s.Server): $($s.Count) of $($s.Total) check(s) done ($sec s)..." 'Busy'; return }
+        $script:PtTimer.Stop()
+        try { $s.PS.EndInvoke($s.Handle) | Out-Null; $s.PS.Runspace.Close(); $s.PS.Dispose() } catch { }
+        $script:PtRows = @($s.Rows.ToArray())
+        Show-PtRows
+        $El.BtnRun.IsEnabled = $true; $El.BtnRunText.Text = 'Check ports'
+        $errs = @($s.Errors.ToArray())
+        if ($s.Error) { Set-ChStatus "Port check stopped: $($s.Error)" 'Bad'; Set-ApSummary "Port check stopped: $($s.Error)" 'Bad' }
+        elseif ($errs.Count) { Set-ChStatus "Done in $sec s, but: $($errs -join ' | ') (choose 'This computer', or enable WinRM on that server)" 'Bad'; if (-not $script:PtRows.Count) { Set-ApSummary ($errs -join ' | ') 'Bad' } }
+        else { Set-ChStatus "Port check done in $sec s." 'Ok' }
+    })
+    $El.HostBox.Add_TextChanged({ Update-ApCount })
+    $El.BtnClear.Add_Click({ $El.HostBox.Clear(); [void]$El.HostBox.Focus() })
+    $El.BtnImport.Add_Click({
+        $d = New-Object Microsoft.Win32.OpenFileDialog -Property @{ Filter = 'Machine lists (*.txt;*.csv;*.xlsx)|*.txt;*.csv;*.xlsx|All files (*.*)|*.*'; Title = 'Import a list of agents' }
+        if (-not $d.ShowDialog($chWin)) { return }
+        try {
+            $l = @(Import-HostListFile $d.FileName)
+            $El.HostBox.Text = (@(ConvertTo-HostList ($El.HostBox.Text + "`n" + ($l -join "`n")))) -join "`r`n"
+            Set-ChStatus "Imported $($l.Count) agent(s) from $([IO.Path]::GetFileName($d.FileName))." 'Ok'
+        } catch { Set-ChStatus "Could not read $($d.FileName): $($_.Exception.Message)" 'Bad' }
+    })
+    $El.ServerBox.Add_GotFocus({ $El.RadServer.IsChecked = $true })
+    $El.BtnRunAs.Add_Click({
+        try {
+            $c = Get-Credential -Message 'Account for PowerShell remoting to the SCCM servers (Cancel = use your own account)'
+            if ($c) { $script:ChCred = $c; $El.AccountText.Text = $c.UserName } else { $script:ChCred = $null; $El.AccountText.Text = "$env:USERDOMAIN\$env:USERNAME" }
+        } catch { $script:ChCred = $null; $El.AccountText.Text = "$env:USERDOMAIN\$env:USERNAME" }
+    })
+    $El.ChkClosed.Add_Click({ Show-PtRows })
+    $El.BtnCopy.Add_Click({
+        $ok = $false
+        for ($i = 0; $i -lt 5 -and -not $ok; $i++) { try { [Windows.Clipboard]::SetText($El.TicketBox.Text); $ok = $true } catch { Start-Sleep -Milliseconds 150 } }
+        if ($ok) { Set-ChStatus 'Ticket text copied. Paste it into the ticket for the security team.' 'Ok' }
+        else { [void]$El.TicketBox.Focus(); $El.TicketBox.SelectAll(); Set-ChStatus 'Another program holds the clipboard: the text is selected, press Ctrl+C.' 'Bad' }
+    })
+    $El.BtnExport.Add_Click({
+        $d = New-Object Microsoft.Win32.SaveFileDialog -Property @{ Filter = 'HTML report (*.html)|*.html'; FileName = "SCCM-port-check-$(Get-Date -Format 'yyyyMMdd-HHmm').html"; Title = 'Save the port report (a CSV and the ticket text are saved next to it)' }
+        if (-not $d.ShowDialog($chWin)) { return }
+        try {
+            [IO.File]::WriteAllText($d.FileName, (New-PortScanHtml $script:PtRows $script:PtPorts $apBrand.Company $apBrand.Color), (New-Object Text.UTF8Encoding($true)))
+            ConvertTo-PortScanCsvRows $script:PtRows $script:PtPorts | Export-Csv -LiteralPath ([IO.Path]::ChangeExtension($d.FileName, '.csv')) -NoTypeInformation -Encoding UTF8
+            [IO.File]::WriteAllText([IO.Path]::ChangeExtension($d.FileName, '.txt'), $El.TicketBox.Text, (New-Object Text.UTF8Encoding($true)))
+            Set-ChStatus "Saved $($d.FileName) (+ .csv and .txt)." 'Ok'
+            try { Start-Process $d.FileName } catch { }
+        } catch { Set-ChStatus "Not saved: $($_.Exception.Message)" 'Bad' }
+    })
+    $El.BtnClient.Add_Click({
+        $have = @('SccmPortChecker.ps1', 'SccmPortChecker.cmd' | Where-Object { Test-Path -LiteralPath (Join-Path $script:ChRoot $_) })
+        if ($have.Count -lt 2) { Set-ChStatus 'The client-side checker (SccmPortChecker.cmd and .ps1) is not in this folder. It is in the full tool and in its own zip.' 'Bad'; return }
+        $d = New-Object Windows.Forms.FolderBrowserDialog -Property @{ Description = 'Copy the SCCM Port Checker (client-side tool) to this folder or share. Run SccmPortChecker.cmd on the client.' }
+        if ($d.ShowDialog() -ne 'OK') { return }
+        try {
+            foreach ($f in 'SccmPortChecker.ps1', 'SccmPortChecker.cmd', 'branding.json') { $src = Join-Path $script:ChRoot $f; if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $d.SelectedPath -Force } }
+            Set-ChStatus "SCCM Port Checker copied to $($d.SelectedPath). On the client, run SccmPortChecker.cmd and enter the SCCM servers." 'Ok'
+            try { Start-Process explorer.exe $d.SelectedPath } catch { }
+        } catch { Set-ChStatus "Copy failed: $($_.Exception.Message)" 'Bad' }
+    })
+    $chWin.Add_Closing({ Save-ChState; if ($script:PtSync) { $script:PtSync.Cancel = $true } })
+    $wa = [Windows.SystemParameters]::WorkArea
+    if ($chWin.Height -gt $wa.Height) { $chWin.MinHeight = [Math]::Min($chWin.MinHeight, $wa.Height); $chWin.Height = $wa.Height }
+    if ($chWin.Width -gt $wa.Width) { $chWin.MinWidth = [Math]::Min($chWin.MinWidth, $wa.Width); $chWin.Width = $wa.Width }
+    Update-ApCount
+    # Tests: a picture of the window as it is now.
+    function Save-ApShot([string]$Path) {
+        $chWin.UpdateLayout(); [void]$chWin.Dispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        $c = $chWin.Content; $sc = [Windows.Media.VisualTreeHelper]::GetDpi($c).DpiScaleX
+        $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]($c.ActualWidth * $sc), [int]($c.ActualHeight * $sc), 96 * $sc, 96 * $sc, [Windows.Media.PixelFormats]::Pbgra32)
+        $rtb.Render($c)
+        $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+        $fs = [IO.File]::Create($Path); try { $enc.Save($fs) } finally { $fs.Close() }
+    }
+    $script:ChWindowStarted = $true
+    if ($env:SPT_TEST -eq 'clienthealth') { return }
+    [void]$chWin.ShowDialog()
+    return
+}
+
 # ---------------------------------------------------------------- window or host
 $script:Red = [Drawing.Color]::FromArgb(196, 43, 28); $script:RedBg = [Drawing.Color]::FromArgb(253, 231, 229)
 $script:Green = [Drawing.Color]::FromArgb(15, 123, 63); $script:GreenBg = [Drawing.Color]::FromArgb(227, 244, 234)

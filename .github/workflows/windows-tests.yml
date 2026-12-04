@@ -46,7 +46,7 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1
 
-      - name: Layout - nothing cut or overlapping at 100%, 125% and 150% (classic window and dialogs)
+      - name: Layout - nothing cut or overlapping at 100%, 125% and 150% (classic window, dialogs, port checkers)
         if: always()
         shell: powershell
         run: |
@@ -67,12 +67,15 @@ jobs:
           if ($dm.dmPelsWidth -lt 1920) { $dm.dmPelsWidth = 1920; $dm.dmPelsHeight = 1080; $dm.dmFields = 0x180000; Write-Host ("ChangeDisplaySettings 1920x1080: " + [T.S]::ChangeDisplaySettings([ref]$dm, 0)) }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 100
           $r100 = $LASTEXITCODE
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckers.ps1 -Tag 100 -NoFail -Print
           Write-Host ("display scale 125%: " + [T.S]::SystemParametersInfo(0x9F, 1, [IntPtr]::Zero, 1))
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 125
           $r125 = $LASTEXITCODE
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckers.ps1 -Tag 125 -NoFail -Print
           Write-Host ("display scale 150%: " + [T.S]::SystemParametersInfo(0x9F, 2, [IntPtr]::Zero, 1))
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 150
           $r150 = $LASTEXITCODE
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckers.ps1 -Tag 150 -NoFail -Print
           [void][T.S]::SystemParametersInfo(0x9F, 0, [IntPtr]::Zero, 1)
           if ($r100 -or $r125 -or $r150) { Write-Host "layout problems: 100% exit $r100, 125% exit $r125, 150% exit $r150"; exit 1 }
 
