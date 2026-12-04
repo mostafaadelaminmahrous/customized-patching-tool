@@ -1293,6 +1293,7 @@ if ($HostPage) {
     $s = 1.0; if (Get-Command Set-UiScale -ErrorAction SilentlyContinue) { $s = Set-UiScale $form }
     $form.MinimumSize = New-Object Drawing.Size([int](1064 * $s), [int](851 * $s)); $HostPage.AutoScroll = $true
     $HostPage.Controls.Add($form); $form.Dock = 'Fill'
+    if (Get-Command Set-ModernTheme -ErrorAction SilentlyContinue) { Set-ModernTheme $form }
     $script:WindowStarted = $true
     return
 }
