@@ -118,12 +118,14 @@ function Set-ModernControl([Windows.Forms.Control]$c) {
     $acc = Get-ThemeAccent
     $sysBack = [Drawing.SystemColors]::Control
     if ($c -is [Windows.Forms.Form] -or $c -is [Windows.Forms.TabPage] -or ($c -is [Windows.Forms.Panel] -and -not ($c -is [Windows.Forms.TableLayoutPanel] -and $false)) -or $c -is [Windows.Forms.GroupBox] -or $c -is [Windows.Forms.SplitContainer] -or $c -is [Windows.Forms.SplitterPanel]) {
-        if ($c.BackColor.ToArgb() -eq $sysBack.ToArgb() -or $c -is [Windows.Forms.TabPage]) { $c.BackColor = [Drawing.Color]::White }
+        if ($c.BackColor.ToArgb() -eq $sysBack.ToArgb() -or $c -is [Windows.Forms.TabPage] -or $c -is [Windows.Forms.GroupBox]) { $c.BackColor = [Drawing.Color]::White }
+        if ($c -is [Windows.Forms.TabPage]) { $c.UseVisualStyleBackColor = $false }
         if ($c -is [Windows.Forms.GroupBox]) { $c.ForeColor = $acc }
     }
-    if ($c -is [Windows.Forms.Button] -and $c.FlatStyle -ne 'Flat') {
+    $plainBack = { param($x) $x.BackColor.ToArgb() -in @($sysBack.ToArgb(), [Drawing.Color]::White.ToArgb(), [Drawing.SystemColors]::ButtonFace.ToArgb()) }
+    if ($c -is [Windows.Forms.Button] -and ($c.FlatStyle -ne 'Flat' -or ($c.Font.Bold -and (& $plainBack $c)))) {
         $c.FlatStyle = 'Flat'; $c.UseVisualStyleBackColor = $false
-        if ($c.Font.Bold) {
+        if ($c.Font.Bold -and (& $plainBack $c)) {
             $c.FlatAppearance.BorderColor = $acc; $c.FlatAppearance.MouseOverBackColor = [Drawing.ControlPaint]::Light($acc, 0.25)
             # Main button: brand color; grey while it cannot be used (dark text on the brand color is unreadable).
             $paint = { param($b) $a = Get-ThemeAccent; if ($b.Enabled) { $b.BackColor = $a; $b.ForeColor = [Drawing.Color]::White; $b.FlatAppearance.BorderColor = $a } else { $b.BackColor = [Drawing.Color]::FromArgb(233, 236, 239); $b.FlatAppearance.BorderColor = $script:ThemeLine } }
