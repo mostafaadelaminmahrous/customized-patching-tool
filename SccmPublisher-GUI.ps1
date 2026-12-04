@@ -319,7 +319,7 @@ $btnSync.Add_Click({ if ($script:SyncHook) { & $script:SyncHook }; Sync-FromDown
 $btnLog = Add-Control $form Button @{ Text = 'Open log'; Location = '960,586'; Size = '92,32'; Anchor = $R; Enabled = $false }
 $lblOverall = Add-Control $form Label @{ Text = ''; Location = '12,626'; Size = '1040,18'; Anchor = $LR }
 $barOverall = Add-Control $form ProgressBar @{ Location = '12,644'; Size = '1040,18'; Anchor = $LR }
-$lblCurrent = Add-Control $form Label @{ Text = 'Ready'; Location = '12,666'; Size = '1040,18'; Anchor = $LR }
+$lblCurrent = Add-Control $form Label @{ Text = 'Ready'; Location = '12,666'; Size = '1040,18'; Anchor = $LR; AutoEllipsis = $true }   # one line; a long status ends with ... (full text on hover)
 $barCurrent = Add-Control $form ProgressBar @{ Location = '12,684'; Size = '1040,18'; Anchor = $LR; Maximum = 1000; MarqueeAnimationSpeed = 30 }
 $txtLog = Add-Control $form RichTextBox @{
     Location = '12,710'; Size = '1040,130'; ReadOnly = $true; BackColor = 'White'; Font = New-Object Drawing.Font('Consolas', 9)
@@ -392,6 +392,7 @@ function Show-Profile($p) {
 # Small dialog: profile name and the domain of that SCCM server (used to pick the profile automatically).
 function Read-ProfileInfo([string]$Title, [string]$Name, [string]$Domain) {
     $dlg = New-Object Windows.Forms.Form -Property @{ Text = $Title; Size = New-Object Drawing.Size(460, 210); StartPosition = 'CenterParent'; Font = $form.Font; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false }
+    [void](Register-UiScale $dlg)
     $dlg.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = 'Profile name:'; Location = '12,20'; AutoSize = $true }))
     $tn = New-Object Windows.Forms.TextBox -Property @{ Location = '150,16'; Width = 280; Text = $Name }
     $dlg.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = 'Domain of that server:'; Location = '12,54'; AutoSize = $true }))
@@ -696,6 +697,8 @@ $script:TickBody = {
         if ($script:action -eq 'Test') {
             if ($s.Lists) {
                 $script:Lists = $s.Lists
+                # The site's software update products, for the Windows updates page (kept for the next start).
+                if ($s.UpdateProducts) { try { @($s.UpdateProducts) | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $Root 'sccm-products.json') -Encoding UTF8 } catch { } }
                 $cmbDP.Items.Clear(); $cmbDP.Items.AddRange(@($s.Lists.DPGroups))
                 $keep = $cmbFolder.Text; $cmbFolder.Items.Clear(); $cmbFolder.Items.AddRange(@($s.Lists.AppFolders | Where-Object { $_ })); $cmbFolder.Text = $keep
                 Set-ComboItems $colSrc @('(auto)') $s.Lists.Apps
@@ -860,37 +863,66 @@ foreach ($t in @($oldLabels.Keys)) { if ($t -like 'Packages (tick Publish)*' -or
 foreach ($c in @($btnPublish, $btnPublishDeploy, $btnDeploy, $btnLog, $btnSync, $lblOptions, $lblExtra) + @($script:ExtraButtons)) { $c.Visible = $false }
 
 # ---- connection window: the connection box, laid out top to bottom, plus the two folders
-$pnlConn = New-Object Windows.Forms.Panel -Property @{ Size = '640,500'; Font = $form.Font }
+$pnlConn = New-Object Windows.Forms.Panel -Property @{ Size = '680,500'; Font = $form.Font }
 $place = {
     param($c, [int]$x, [int]$y, [int]$w = 0)
     $c.Parent.Controls.Remove($c); $pnlConn.Controls.Add($c); $c.Location = New-Object Drawing.Point($x, $y); $c.Anchor = [Windows.Forms.AnchorStyles]'Top, Left'
     if ($w) { $c.Width = $w }
 }
-$lc = { param([string]$text, [int]$y) $l = $oldLabels[$text]; if ($l) { & $place $l 12 ($y + 4) } else { $l = Add-Control $pnlConn Label @{ Text = $text; Location = "12,$($y + 4)"; AutoSize = $true } }; $l }
-& $lc 'Server profile:' 12 | Out-Null
-& $place $cmbProfile 170 12 300
-$x = 170; foreach ($b in $btnPNew, $btnPSave, $btnPRen, $btnPDel, $btnPExp, $btnPImp) { & $place $b $x 42; $x += $b.Width + 4 }
-& $place $lblProfile 170 74
-& $lc 'SCCM server (with console):' 102 | Out-Null; & $place $txtServer 170 102 260
-& $lc 'Site code:' 102 | Out-Null; $oldLabels['Site code:'].Left = 444; & $place $txtSite 510 102 70
-& $lc 'Distribution point group:' 134 | Out-Null; & $place $cmbDP 170 134 410
-& $lc 'Source share (UNC):' 166 | Out-Null; & $place $txtShare 170 166 326; & $place $btnShare 502 165 78
-$hint = $oldLabels['(each version goes to <share>\<product>\<version>)']; if ($hint) { & $place $hint 170 192 }
-foreach ($t in @($oldLabels.Keys)) { if ($t -eq 'Downloads folder:') { & $lc $t 220 | Out-Null } elseif ($t -eq 'Log folder:') { & $lc $t 252 | Out-Null } }
-& $place $txtDl 170 220 326; & $place $btnDl 502 219 78
-& $place $txtLogDir 170 252 326; & $place $btnLogDir 502 251 78
-& $lc 'Run as:' 290 | Out-Null
-& $place $rbCurrent 170 290; & $place $rbSaved 170 318; & $place $lblCred 290 320 200; & $place $btnCred 494 315 110
-& $lc 'How to reach SCCM:' 356 | Out-Null; & $place $cmbMode 170 356 410
-$lblConnDlg = Add-Control $pnlConn Label @{ Location = '12,398'; Size = '616,40'; ForeColor = 'Gray' }
-& $place $btnTest 170 444 270; $btnTest.Text = 'Test connection and load SCCM lists'; $btnTest.Height = 32
-$btnConnClose = Add-Control $pnlConn Button @{ Text = 'Close'; Location = '450,444'; Size = '130,32' }
+# One label column, as wide as the longest label (measured, so big fonts never push a label under its box).
+$connLabels = 'Server profile:', 'SCCM server (with console):', 'Distribution point group:', 'Source share (UNC):', 'Downloads folder:', 'Log folder:', 'Run as:', 'How to reach SCCM:'
+$colX = 16 + [Math]::Max(130, (($connLabels | ForEach-Object { Get-TextWidth $_ $fontB }) | Measure-Object -Maximum).Maximum) + 14
+$rX = 664
+$lc = { param([string]$text, [int]$y)
+    $l = $oldLabels[$text]
+    if ($l) { & $place $l 16 ($y + 4) } else { $l = Add-Control $pnlConn Label @{ Text = $text; Location = "16,$($y + 4)"; AutoSize = $true } }
+    $l.Font = $form.Font; $l.AutoSize = $true; $l }
+$bw = { param([string]$t) (Get-TextWidth $t $form.Font) + 26 }
+$y = 16
+& $lc 'Server profile:' $y | Out-Null; & $place $cmbProfile $colX $y ($rX - $colX)
+$y += 34; $x = $colX
+foreach ($b in $btnPNew, $btnPSave, $btnPRen, $btnPDel, $btnPExp, $btnPImp) {
+    $w = & $bw $b.Text
+    if ($x + $w -gt $rX) { $x = $colX; $y += 34 }
+    & $place $b $x $y $w; $b.Height = 28; $x += $w + 6
+}
+$y += 32; & $place $lblProfile $colX $y
+$y += 28
+$siteW = 70; $siteLblW = Get-TextWidth 'Site code:' $form.Font
+& $lc 'SCCM server (with console):' $y | Out-Null; & $place $txtServer $colX $y ($rX - $siteW - $siteLblW - 18 - $colX)
+& $lc 'Site code:' $y | Out-Null; $oldLabels['Site code:'].Left = $rX - $siteW - $siteLblW - 8; & $place $txtSite ($rX - $siteW) $y $siteW
+$y += 36; & $lc 'Distribution point group:' $y | Out-Null; & $place $cmbDP $colX $y ($rX - $colX)
+$brW = & $bw 'Browse...'
+$y += 36; & $lc 'Source share (UNC):' $y | Out-Null; & $place $txtShare $colX $y ($rX - $brW - 6 - $colX); & $place $btnShare ($rX - $brW) ($y - 1) $brW; $btnShare.Height = 26
+$hint = $oldLabels['(each version goes to <share>\<product>\<version>)']; if ($hint) { & $place $hint $colX ($y + 28) }
+$y += 54; & $lc 'Downloads folder:' $y | Out-Null; & $place $txtDl $colX $y ($rX - $brW - 6 - $colX); & $place $btnDl ($rX - $brW) ($y - 1) $brW; $btnDl.Height = 26
+$y += 36; & $lc 'Log folder:' $y | Out-Null; & $place $txtLogDir $colX $y ($rX - $brW - 6 - $colX); & $place $btnLogDir ($rX - $brW) ($y - 1) $brW; $btnLogDir.Height = 26
+$y += 42; & $lc 'Run as:' $y | Out-Null
+& $place $rbCurrent $colX ($y + 2)
+$y += 32; & $place $rbSaved $colX ($y + 2); $rbSaved.AutoSize = $true
+$crW = & $bw 'Set credential...'; & $place $btnCred ($rX - $crW) ($y - 1) $crW; $btnCred.Height = 28
+$credX = $colX + (Get-TextWidth $rbSaved.Text $form.Font) + 24
+& $place $lblCred $credX ($y + 5) ($rX - $crW - 8 - $credX); $lblCred.AutoEllipsis = $true
+$y += 42; & $lc 'How to reach SCCM:' $y | Out-Null; & $place $cmbMode $colX $y ($rX - $colX)
+$y += 40
+$lblConnDlg = Add-Control $pnlConn Label @{ Location = "16,$y"; Size = "$($rX - 16),40"; ForeColor = 'Gray' }
+$y += 48
+$btnConnClose = Add-Control $pnlConn Button @{ Text = 'Close'; Size = "$([Math]::Max(100, (& $bw 'Close'))),32" }
+$btnConnClose.Location = New-Object Drawing.Point(($rX - $btnConnClose.Width), $y)
+$btnTest.Text = 'Test connection and load SCCM lists'
+& $place $btnTest 0 $y ((Get-TextWidth $btnTest.Text $fontB) + 30); $btnTest.Height = 32; $btnTest.Font = $fontB
+$btnTest.Left = $btnConnClose.Left - 8 - $btnTest.Width
+$pnlConn.Height = $y + 32 + 16
 $btnConnClose.Add_Click({ $f = $this.FindForm(); if ($f) { $f.Close() } })
 $grpConn.Visible = $false
 function Show-ConnectionDialog {
     $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'SCCM connection'; ClientSize = $pnlConn.Size; StartPosition = 'CenterParent'; Font = $form.Font
         FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false }
+    # 125% / 150%: the panel is enlarged once (it is reused by every opening of this window), then the window fits it.
+    if (Get-Command Set-UiScale -ErrorAction SilentlyContinue) { [void](Set-UiScale $pnlConn) }
+    $dlg.ClientSize = $pnlConn.Size
     $dlg.Controls.Add($pnlConn); $pnlConn.Location = '0,0'
+    if (Get-Command Set-ModernTheme -ErrorAction SilentlyContinue) { $dlg.BackColor = [Drawing.Color]::White; Set-ModernTheme $dlg }
     # Take the panel back before the window is disposed (Close on a modeless window disposes its controls).
     $dlg.Add_FormClosed({ $this.Controls.Remove($pnlConn) })
     $lblConnDlg.Text = $lblConn.Text; $lblConnDlg.ForeColor = $lblConn.ForeColor
@@ -960,21 +992,24 @@ $btnTools.Add_Click({ $mnuTools.Show($btnTools, (New-Object Drawing.Point(0, $bt
 
 # ---- packages: toolbar
 Add-Control $form Label @{ Text = 'Find:'; Location = '12,52'; AutoSize = $true } | Out-Null
-$txtFind = Add-Control $form TextBox @{ Location = '48,48'; Width = 150 }
+$txtFind = Add-Control $form TextBox @{ Location = '48,48'; Width = 140 }
 $script:FilterButtons = @()
-$x = 208
+$x = 198
 foreach ($f in @(@('All', 'All'), @('Update', 'Update available'), @('NotDl', 'Not downloaded'), @('Ticked', 'Ticked'))) {
     $rb = Add-Control $form RadioButton @{ Text = $f[1]; Tag = $f[0]; Appearance = 'Button'; FlatStyle = 'Flat'; Location = "$x,47"; AutoSize = $false; TextAlign = 'MiddleCenter'; Height = 26; Checked = ($f[0] -eq 'All') }
-    $rb.Width = [Windows.Forms.TextRenderer]::MeasureText($f[1], $form.Font).Width + 22
+    $rb.Width = (Get-TextWidth $f[1] $form.Font) + 22
     $rb.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(206, 212, 220); $rb.FlatAppearance.CheckedBackColor = [Drawing.Color]::FromArgb(230, 238, 247)
     $rb.Add_CheckedChanged({ if ($this.Checked) { Set-RowFilter } })
-    $x += $rb.Width - 1; $script:FilterButtons += $rb
+    $x += $rb.Width + 2; $script:FilterButtons += $rb
 }
-$btnSync2 = New-FlatButton $form '⟳ Sync with downloads' '600,46' '140,28'
+$btnSync2 = New-FlatButton $form '⟳ Sync with downloads' '600,46' "$((Get-TextWidth '⟳ Sync with downloads' $form.Font) + 28),28"
 $tipDl.SetToolTip($btnSync2, $tipDl.GetToolTip($btnSync))
 $btnSync2.Add_Click({ Invoke-ButtonClick $btnSync; Update-AllStatus; Set-RowFilter })
-$btnCols = New-FlatButton $form 'Columns  ▾' '716,46' '80,28'
+$btnCols = New-FlatButton $form 'Columns  ▾' "$(796 - ((Get-TextWidth 'Columns  ▾' $form.Font) + 26)),46" "$((Get-TextWidth 'Columns  ▾' $form.Font) + 26),28"
 $btnSync2.Left = $btnCols.Left - $btnSync2.Width - 6
+if ($btnSync2.Left -lt $x + 4) {   # big fonts: a shorter text, so it never covers the filter buttons
+    $btnSync2.Text = '⟳ Sync'; $btnSync2.Width = (Get-TextWidth '⟳ Sync' $form.Font) + 28; $btnSync2.Left = $btnCols.Left - $btnSync2.Width - 6
+}
 
 # ---- packages: grid
 $grid.Location = '12,80'; $grid.Size = '784,604'; $grid.Anchor = $TBLR
@@ -1067,6 +1102,7 @@ $grid.Add_CellDoubleClick({
 function Show-RowDetails($row) {
     $grid.EndEdit() | Out-Null
     $dlg = New-Object Windows.Forms.Form -Property @{ Text = "$($row.Cells['Product'].Value): package settings"; ClientSize = New-Object Drawing.Size(560, 330); StartPosition = 'CenterParent'; Font = $form.Font; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false }
+    [void](Register-UiScale $dlg)
     $add = { param($t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $dlg.Controls.Add($c); $c }
     $y = 16; $boxes = @{}
     foreach ($f in @(@('AppName', 'App name in SCCM (version is added)', 'Text'), @('Mode', 'How to create', 'List'), @('SourceApp', 'Existing app (copy from / supersede)', 'Combo'), @('Supersede', 'Supersede the existing app', 'Check'), @('Collection', 'Target collection (option 2)', 'Combo'), @('Purpose', 'Purpose', 'List'), @('Folder', 'Console folder (empty = default)', 'Text'))) {
@@ -1135,26 +1171,28 @@ function Update-ExtraLabel { & $script:OrigUpdateExtraLabel; $lblExtra2.Text = $
 Update-ExtraLabel
 # ---- right: Ready to run
 $cardPlan = New-Card $form 'Ready to run' '806,418' '246,266' $TBR
-$lblPlan = Add-CardControl $cardPlan (New-Object Windows.Forms.Label -Property @{ Size = '226,170'; Anchor = $TBLR }) '10,22'
-$btnPre = New-FlatButton $cardPlan 'Pre-flight check' '10,224' '226,32' $BLRx; $btnPre.Font = $fontB
+$lblPlan = Add-CardControl $cardPlan (New-Object Windows.Forms.Label -Property @{ Size = '226,182'; Anchor = $TBLR }) '10,22'
+$btnPre = New-FlatButton $form '4 · Pre-flight check' '0,692' "$((Get-TextWidth '4 · Pre-flight check' $form.Font) + 26),34" $BLx
 $tipDl.SetToolTip($btnPre, 'Checks before you run: connection, account, source share writable, DP group, every ticked installer downloaded and digitally signed, collections and deadline. Nothing is changed in SCCM.')
 
 # ---- bottom: what should happen, Run
 $script:OptButtons = @()
 $x = 12
 foreach ($o in @(@(1, '1 · Create packages only'), @(2, '2 · Create + deploy to collection'), @(3, '3 · Deploy existing package'))) {
-    $rb = Add-Control $form RadioButton @{ Text = $o[1]; Tag = $o[0]; Appearance = 'Button'; FlatStyle = 'Flat'; Location = "$x,692"; Size = "$([Windows.Forms.TextRenderer]::MeasureText($o[1], $fontB).Width + 26),34"; TextAlign = 'MiddleCenter'; Anchor = $BLx; Checked = ($o[0] -eq 1) }
+    $rb = Add-Control $form RadioButton @{ Text = $o[1]; Tag = $o[0]; Appearance = 'Button'; FlatStyle = 'Flat'; Location = "$x,692"; Size = "$((Get-TextWidth $o[1] $fontB) + 26),34"; TextAlign = 'MiddleCenter'; Anchor = $BLx; Checked = ($o[0] -eq 1) }
     $rb.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(206, 212, 220); $rb.FlatAppearance.CheckedBackColor = [Drawing.Color]::FromArgb(230, 238, 247)
     $rb.Add_CheckedChanged({ $this.Font = $(if ($this.Checked) { $fontB } else { $form.Font }); $this.ForeColor = $(if ($this.Checked) { $script:Accent } else { [Drawing.Color]::Black }); if ($this.Checked) { Update-Plan } })
-    $x += $rb.Width - 1; $script:OptButtons += $rb
+    $x += $rb.Width + 2; $script:OptButtons += $rb
 }
+$btnPre.Left = $x + 6   # 4 · Pre-flight check, right after the three options
 $tipDl.SetToolTip($script:OptButtons[0], 'Option 1: create the applications in SCCM (content on the DP group), no deployment.')
 $tipDl.SetToolTip($script:OptButtons[1], 'Option 2: create the applications and deploy each one to its Target collection.')
 $tipDl.SetToolTip($script:OptButtons[2], 'Option 3: deploy applications that are already in SCCM (for example after option 1).')
 $script:OptButtons[0].Font = $fontB; $script:OptButtons[0].ForeColor = $script:Accent
-$btnRun = Add-Control $form Button @{ Text = 'Run'; Location = '822,692'; Size = '230,34'; Anchor = $BRx; Font = $fontB }
-$btnSave.Location = '716,692'; $btnSave.Size = '100,34'; $btnSave.Anchor = $BRx
-$btnCancel.Location = '640,692'; $btnCancel.Size = '70,34'; $btnCancel.Anchor = $BRx
+# Run sits at the bottom of the "Ready to run" card (what it will do is written right above it).
+$btnRun = Add-Control $cardPlan Button @{ Text = 'Run'; Location = '10,214'; Size = '226,40'; Anchor = $BLRx; Font = $fontB }
+$btnSave.Location = '952,692'; $btnSave.Size = '100,34'; $btnSave.Anchor = $BRx
+$btnCancel.Location = '872,692'; $btnCancel.Size = '74,34'; $btnCancel.Anchor = $BRx
 function Get-Option { [int](@($script:OptButtons | Where-Object Checked)[0].Tag) }
 $btnRun.Add_Click({
     switch (Get-Option) { 1 { Start-Publish $false } 2 { Start-Publish $true } 3 { Show-DeployDialog @($script:LastPublished) } }
@@ -1244,6 +1282,7 @@ function Show-PreFlight {
     $script:PreFlightNote = "Pre-flight $(Get-Date -Format 'HH:mm'): $(@($res).Count - $bad - $warn) OK, $warn warning(s), $bad problem(s)."
     Update-Plan
     $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'Pre-flight check'; ClientSize = New-Object Drawing.Size(760, 420); StartPosition = 'CenterParent'; Font = $form.Font; MinimizeBox = $false; ShowInTaskbar = $false }
+    [void](Register-UiScale $dlg)
     $hd = New-Object Windows.Forms.Label -Property @{ Dock = 'Top'; Height = 34; Padding = (New-Object Windows.Forms.Padding(10, 8, 0, 0)); Font = $fontB; Text = $(if ($bad) { "$bad problem(s) to fix before you run." } elseif ($warn) { "Ready, with $warn warning(s)." } else { 'All checks passed: ready to run.' }) }
     $hd.ForeColor = if ($bad) { [Drawing.Color]::FromArgb(196, 43, 28) } elseif ($warn) { [Drawing.Color]::FromArgb(154, 103, 0) } else { [Drawing.Color]::FromArgb(15, 123, 63) }
     $lv = New-Object Windows.Forms.ListView -Property @{ Dock = 'Fill'; View = 'Details'; FullRowSelect = $true; HeaderStyle = 'Nonclickable' }
@@ -1283,9 +1322,17 @@ Update-AllStatus
 foreach ($n in $script:PathNotes) { Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [WARN] {1}' -f (Get-Date), $n) }
 if ($HostPage) {
     # One console: this screen is the "Publish to SCCM" tab of the main window.
-    # Never smaller than the layout size (shrinking anchored controls to nothing would break them): the tab scrolls instead.
-    $form.MinimumSize = New-Object Drawing.Size(1064, 851); $HostPage.AutoScroll = $true
+    # The grid and the right column shrink with the window (the right column scrolls), so the 1/2/3 buttons, Run and the log stay
+    # visible; only below this minimum does the tab scroll.
+    # 125% / 150% displays (the main window is DPI aware): the screen grows with its text.
+    # The main window has its own log (Show log), so the log box goes and its space goes to the grid and the right column.
+    $txtLog.Visible = $false
+    foreach ($c in @($script:OptButtons) + @($btnPre, $btnCancel, $btnSave, $lblOverall, $barOverall, $lblCurrent, $barCurrent)) { $c.Top += 84 }
+    $grid.Height += 84; $cardPlan.Height += 84
+    $s = 1.0; if (Get-Command Set-UiScale -ErrorAction SilentlyContinue) { $s = Set-UiScale $form }
+    $form.MinimumSize = New-Object Drawing.Size([int](1064 * $s), [int](620 * $s)); $HostPage.AutoScroll = $true
     $HostPage.Controls.Add($form); $form.Dock = 'Fill'
+    if (Get-Command Set-ModernTheme -ErrorAction SilentlyContinue) { Set-ModernTheme $form }
     $script:WindowStarted = $true
     return
 }

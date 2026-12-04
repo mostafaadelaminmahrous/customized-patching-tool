@@ -243,19 +243,29 @@ try {
     $script:fail++; Say "FAIL  section GUI: $($_.Exception.Message) at $($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber)"
 } finally { try { $f.Close() } catch { } }
 
-# 8. The standalone SCCM to Agent Port Checker (same window, port check only).
+# 8. The standalone SCCM to Agent Port Checker (its own modern window, port check only).
 try {
     $env:SPT_TEST = 'clienthealth'
     $m2 = New-Module -Name TestAgentPorts -ArgumentList (Join-Path $root 'ClientHealth-GUI.ps1') -ScriptBlock { param($Path) . $Path -PortsOnly }
-    $f2 = & $m2 { $chForm }
-    Check 'agent port checker: only the port check tab' ((& $m2 { $chTabs.TabPages.Count }) -eq 1 -and (& $m2 { $chTabs.TabPages[0] -eq $tabPorts }))
-    Check 'agent port checker: own title' ($f2.Text -like '*SCCM to Agent Port Checker') $f2.Text
-    & $m2 { $ptTxtServer.Text = "CM01`r`n10.10.1.21`r`nDP02.contoso.local"; $ptTxtHosts.Text = "WS-FIN-014`r`n10.20.5.22" }
-    Check 'agent port checker: several SCCM servers' (@(ConvertTo-HostList (& $m2 { $ptTxtServer.Text })).Count -eq 3)
-    $f2.StartPosition = 'Manual'; $f2.Location = New-Object Drawing.Point(-3000, 0); $f2.Show(); [Windows.Forms.Application]::DoEvents()
-    Save-Shot $f2 'agent-portchecker-window.png'
-    $f2.Close()
-} catch { $script:fail++; Say "FAIL  agent port checker: $($_.Exception.Message)" } finally { $env:SPT_TEST = '' }
+    $w2 = & $m2 { $chWin }
+    Check 'agent port checker: modern (WPF) window' ($w2 -is [Windows.Window])
+    Check 'agent port checker: own title' ($w2.Title -eq 'SCCM to Agent Port Checker') $w2.Title
+    & $m2 { $El.ServerBox.Text = "CM01`r`n10.10.1.21`r`nDP02.contoso.local"; $El.HostBox.Text = "WS-FIN-014`r`n10.20.5.22" }
+    Check 'agent port checker: several SCCM servers' (@(ConvertTo-HostList (& $m2 { $El.ServerBox.Text })).Count -eq 3)
+    Check 'agent port checker: agent count' ((& $m2 { $El.CountText.Text }) -eq '2 agents') (& $m2 { $El.CountText.Text })
+    & $m2 { param($r, $p) Show-PtSample $r $p } $prow $dp
+    $g2 = & $m2 { $El.Results }; $it2 = @($g2.ItemsSource)
+    Check 'agent port checker: one row per agent, a column per port' ($it2.Count -eq 3 -and $g2.Columns.Count -eq ($dp.Count + 3)) "$($it2.Count) rows, $($g2.Columns.Count) cols"
+    Check 'agent port checker: closed port red' ($it2[1].Name -eq 'WS-HR-022' -and $it2[1].S_445 -eq 'Closed' -and $it2[1].B_445 -eq '#C42B1C') "$($it2[1].Name) $($it2[1].S_445) $($it2[1].B_445)"
+    Check 'agent port checker: ticket text' ((& $m2 { $El.TicketBox.Text }) -match 'WS-HR-022\s+10\.20\.5\.22\s+TCP 445')
+    & $m2 { $El.ChkClosed.IsChecked = $true; Show-PtRows }
+    Check 'agent port checker: closed only hides the all-open agent' (@($g2.ItemsSource).Count -eq 2)
+    $w2.WindowStartupLocation = 'Manual'; $w2.Left = -4000; $w2.Top = 0; $w2.ShowInTaskbar = $false; $w2.Show()
+    $shot2 = Join-Path $out 'agent-portchecker-window.png'
+    & $m2 { param($p) Save-ApShot $p } $shot2
+    Check 'agent port checker: screenshot' (Test-Path -LiteralPath $shot2)
+    $w2.Close()
+} catch { $script:fail++; Say "FAIL  agent port checker: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)" } finally { $env:SPT_TEST = '' }
 # 9. The two small tools also work from a folder of their own (the files shipped as separate zips).
 try {
     $solo1 = Join-Path $tmp 'solo-agent-to-sccm'; New-Item -ItemType Directory -Force -Path $solo1 | Out-Null
@@ -268,8 +278,8 @@ try {
     $env:SPT_TEST = 'clienthealth'
     try { & $m2 { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } } catch { }   # section 8 holds the one-window lock
     $m3 = New-Module -Name TestSoloPorts -ArgumentList (Join-Path $solo2 'ClientHealth-GUI.ps1') -ScriptBlock { param($Path) . $Path -PortsOnly }
-    Check 'own folder: SCCM to agent checker opens alone' ((& $m3 { $chTabs.TabPages.Count }) -eq 1 -and (& $m3 { $chForm.Text }) -like '*SCCM to Agent Port Checker') "$(& $m3 { $chForm.Text })"
-    try { (& $m3 { $chForm }).Dispose() } catch { }
+    Check 'own folder: SCCM to agent checker opens alone' ((& $m3 { $chWin.Title }) -eq 'SCCM to Agent Port Checker' -and (& $m3 { $El.PortPanel.Children.Count }) -ge 7) "$(& $m3 { $chWin.Title })"
+    try { (& $m3 { $chWin }).Close() } catch { }
 } catch { $script:fail++; Say "FAIL  own folder: $($_.Exception.Message)" } finally { $env:SPT_TEST = '' }
 
 $listener.Stop()

@@ -79,6 +79,7 @@ function Find-CatalogUpdate([string]$Query, [string[]]$Must, [string[]]$Not = @(
 }
 
 $script:CatalogNot = @('Dynamic', 'Preview', 'ARM64', 'arm64', 'Embedded', 'Insider')
+function Test-CatalogNot([string]$Title) { foreach ($n in $script:CatalogNot) { if ($Title -like "*$n*") { return $true } }; $false }
 
 # ---------------------------------------------------------------- building the list
 # Returns items: Group, Name, KB, Title, Version, Date, Size, Urls (array), Sha512, Kind, Folder
@@ -117,6 +118,21 @@ function Get-WindowsUpdateItems([string[]]$OS, [string[]]$Types, [string[]]$Prod
     }
     if ($Types -contains 'MSRT') {
         & $try 'Malicious Software Removal Tool' { & $add 'MSRT' 'Malicious Software Removal Tool (x64)' (Find-CatalogUpdate 'Windows Malicious Software Removal Tool x64' @('Malicious Software Removal Tool x64 - v') @()) }
+    }
+    # Products ticked from the SCCM software update point's list ("SCCM:<product name>"): that month's
+    # security and critical updates of the product in the Microsoft Update Catalog.
+    foreach ($p in $Products | Where-Object { $_ -like 'SCCM:*' }) {
+        $name = $p.Substring(5)
+        Set-Status "Looking up $name"
+        & $try $name {
+            $hits = @(Search-MsCatalog "$ym $name" | Where-Object {
+                $_.Products -like "*$name*" -and $_.Classification -in 'Security Updates', 'Critical Updates', 'Updates' -and
+                $_.Title -like "*$ym*" -and -not (Test-CatalogNot $_.Title) })
+            if (-not $hits) {   # titles without the month: that month's release date
+                $hits = @(Search-MsCatalog $name | Where-Object { $_.Products -like "*$name*" -and $_.Classification -in 'Security Updates', 'Critical Updates' -and $_.Date.ToString('yyyy-MM') -eq $ym })
+            }
+            & $add $name $name @($hits | Sort-Object Date -Descending | Select-Object -First 40)
+        }
     }
     # SQL Server: newest security update(s) of each version (GDR and CU branches).
     foreach ($p in $Products | Where-Object { $_ -like 'SQL20*' }) {
@@ -291,7 +307,7 @@ function Test-WindowsUpdateDownloaded($Item) {
 
 # Whole run (background runspace of the window): Action 'Check' lists the items, 'Download' gets the ticked ones.
 function Start-WindowsUpdateRun {
-    param([hashtable]$Sync, [string]$TargetFolder, [string]$LogFolder, [string]$Action, [string[]]$OS, [string[]]$Types, [string[]]$Products, [datetime]$Month, $Items, [switch]$NoReport)
+    param([hashtable]$Sync, [string]$TargetFolder, [string]$LogFolder, [string]$Action, [string[]]$OS, [string[]]$Types, [string[]]$Products, [datetime]$Month, $Items, [switch]$NoReport, [datetime[]]$Months = @())
     $script:Sync = $Sync
     New-Item -ItemType Directory -Force -Path $TargetFolder | Out-Null
     $script:TargetFolder = ConvertTo-PlainPath (Resolve-Path -LiteralPath (ConvertTo-PlainPath $TargetFolder)).ProviderPath
@@ -302,17 +318,30 @@ function Start-WindowsUpdateRun {
     $result = @()
     try {
         if ($Action -eq 'Check') {
-            Write-Log "Looking up Microsoft updates for $($Month.ToString('MMMM yyyy'))"
-            $Sync.Steps = 1
-            $list = @(Get-WindowsUpdateItems $OS $Types $Products $Month)
+            # One or more Patch Tuesdays (newest first); an update found for two months is listed once.
+            $Months = @(@($Months) + @(if (-not $Months.Count) { $Month }) | Sort-Object -Descending -Unique)
+            $Sync.Steps = $Months.Count
+            $all = New-Object System.Collections.Generic.List[object]; $errs = New-Object System.Collections.Generic.List[string]; $seen = @{}
+            foreach ($m in $Months) {
+                Write-Log "Looking up Microsoft updates for $($m.ToString('MMMM yyyy'))"
+                $part = @(Get-WindowsUpdateItems $OS $Types $Products $m)
+                foreach ($e in $script:WinUpdErrors) { if (-not $errs.Contains($e)) { $errs.Add($e) } }
+                if ($part) { Add-UpdateSeverity $part $m }
+                foreach ($i in $part) {
+                    $k = "$($i.Name)|$($i.KB)|$($i.Title)"; if ($seen[$k]) { continue }; $seen[$k] = $true
+                    $i | Add-Member -NotePropertyName Month -NotePropertyValue $m -Force; $all.Add($i)
+                }
+                $Sync.Step++
+            }
+            $script:WinUpdErrors = $errs
+            $list = @($all.ToArray())
             foreach ($i in $list) { $i | Add-Member -NotePropertyName Downloaded -NotePropertyValue (Test-WindowsUpdateDownloaded $i) -Force }
-            if ($list) { Add-UpdateSeverity $list $Month }
             # Most urgent first: exploited, then by severity, then by name.
             $list = @($list | Sort-Object @{ e = { [int]$_.Exploited }; Descending = $true }, @{ e = { [int]$script:SeverityRank[[string]$_.Severity] }; Descending = $true }, Group, Name)
             $new = @($list | Where-Object { -not $_.Downloaded }).Count
             Write-Log "$($list.Count) update(s) found, $new not downloaded yet" $(if ($script:WinUpdErrors.Count) { 'WARN' } else { 'OK' })
             $Sync.WinUpdErrors = @($script:WinUpdErrors)
-            $Sync.Step = 1
+            $Sync.Step = $Months.Count
             $result = $list
         } else {
             $Sync.Steps = @($Items).Count

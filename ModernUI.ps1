@@ -109,7 +109,10 @@ foreach ($p in @(@('TargetFolder', (Join-Path $Root 'Downloads')), @('OfficeConf
     $settings.($p[0]) = $r.Path
 }
 $Pref = [pscustomobject]@{ Theme = 'Light' }
-if (Test-Path -LiteralPath $PrefFile) { try { $s = Get-Content -LiteralPath $PrefFile -Raw | ConvertFrom-Json; if ($s.Theme) { $Pref.Theme = [string]$s.Theme } } catch { } }
+# Also keeps this window's own choices (months, columns, filters, open tabs) for the next start.
+if (Test-Path -LiteralPath $PrefFile) { try { $s = Get-Content -LiteralPath $PrefFile -Raw | ConvertFrom-Json; foreach ($p in $s.PSObject.Properties) { $Pref | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value -Force } } catch { } }
+function Get-PrefValue([string]$Name, $Default) { if ($Pref.PSObject.Properties[$Name] -and $null -ne $Pref.$Name) { $Pref.$Name } else { $Default } }
+function Set-PrefValue([string]$Name, $Value) { $Pref | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force }
 
 # ---------------------------------------------------------------- window
 $xamlText = [IO.File]::ReadAllText((Join-Path $Root 'ModernUI.xaml'))
@@ -286,8 +289,8 @@ $El.SetClassic.Add_Click({
 
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
-    NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'
-    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
+    NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'; NavCve = 'PageCve'
+    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavWinToSccm = 'PageTool'; NavSccmLog = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
 function Show-Page([string]$Nav) {
@@ -321,6 +324,8 @@ function Initialize-Sccm {
         # Dialogs from the SCCM screen open over this window.
         & $script:SccmModule { param($o) $script:ModernOwner = $o; Set-Item function:script:Get-OwnerForm { $script:ModernOwner } } (Get-OwnerForm)
         & $script:SccmModule { param($h) $script:SyncHook = $h } { Save-Settings }
+        # Its tools are in the menu on the left here (SCCM TOOLS), so the screen's own Tools button is hidden.
+        & $script:SccmModule { if ($btnTools) { $btnTools.Visible = $false } }
         & $script:SccmModule { param($h) $script:GetWinItemsHook = $h } { , @(@($script:WinItems), (Get-WinSelection).Month) }
         return $true
     } catch {
@@ -343,6 +348,7 @@ function Initialize-Health {
         $panel = New-Object Windows.Forms.Panel -Property @{ Dock = 'Fill'; BackColor = [Drawing.Color]::White }
         $El.HealthHost.Child = $panel
         $script:HealthModule = New-Module -Name CptHealthModern -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $panel -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
+        [void](Set-UiScale $panel); Set-ModernTheme $panel
         # Opening the Port check tab by hand lights up its menu item (and back).
         & $script:HealthModule { param($h) $chTabs.Add_SelectedIndexChanged($h) } {
             $n = if ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2) { 'NavHealthPorts' } else { 'NavHealth' }
@@ -393,6 +399,7 @@ function Set-ToolTable([string]$Title, $Columns, $Rows) {
         elseif ($c[1] -eq 'sev') { $col = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = $c[0]; CellTemplate = $win.FindResource('SevPill') } }
         else { $col = New-Object Windows.Controls.DataGridTextColumn -Property @{ Header = $c[0]; Binding = (New-Object Windows.Data.Binding($c[1])) } }
         $col.Width = if ($c[2] -eq '*') { New-Object Windows.Controls.DataGridLength(1, 'Star') } else { New-Object Windows.Controls.DataGridLength([double]$c[2]) }
+        $col.MinWidth = if ($c[2] -eq '*') { 150 } else { [double]$c[2] }   # a narrow window scrolls the table instead of squeezing the text
         $g.Columns.Add($col)
     }
     $script:ToolRows = @($Rows)
@@ -414,11 +421,24 @@ $script:ToolPages = [ordered]@{
     NavMembers = @{ Title = 'Collection members'; Sub = 'Paste a list of server or PC names to add them to a collection, or remove them. Names that SCCM does not know are listed.'
         Buttons = @(, @('Open collection members...', { Invoke-Sccm { Show-CollectionMembersDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page.', 'Pick the collection, paste the names (one per line, or from a text file).', 'Click Add or Remove. The result shows each name: added, already a member, or not found in SCCM.') }
+    NavWinToSccm = @{ Title = 'Windows updates to SCCM'; Sub = 'Put the Windows updates you downloaded into SCCM: a software update group for the month, a deployment package with the files, and a deployment to your collections.'
+        Buttons = @(@('Windows updates page', { Show-Page 'NavWinUpd' }, $false), @('Open Windows updates to SCCM...', { Invoke-Sccm { param($i, $m) Show-WinUpdPublishDialog $i $m } (@(, @($script:WinItems)) + @((Get-WinSelection).Month)) }, $true))
+        Steps = @('On the Windows updates page, check and download the updates of the month(s) you want.', 'Connect on the Publish to SCCM page (once per session).', 'Open Windows updates to SCCM: pick the updates, the package source folder and the collection, with the dates and restart options.', 'The tool creates the software update group and the deployment package, distributes it and deploys it.') }
+    NavSccmLog = @{ Title = 'Sync and SCCM log'; Sub = 'Bring the downloaded versions into the Publish to SCCM list, and read the log of the SCCM work.'
+        Buttons = @(@('Open log', { Invoke-Sccm { Invoke-ButtonClick $btnLog } }, $false), @('Sync with the download tab', { Invoke-Sccm { Invoke-ButtonClick $btnSync }; Show-Toast 'Synced' 'The Publish to SCCM list now shows what is in the downloads folder.' 'good' }, $true))
+        Steps = @('Sync with the download tab: the Publish to SCCM list is filled from the downloads folder (done automatically each time you open Publish to SCCM).', 'Open log: the log file of the last SCCM run (connection, packages, deployments).') }
     NavVuln = @{ Title = 'Tenable remediation'; Sub = 'Import a Tenable report, review a fix for each vulnerability (built-in templates, your fix library, Microsoft lookup, an AI chat or AI with an API key), approve it, then remediate through SCCM with a pilot first. Host names and IP addresses never leave this PC.'
         Buttons = @(@('AI settings...', { Invoke-Sccm { Show-AiSettingsDialog }; Show-ToolPage 'NavVuln' }, $false), @('Open Tenable remediation...', { Invoke-Sccm { Show-VulnerabilitiesDialog }; Show-ToolPage 'NavVuln' }, $true))
         Steps = @('Tab 1: import the Tenable CSV. Only the vulnerability texts are used; the IP addresses stay on this PC.', 'For each vulnerability, read the detection and fix scripts, test the detection on this PC, then Approve fix (or Reject).', 'No fix yet? Find fix looks in free sources first (Microsoft, NVD, CISA, Tenable, web search), then free AI, then your AI API. Exploited vulnerabilities (CISA KEV) are listed first.', 'Tab 2: import the Excel list of affected servers, make a collection per vulnerability and run the fix on a pilot first, then on all.', 'Before and after: the detection runs again and shows what is fixed.') }
     NavScripts = @{ Title = 'SCCM Run Scripts'; Sub = 'A library of scripts (vulnerability fixes named like Tenable, CIS hardening settings, diagnostics and maintenance) plus your own. Each has detection, fix and rollback. Check and test it here, then publish it to SCCM Run Scripts and run it on one device first, then a collection.'
         Buttons = @(@('Describe a problem...', { Invoke-Sccm { Show-RunScriptsDialog @{ Tab = 1 } }; Show-ToolPage 'NavScripts' }, $false), @('Hardening pick-list...', { Invoke-Sccm { Show-RunScriptsDialog @{ Tab = 3 } }; Show-ToolPage 'NavScripts' }, $false), @('Open SCCM Run Scripts...', { Invoke-Sccm { Show-RunScriptsDialog }; Show-ToolPage 'NavScripts' }, $true))
+        FlowTitle = 'From a script to SCCM, step by step'; FlowSub = 'Click Open SCCM Run Scripts (top right), then follow these steps in that window. Nothing runs on a server before step 4.'
+        Flow = @(@('Pick a script', 'Tab 1 Library and run: find it by name, CVE or Tenable ID. Or tab 2: describe the problem. Or tab 4: tick CIS settings.'),
+                 @('Check and test', 'Click Check scripts, then Test on this PC. Only the detection runs here; the fix never runs on your PC.'),
+                 @('Create it in SCCM', 'Click Publish only: the script is created in SCCM (Software Library > Scripts). Tick Approve it to approve it too; if your SCCM does not let the author approve, another admin approves it there.'),
+                 @('Run on one device', 'Run: Fix (only where needed), Devices: one test server name, then Publish and run.'),
+                 @('Check the result', 'Tab 3 Results: Refresh from SCCM shows the exit code and output of each device (0 = done, 3010 = needs a restart).'),
+                 @('Run on the collection', 'Pick the Collection, click Publish and run. Something wrong? Run: Rollback puts the old values back.'))
         Steps = @('Find a script in the library, or add your own (My scripts). Every script has detection, fix and rollback.', 'Check scripts and Test on this PC. The tool warns about risky commands and missing parts.', 'Publish to SCCM (create and approve), run on one device first, then on a collection.', 'Results: exit code and output per device, export to CSV, and AI explains a failure and suggests a corrected script.', 'Describe a problem: the library is searched first, then free sources, free AI and your AI API build the scripts.', 'Hardening pick-list: tick only the CIS settings you want; they become one script with detection, fix and rollback.') }
     NavSchedule = @{ Title = 'Schedule and alerts'; Sub = 'Run the tool unattended (daily, weekly or once): download what is new, optionally publish it to SCCM, write a report and send it by email or Teams.'
         Buttons = @(@('Open reports folder', { Open-Folder (Get-ReportsFolder) }, $false), @('Reports and alerts...', { Show-NotifyDialog; Show-ToolPage 'NavSchedule' }, $false), @('Change schedule...', { Show-ScheduleDialog; Show-ToolPage 'NavSchedule' }, $true))
@@ -431,6 +451,26 @@ function Show-ToolPage([string]$Nav) {
     foreach ($b in $d.Buttons) { [void]$El.ToolButtons.Children.Add((New-Button $b[0] $b[1] -Primary:([bool]$b[2]))) }
     $El.ToolSteps.Children.Clear(); $i = 1
     foreach ($s in $d.Steps) { $t = New-TextBlock "$i.  $s" 'Sub'; $t.Margin = '0,3,0,3'; [void]$El.ToolSteps.Children.Add($t); $i++ }
+    # A flow of numbered steps (cards with arrows), for pages where the order matters.
+    $El.ToolFlow.Children.Clear()
+    $El.ToolFlowCard.Visibility = if ($d.Flow) { 'Visible' } else { 'Collapsed' }
+    if ($d.Flow) {
+        $El.ToolFlowTitle.Text = $d.FlowTitle; $El.ToolFlowSub.Text = $d.FlowSub; $n = 0
+        foreach ($f in $d.Flow) {
+            $n++
+            if ($n -gt 1) { $a = New-TextBlock ([string][char]0xE72A) ''; $a.FontFamily = 'Segoe MDL2 Assets'; $a.FontSize = 14; $a.VerticalAlignment = 'Center'; $a.Margin = '4,0,4,10'; $a.Foreground = $win.FindResource('SubText'); [void]$El.ToolFlow.Children.Add($a) }
+            $box = New-Object Windows.Controls.Border -Property @{ Width = 190; MinHeight = 150; CornerRadius = 8; BorderThickness = 1; Padding = '12,10,12,10'; Margin = '0,0,0,10' }
+            $box.BorderBrush = $win.FindResource('Line'); $box.Background = $win.FindResource('AccentSoft')
+            $sp = New-Object Windows.Controls.StackPanel
+            $head = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal' }
+            $dot = New-Object Windows.Controls.Border -Property @{ Width = 24; Height = 24; CornerRadius = 12 }; $dot.Background = $win.FindResource('Accent')
+            $num = New-TextBlock "$n" ''; $num.Foreground = 'White'; $num.FontWeight = 'Bold'; $num.HorizontalAlignment = 'Center'; $num.VerticalAlignment = 'Center'; $dot.Child = $num
+            $tt = New-TextBlock $f[0] 'H2' 14; $tt.Margin = '8,0,0,0'; $tt.VerticalAlignment = 'Center'; $tt.Width = 130
+            [void]$head.Children.Add($dot); [void]$head.Children.Add($tt); [void]$sp.Children.Add($head)
+            $tx = New-TextBlock $f[1] 'Sub' 12; $tx.Margin = '0,8,0,0'; [void]$sp.Children.Add($tx)
+            $box.Child = $sp; [void]$El.ToolFlow.Children.Add($box)
+        }
+    }
     $El.ToolCards.Children.Clear()
     $cards = @(); $table = $null
     switch ($Nav) {
@@ -480,10 +520,17 @@ function Show-ToolPage([string]$Nav) {
 
 # ---------------------------------------------------------------- Windows updates page
 $latestMonth = Get-LatestPatchMonth
-$script:MonthValues = @($latestMonth) + @(1..3 | ForEach-Object { $latestMonth.AddMonths(-$_) })
-[void]$El.WinMonth.Items.Add("Latest (Patch Tuesday $((Get-PatchTuesday $latestMonth).ToString('yyyy-MM-dd')))")
-foreach ($m in $script:MonthValues | Select-Object -Skip 1) { [void]$El.WinMonth.Items.Add($m.ToString('MMMM yyyy')) }
-$El.WinMonth.SelectedIndex = 0
+$script:MonthValues = @($latestMonth) + @(1..5 | ForEach-Object { $latestMonth.AddMonths(-$_) })
+# Patch Tuesday: one or more months (0 = the latest), kept as "months back" so "latest" stays the latest.
+$script:WinMonthChecks = @()
+$savedMonths = @(Get-PrefValue 'WinMonths' @(0) | ForEach-Object { [int]$_ })
+for ($i = 0; $i -lt $script:MonthValues.Count; $i++) {
+    $m = $script:MonthValues[$i]
+    $txt = if ($i -eq 0) { "Latest: $($m.ToString('MMMM yyyy')) (Patch Tuesday $((Get-PatchTuesday $m).ToString('yyyy-MM-dd')))" } else { "$($m.ToString('MMMM yyyy')) (Patch Tuesday $((Get-PatchTuesday $m).ToString('yyyy-MM-dd')))" }
+    $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $txt; Margin = '0,3'; IsChecked = ($savedMonths -contains $i); Tag = $i }
+    [void]$El.WinMonthList.Children.Add($cb); $script:WinMonthChecks += $cb
+}
+if (-not @($script:WinMonthChecks | Where-Object IsChecked).Count) { $script:WinMonthChecks[0].IsChecked = $true }
 $script:WinOsChecks = [ordered]@{}; $script:WinTypeChecks = [ordered]@{}; $script:WinProdChecks = [ordered]@{}
 foreach ($k in $script:WinUpdOS.Keys) { $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $script:WinUpdOS[$k].Label; Margin = '0,3'; IsChecked = (@($settings.WinOS) -contains $k) }; [void]$El.WinOsList.Children.Add($cb); $script:WinOsChecks[$k] = $cb }
 foreach ($k in $script:WinUpdTypes.Keys) { $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $script:WinUpdTypes[$k]; Margin = '0,3'; IsChecked = (@($settings.WinTypes) -contains $k) }; [void]$El.WinTypesList.Children.Add($cb); $script:WinTypeChecks[$k] = $cb }
@@ -493,12 +540,51 @@ foreach ($g in $script:WinUpdProducts.Keys) {
     foreach ($k in $script:WinUpdProducts[$g].Keys) { $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $script:WinUpdProducts[$g][$k]; Margin = '0,2'; IsChecked = (@($settings.WinProducts) -contains $k) }; [void]$sp.Children.Add($cb); $script:WinProdChecks[$k] = $cb }
     [void]$El.WinProdList.Children.Add($sp)
 }
+# Every product of the SCCM software update point (read when the Publish to SCCM screen connects,
+# kept in sccm-products.json): a ticked one is looked up by name in the Microsoft Update Catalog.
+$script:WinCatChecks = [ordered]@{}
+$script:WinCatSaved = @(Get-PrefValue 'WinCatalog' @())
+function Show-WinCatalog {
+    $El.WinCatList.Children.Clear(); $script:WinCatChecks = [ordered]@{}
+    $f = Join-Path $Root 'sccm-products.json'; $all = @()
+    if (Test-Path -LiteralPath $f) { try { $all = @(Get-Content -LiteralPath $f -Raw | ConvertFrom-Json) } catch { } }
+    $q = $El.WinProdFind.Text.Trim()
+    $shown = @($all | Where-Object { $_.Name -and ((-not $El.WinCatSyncedOnly.IsChecked) -or $_.Subscribed -or $script:WinCatSaved -contains $_.Name) -and (-not $q -or $_.Name -like "*$q*") })
+    foreach ($p in $shown | Select-Object -First 400) {
+        $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $p.Name; Width = 235; Margin = '0,2,0,2'; IsChecked = ($script:WinCatSaved -contains $p.Name); ToolTip = $p.Name }
+        $cb.Add_Click({ param($s) $n = [string]$s.Content; if ($s.IsChecked) { $script:WinCatSaved = @($script:WinCatSaved + $n | Select-Object -Unique) } else { $script:WinCatSaved = @($script:WinCatSaved | Where-Object { $_ -ne $n }) }; Update-FilterButtons })
+        [void]$El.WinCatList.Children.Add($cb); $script:WinCatChecks[$p.Name] = $cb
+    }
+    $El.WinCatInfo.Text = if (-not $all.Count) { 'Not loaded yet: connect on the Publish to SCCM page (or click Load from SCCM).' }
+        else { "$($all.Count) products in SCCM, $(@($all | Where-Object Subscribed).Count) synchronized$(if ($q) { ", $($shown.Count) match '$q'" })$(if ($shown.Count -gt 400) { ' (first 400 shown, type to narrow)' })" }
+}
+# Search: built-in products and SCCM products whose name contains the text.
+function Update-ProductFind {
+    $q = $El.WinProdFind.Text.Trim()
+    foreach ($sp in $El.WinProdList.Children) {
+        $any = $false
+        foreach ($c in @($sp.Children | Select-Object -Skip 1)) { $hit = (-not $q) -or ([string]$c.Content -like "*$q*") -or ([string]$sp.Children[0].Text -like "*$q*"); $c.Visibility = if ($hit) { 'Visible' } else { 'Collapsed' }; if ($hit) { $any = $true } }
+        $sp.Visibility = if ($any) { 'Visible' } else { 'Collapsed' }
+    }
+    Show-WinCatalog
+}
+$El.WinProdFind.Add_TextChanged({ Update-ProductFind })
+$El.WinCatSyncedOnly.Add_Click({ Show-WinCatalog })
+$El.WinProdLoad.Add_Click({
+    $El.WinProdPop.IsOpen = $false
+    Show-Toast 'Loading from SCCM' 'Connecting on the Publish to SCCM page; the products list is read with the collections. Open Products again when it is connected.' 'info'
+    Show-Page 'NavPublish'
+    Invoke-Sccm { if (Test-Inputs $false) { Start-Background 'Test' @() } }
+})
+Show-WinCatalog
 function Update-FilterButtons {
+    $mc = @($script:WinMonthChecks | Where-Object IsChecked)
+    $El.WinMonthBtn.Content = if ($mc.Count -eq 1 -and $mc[0].Tag -eq 0) { "Patch Tuesday: latest ($((Get-PatchTuesday $script:MonthValues[0]).ToString('yyyy-MM-dd')))" } elseif ($mc.Count -eq 1) { "Patch Tuesday: $($script:MonthValues[$mc[0].Tag].ToString('MMMM yyyy'))" } else { "Patch Tuesday ($($mc.Count) months)" }
     $El.WinOsBtn.Content = "Windows versions ($(@($script:WinOsChecks.Values | Where-Object IsChecked).Count))"
     $El.WinTypesBtn.Content = "Update types ($(@($script:WinTypeChecks.Values | Where-Object IsChecked).Count))"
-    $El.WinProdBtn.Content = "Server products ($(@($script:WinProdChecks.Values | Where-Object IsChecked).Count))"
+    $El.WinProdBtn.Content = "Products ($(@($script:WinProdChecks.Values | Where-Object IsChecked).Count + @($script:WinCatSaved).Count))"
 }
-foreach ($pair in @(@('WinOsBtn', 'WinOsPop'), @('WinTypesBtn', 'WinTypesPop'), @('WinProdBtn', 'WinProdPop'))) {
+foreach ($pair in @(@('WinMonthBtn', 'WinMonthPop'), @('WinOsBtn', 'WinOsPop'), @('WinTypesBtn', 'WinTypesPop'), @('WinProdBtn', 'WinProdPop'), @('WinColsBtn', 'WinColsPop'))) {
     $btn = $El[$pair[0]]; $pop = $El[$pair[1]]; $btn.Tag = $pop; $pop.Tag = $btn
     $btn.Add_Click({ param($s) $s.Tag.IsOpen = [bool]$s.IsChecked })
     $pop.Add_Closed({ param($s) $s.Tag.IsChecked = $false; Update-FilterButtons })
@@ -506,17 +592,43 @@ foreach ($pair in @(@('WinOsBtn', 'WinOsPop'), @('WinTypesBtn', 'WinTypesPop'), 
 Update-FilterButtons
 $script:WinItems = @(); $script:WinRows = @()
 function Get-WinSelection {
+    $months = @($script:WinMonthChecks | Where-Object IsChecked | ForEach-Object { $script:MonthValues[[int]$_.Tag] })
+    if (-not $months) { $months = @($script:MonthValues[0]) }
     [pscustomobject]@{
         OS = @($script:WinOsChecks.Keys | Where-Object { $script:WinOsChecks[$_].IsChecked })
         Types = @($script:WinTypeChecks.Keys | Where-Object { $script:WinTypeChecks[$_].IsChecked })
-        Products = @($script:WinProdChecks.Keys | Where-Object { $script:WinProdChecks[$_].IsChecked })
-        Month = $script:MonthValues[[Math]::Max(0, $El.WinMonth.SelectedIndex)]
+        Products = @(@($script:WinProdChecks.Keys | Where-Object { $script:WinProdChecks[$_].IsChecked }) + @($script:WinCatSaved | ForEach-Object { "SCCM:$_" }))
+        Month = $months[0]; Months = $months
     }
 }
+# Columns: show / hide (Columns button) and widths (drag the edge); kept by Save settings.
+$script:WinColChecks = @()
+for ($i = 1; $i -lt $El.WinGrid.Columns.Count; $i++) {
+    $col = $El.WinGrid.Columns[$i]
+    $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = [string]$col.Header; Margin = '0,3'; IsChecked = ($col.Visibility -eq 'Visible'); Tag = $col }
+    $cb.Add_Click({ param($s) $s.Tag.Visibility = if ($s.IsChecked) { 'Visible' } else { 'Collapsed' } })
+    [void]$El.WinColsList.Children.Add($cb); $script:WinColChecks += $cb
+}
+foreach ($c in @(Get-PrefValue 'WinColumns' @())) {
+    $col = @($El.WinGrid.Columns | Where-Object { [string]$_.Header -eq [string]$c.Header })[0]
+    if (-not $col) { continue }
+    $col.Visibility = if ($c.Visible) { 'Visible' } else { 'Collapsed' }
+    if ($c.Width -gt 0 -and [string]$c.Header -ne 'Title') { $col.Width = New-Object Windows.Controls.DataGridLength([double]$c.Width) }
+    foreach ($cb in $script:WinColChecks) { if ($cb.Tag -eq $col) { $cb.IsChecked = [bool]$c.Visible } }
+}
+switch ([string](Get-PrefValue 'WinSeverity' 'SevAll')) { { $_ -in 'SevCritical', 'SevImportant', 'SevOther', 'SevExploited' } { $El[$_].IsChecked = $true } }
+function Save-WinPrefs {
+    Set-PrefValue 'WinMonths' @($script:WinMonthChecks | Where-Object IsChecked | ForEach-Object { [int]$_.Tag })
+    Set-PrefValue 'WinCatalog' @($script:WinCatSaved)
+    Set-PrefValue 'WinSeverity' (@('SevAll', 'SevCritical', 'SevImportant', 'SevOther', 'SevExploited') | Where-Object { $El[$_].IsChecked } | Select-Object -First 1)
+    Set-PrefValue 'WinColumns' @(for ($i = 1; $i -lt $El.WinGrid.Columns.Count; $i++) { $col = $El.WinGrid.Columns[$i]; [pscustomobject]@{ Header = [string]$col.Header; Visible = ($col.Visibility -eq 'Visible'); Width = [int]$col.ActualWidth } })
+    Save-Pref
+}
+$El.WinSave.Add_Click({ Save-Settings; Save-WinPrefs; Show-Toast 'Settings saved' 'The months, Windows versions, update types, products, columns and filter open like this next time.' 'good' })
 function ConvertTo-WinRow($i) {
     $st = if ($i.Result) { [string]$i.Result } elseif ($i.Downloaded) { 'Downloaded' } else { 'New' }
     $cv = @(([string]$i.Cves) -split ',\s*' | Where-Object { $_ })
-    $o = [pscustomobject]@{ Pick = (-not $i.Downloaded -and -not $i.Result); Key = $(if ($i.KB) { $i.KB } else { '-' }); Title = $i.Title; Product = $i.Name
+    $o = [pscustomobject]@{ Pick = (-not $i.Downloaded -and -not $i.Result); Key = $(if ($i.KB) { $i.KB } else { '-' }); Title = $i.Title; Product = $i.Name; MonthText = $(if ($i.Month) { ([datetime]$i.Month).ToString('yyyy-MM') } else { '' })
         Cves = $(if ($cv.Count -gt 1) { "$($cv[0]) +$($cv.Count - 1)" } elseif ($cv) { $cv[0] } else { '' }); SizeText = $(if ($i.Size -gt 0) { '{0:N0} MB' -f ($i.Size / 1MB) } else { '' })
         Severity = [string]$i.Severity; Exploited = [bool]$i.Exploited; Item = $i }
     $sev = if ($i.Exploited) { 'Exploited' } elseif ($i.Severity) { [string]$i.Severity } elseif ($i.SeverityText -and $i.SeverityText -ne '-') { ([string]$i.SeverityText -replace '\s*\(.*$', '') } else { '-' }
@@ -582,7 +694,7 @@ function Start-WinUpd([string]$Action) {
         param($CorePath, $Sync, $Target, $LogFolder, $Action, $Sel, $Items, $Force)
         . $CorePath
         $script:Force = $Force
-        Start-WindowsUpdateRun -Sync $Sync -TargetFolder $Target -LogFolder $LogFolder -Action $Action -OS $Sel.OS -Types $Sel.Types -Products $Sel.Products -Month $Sel.Month -Items $Items
+        Start-WindowsUpdateRun -Sync $Sync -TargetFolder $Target -LogFolder $LogFolder -Action $Action -OS $Sel.OS -Types $Sel.Types -Products $Sel.Products -Month $Sel.Month -Months $Sel.Months -Items $Items
     } @($CorePath, $null, $El.SetTarget.Text, $El.SetLog.Text, $Action, $sel, $items, [bool]$El.WinForce.IsChecked)
 }
 
@@ -657,6 +769,14 @@ function Update-AppsSelection {
     $El.AppsDownload.IsEnabled = $n -gt 0 -and -not $busy; $El.AppsCheck.IsEnabled = $n -gt 0 -and -not $busy
 }
 foreach ($t in 'TabStd', 'TabList', 'TabAdded') { $El[$t].Add_Checked({ Update-AppsTabs }) }
+# "Add application": the Windows app list tab, ready to search.
+foreach ($b in 'AppsAddNew', 'AddedAddBtn') { $El[$b].Add_Click({ $El.TabList.IsChecked = $true; [void]$El.ListFind.Focus() }) }
+$El.AppsSave.Add_Click({
+    Save-Settings
+    Set-PrefValue 'AppsTab' (@('TabStd', 'TabList', 'TabAdded') | Where-Object { $El[$_].IsChecked } | Select-Object -First 1); Save-Pref
+    Show-Toast 'Settings saved' 'The ticked applications, your added applications and the options open like this next time.' 'good'
+})
+switch ([string](Get-PrefValue 'AppsTab' 'TabStd')) { { $_ -in 'TabList', 'TabAdded' } { $El[$_].IsChecked = $true } }
 Register-PickColumn $El.AppsGrid { Update-AppsSelection }
 $El.AppsKeepPrev.IsChecked = [bool]$settings.KeepPrevious
 $El.AppsKeepPrev.ToolTip = 'When a new version is downloaded, the one before it stays in the product folder. Office always keeps only the newest build.'
@@ -712,13 +832,177 @@ function Show-AppResults($Summary) {
     $El.AppsGrid.Items.Refresh()
 }
 
+# ---------------------------------------------------------------- CVE lookup page
+# Microsoft CVEs: the KBs and their Update Catalog downloads (shown on the Windows updates page, where Download and
+# Send to SCCM work as usual). Other vendors: the first fixed version; the application is added to Third-party apps
+# when this tool can download it.
+$script:CveRows = @(); $script:CveItems = @()
+function Get-CveNumbers([string]$Text) { @([regex]::Matches([string]$Text, '(?i)CVE-\d{4}-\d{4,7}') | ForEach-Object { $_.Value.ToUpper() } | Select-Object -Unique) }
+$script:CveRankUi = @{ Critical = 4; High = 3; Important = 3; Medium = 2; Moderate = 2; Low = 1 }
+function Find-CveApp($Info) {
+    if ($Info.AppStd -and $ProductInfo.Contains([string]$Info.AppStd)) { return [pscustomobject]@{ Std = [string]$Info.AppStd; Item = $null; Name = $ProductInfo[[string]$Info.AppStd] } }
+    $p = (" $($Info.Product) $($Info.FixedProduct) ").ToLower() -replace '_', ' '; $v = ([string]$Info.Vendor).ToLower()
+    $std = if ($p -match 'chrome') { 'Chrome' } elseif ($p -match 'firefox') { 'Firefox' } elseif ($p -match '\bedge\b') { 'Edge' } elseif ($p -match '7-?zip') { '7Zip' }
+        elseif ($p -match 'winscp') { 'WinSCP' } elseif ($p -match 'winrar') { 'WinRAR' } elseif ($p -match 'notepad\+\+') { 'NotepadPP' }
+        elseif ($v -match 'adobe' -and $p -match 'acrobat|reader') { 'AcroReader' } elseif ($v -match 'oracle' -and $p -match '\bjdk\b') { 'JavaJDK' }
+        elseif ($v -match 'oracle' -and $p -match '\bjre\b|java se|\bjava\b') { 'JavaJRE' } elseif ($v -match 'vmware' -and $p -match '\btools\b') { 'VMwareTools' } else { $null }
+    if ($std -and $ProductInfo.Contains($std)) { return [pscustomobject]@{ Std = $std; Item = $null; Name = $ProductInfo[$std] } }
+    # The Windows app list (AppCatalog.csv): same name, or the name with the vendor in front.
+    $key = (([string]$Info.Product) -replace '[^a-zA-Z0-9]', '').ToLower()
+    if ($key.Length -lt 3) { return $null }
+    $hit = @($catalogRows | Where-Object { $n = ($_.Name -replace '[^a-zA-Z0-9]', '').ToLower(); $n -eq $key -or $n -eq (($v -replace '[^a-z0-9]', '') + $key) } | Select-Object -First 1)[0]
+    if (-not $hit) { $hit = @($catalogRows | Where-Object { ($_.Name -replace '[^a-zA-Z0-9]', '').ToLower() -like "$key*" -and $_.Publisher -match [regex]::Escape(($v -split '\s')[0]) } | Select-Object -First 1)[0] }
+    if ($hit) { [pscustomobject]@{ Std = $null; Item = $hit; Name = $hit.Name } } else { $null }
+}
+function Show-CveResult($Result, $Items) {
+    $script:CveItems = @($Items)
+    $script:CveRows = @(foreach ($i in @($Result)) {
+        $app = if (-not $i.Kbs) { Find-CveApp $i } else { $null }
+        $fix = if ($i.Kbs) { "$((@($i.Kbs) | Select-Object -First 3) -join ', ')$(if (@($i.Kbs).Count -gt 3) { " +$(@($i.Kbs).Count - 3) more" })" }
+               elseif ($i.FixedVersion) { "Version $($i.FixedVersion) or later" } elseif ($app) { 'Latest version (official site)' } elseif ($i.KevAction) { $i.KevAction } elseif ($i.AiFix) { "$($i.AiFix) (AI: check it)" }
+               elseif ($i.Links) { 'See the vendor advisory' } else { '-' }
+        $o = [pscustomobject]@{ Cve = $i.Cve; Product = $(if ($i.Product) { $i.Product } elseif ($i.Vendor) { $i.Vendor } else { '-' }); Title = ([string]$i.Title -replace '\s+', ' ').Trim(); Fix = $fix
+            Rank = [int]$script:CveRankUi[[string]$i.Severity] + $(if ($i.Exploited) { 10 } else { 0 }); Info = $i; App = $app
+            Downloads = @($script:CveItems | Where-Object { $_.Cves -match [regex]::Escape($i.Cve) }).Count }
+        $sev = if ($i.Exploited) { 'Exploited' } elseif ($i.Severity) { [string]$i.Severity } else { '-' }
+        Set-Pill $o "$sev$(if ($i.Score -and -not $i.Exploited) { " $($i.Score)" })" $(if ($i.Exploited -or $sev -eq 'Critical') { 'bad' } elseif ($sev -in 'High', 'Important') { 'warn' } elseif ($sev -eq '-') { 'none' } else { 'info' }) -Sev
+        if ($i.Kbs -and $o.Downloads) { Set-Pill $o "$($o.Downloads) Microsoft download(s)" 'good' }
+        elseif ($i.Kbs) { Set-Pill $o 'Microsoft KB (see link)' 'info' }
+        elseif ($app) { Set-Pill $o "$($app.Name): can download" 'good' }
+        elseif ($i.AiFix) { Set-Pill $o 'AI suggestion: check it' 'warn' }
+        elseif ($i.Source -eq 'Not found') { Set-Pill $o 'Not found' 'none' }
+        elseif ($i.Errors -and -not $i.Source) { Set-Pill $o 'Lookup failed' 'bad' }
+        else { Set-Pill $o 'Vendor advisory only' 'warn' }
+        $o })
+    $script:CveRows = @($script:CveRows | Sort-Object Rank -Descending)
+    $El.CveGrid.ItemsSource = @($script:CveRows)
+    $El.CveEmpty.Visibility = if ($script:CveRows) { 'Collapsed' } else { 'Visible' }
+    $apps = @($script:CveRows | Where-Object App).Count
+    $El.CveInfo.Text = if (-not $script:CveRows) { '' } else { "$($script:CveRows.Count) CVE(s): $(@($script:CveRows | Where-Object { $_.Info.Kbs }).Count) fixed by Microsoft updates ($(@($script:CveItems).Count) download(s)), $apps by an application this tool downloads, $(@($script:CveRows | Where-Object { $_.Info.Exploited }).Count) exploited in the wild." }
+    $El.CveWin.IsEnabled = [bool]@($script:CveItems).Count
+    $El.CveApps.IsEnabled = [bool]$apps
+    if ($script:CveRows) { $El.CveGrid.SelectedIndex = 0 }
+    Show-CveDetail
+}
+# The panel on the right: the explanation of the selected CVE and its fix in one click.
+function Show-CveDetail {
+    $r = $El.CveGrid.SelectedItem
+    if (-not $r) { $El.CveDetailCard.Visibility = 'Collapsed'; return }
+    $El.CveDetailCard.Visibility = 'Visible'
+    $El.CveDetailHead.Text = "$($r.Cve) - $($r.Product)"
+    $El.CveDetail.Text = if ($r.Info.Explain) { [string]$r.Info.Explain } else { "$($r.Title)`n`nFix: $($r.Fix)" }
+    $El.CveDetailActions.Visibility = if ($r.App) { 'Visible' } else { 'Collapsed' }
+    if ($r.App) { $El.CveDlApp.Content = "Download latest $($r.App.Name)"; $El.CveSccm.Content = 'Download + create package in SCCM' }
+}
+$El.CveGrid.Add_SelectionChanged({ Show-CveDetail })
+# Download the latest version of the selected CVE's application (official site, same as Third-party apps); with $Sccm,
+# Publish to SCCM opens afterwards with only that application ticked and option 1 (create package), ready to confirm.
+$script:CvePendingApp = $null
+function Start-CveAppDownload([bool]$Sccm) {
+    $r = $El.CveGrid.SelectedItem
+    if (-not $r -or -not $r.App) { Show-Toast 'No application for this CVE' 'Select a CVE whose product this tool downloads.' 'warn'; return }
+    if ($script:sync -and -not $script:sync.Done) { Show-Toast 'A run is already going' 'Wait until it finishes or cancel it.' 'warn'; return }
+    foreach ($x in @(@($script:StdRows) + @($script:Added))) { $x.Pick = $false }
+    if ($r.App.Std) { $id = $r.App.Std; foreach ($x in $script:StdRows) { if ($x.Id -eq $id) { $x.Pick = $true } } }
+    else { Add-CatalogApp $r.App.Item; $id = "cat:$($r.App.Item.WingetId)"; foreach ($x in $script:Added) { if ($x.Id -eq $id) { $x.Pick = $true } } }
+    if (-not @(@($script:StdRows) + @($script:Added) | Where-Object { $_.Pick -and $_.Id -eq $id }).Count) { return }
+    $El.TabStd.IsChecked = [bool]$r.App.Std; $El.TabAdded.IsChecked = -not $r.App.Std
+    Show-Page 'NavApps'; Update-AppsTabs; $El.AppsGrid.Items.Refresh(); Update-AppsSelection
+    $script:CvePendingApp = if ($Sccm) { [pscustomobject]@{ Id = $id; Name = $r.App.Name; Cve = $r.Cve } } else { $null }
+    if ($Sccm) { $script:AfterRun = { Send-CveAppToSccm } }
+    Start-Run $false
+    if (-not $script:sync -or $script:sync.Done -or $script:RunKind -ne 'Products') { $script:CvePendingApp = $null; $script:AfterRun = $null }   # the download did not start
+}
+function Send-CveAppToSccm {
+    $p = $script:CvePendingApp; $script:CvePendingApp = $null
+    if (-not $p) { return }
+    $res = @(@($script:sync.Summary) | Where-Object Product -eq $p.Id)[0]
+    if ($res -and $res.Result -eq 'FAILED') { Show-Toast "$($p.Name) was not downloaded" 'Double-click the red row on Third-party apps to see why. No package was created.' 'bad'; return }
+    Show-Page 'NavPublish'
+    if (-not $script:SccmModule) { return }
+    $found = & $script:SccmModule { param($k) $hit = $false; foreach ($row in $grid.Rows) { $on = ([string]$row.Tag -eq $k); $row.Cells['Publish'].Value = $on; if ($on) { $hit = $true } }; $script:OptButtons[0].Checked = $true; $grid.Refresh(); $hit } $p.Id
+    if (-not $found) { Show-Toast "$($p.Name) is not in the Publish to SCCM list" 'Click Sync, tick it and Run with option 1.' 'warn'; return }
+    Show-Toast "$($p.Name) downloaded for $($p.Cve)" 'It is ticked on Publish to SCCM with option 1 (create package). Confirm to create the package; deploy it with option 3 when ready.' 'good'
+    Invoke-Sccm { Start-Publish $false }
+}
+$El.CveDlApp.Add_Click({ Start-CveAppDownload $false })
+$El.CveSccm.Add_Click({ Start-CveAppDownload $true })
+function Update-CveCount { $n = @(Get-CveNumbers $El.CveInput.Text).Count; $El.CveCount.Text = if ($n) { "$n CVE number(s) found in the text" } else { '' } }
+$El.CveInput.Add_TextChanged({ Update-CveCount })
+$El.CveClear.Add_Click({ $El.CveInput.Text = ''; Show-CveResult @() @() })
+$El.CveFind.Add_Click({
+    $cves = @(Get-CveNumbers $El.CveInput.Text)
+    if (-not $cves) { Show-Toast 'No CVE number' 'Type or paste numbers like CVE-2024-38063.' 'warn'; return }
+    if ($cves.Count -gt 50) { Show-Toast 'Only the first 50 CVEs' 'NVD answers about 5 requests per 30 seconds without a key, so long lists are slow.' 'warn'; $cves = @($cves | Select-Object -First 50) }
+    Set-PrefValue 'CveLast' ($cves -join ', '); Save-Pref
+    Start-Engine 'Cve' "Looking up $($cves.Count) CVE(s)" ($cves.Count + 1) {
+        param($CorePath, $Sync, $Cves, $Target, $LogFolder, $UseCatalog)
+        try {
+            . $CorePath
+            . (Join-Path (Split-Path $CorePath) 'SccmExtras.ps1')
+            Start-CveLookupRun -Sync $Sync -Cves $Cves -TargetFolder $Target -LogFolder $LogFolder -Catalog ([bool]$UseCatalog)
+        } catch {
+            $Sync.Status = "Failed: $($_.Exception.Message)"
+            $Sync.LogQueue.Enqueue(('{0:yyyy-MM-dd HH:mm:ss} [ERROR] CVE lookup could not start: {1} at {2} {3}' -f (Get-Date), $_.Exception.Message, ($_.InvocationInfo.PositionMessage -replace '\s+', ' '), $_.ScriptStackTrace))
+            if ($null -eq $Sync.CveResult) { $Sync.CveResult = @() }; if ($null -eq $Sync.CveItems) { $Sync.CveItems = @() }
+            $Sync.Done = $true
+        }
+    } @($CorePath, $null, $cves, $El.SetTarget.Text, $El.SetLog.Text, [bool]$El.CveCatalog.IsChecked)
+})
+$El.CveWin.Add_Click({
+    if (-not $script:CveItems) { return }
+    Show-WinUpdItems @($script:CveItems); $script:WinChecked = $true
+    Show-Page 'NavWinUpd'
+    Show-Toast "$(@($script:CveItems).Count) Microsoft download(s) for your CVEs" 'They are listed here: tick what you need, then Download or Send to SCCM.' 'info'
+})
+$El.CveApps.Add_Click({
+    $added = @()
+    foreach ($r in @($script:CveRows | Where-Object App)) {
+        if ($r.App.Std) { foreach ($x in $script:StdRows) { if ($x.Id -eq $r.App.Std) { $x.Pick = $true } }; $added += $r.App.Name }
+        else { $before = $script:Added.Count; Add-CatalogApp $r.App.Item; if ($script:Added.Count -gt $before -or ($script:Added | Where-Object WingetId -eq $r.App.Item.WingetId)) { $added += $r.App.Name } }
+    }
+    $added = @($added | Select-Object -Unique)
+    if (-not $added) { return }
+    $El.TabStd.IsChecked = -not @($script:CveRows | Where-Object { $_.App -and -not $_.App.Std }).Count
+    $El.TabAdded.IsChecked = -not $El.TabStd.IsChecked
+    Show-Page 'NavApps'; Update-AppsTabs; $El.AppsGrid.Items.Refresh(); Update-AppsSelection
+    Show-Toast "$($added.Count) application(s) ticked" "$($added -join ', '). Click Download (the latest version contains the fix), then Send to SCCM." 'good'
+})
+$El.CveOpen.Add_Click({
+    $r = $El.CveGrid.SelectedItem
+    if (-not $r) { Show-Toast 'Select a CVE first' '' 'warn'; return }
+    $u = @($r.Info.Links)[0]; if (-not $u) { $u = "https://nvd.nist.gov/vuln/detail/$($r.Cve)" }
+    Start-Process $u
+})
+$El.CveGrid.Add_MouseDoubleClick({ $r = $El.CveGrid.SelectedItem; if ($r) {
+    $i = $r.Info
+    $t = "$($i.Cve)  $(if ($i.Severity) { "($($i.Severity)$(if ($i.Score) { ", CVSS $($i.Score)" }))" })`n`n$($r.Title)`n`nProduct: $($r.Product)`nFix: $(if ($i.Kbs) { (@($i.Kbs) -join ', ') } else { $r.Fix })"
+    if ($i.Explain) { $t = "$($i.Cve)`n`n$($i.Explain)" }
+    else {
+        if ($i.Kbs) { $t += "`n`n" + ((@($i.Kbs) | Select-Object -First 12 | ForEach-Object { "$_ : $((@($i.KbProducts[$_]) | Select-Object -First 3) -join '; ')" }) -join "`n") }
+        if ($i.Exploited) { $t += "`n`nEXPLOITED in the wild$(if ($i.KevDue) { " (CISA: fix by $($i.KevDue))" })" }
+        if ($i.Links) { $t += "`n`nAdvisory: $(@($i.Links)[0])" }
+    }
+    if ($i.Trail) { $t += "`n`nWhere the tool looked (in this order):`n$((@($i.Trail) | ForEach-Object { "$(if ($_.Ok) { 'OK ' } else { '-- ' }) $($_.Source): $($_.Detail)" }) -join "`n")" }
+    if ($i.Errors) { $t += "`n`nLookups that failed:`n$(@($i.Errors) -join "`n")" }
+    Show-Message $t 'CVE lookup' } })
+$El.CveCopy.Add_Click({
+    if (-not $script:CveRows) { return }
+    $txt = "CVE`tSeverity`tExploited`tProduct`tFix`tWhat it is`n" + (($script:CveRows | ForEach-Object { "$($_.Cve)`t$($_.Info.Severity) $($_.Info.Score)`t$(if ($_.Info.Exploited) { 'Yes' })`t$($_.Product)`t$(if ($_.Info.Kbs) { @($_.Info.Kbs) -join ', ' } else { $_.Fix })`t$($_.Title)" }) -join "`n")
+    try { [Windows.Clipboard]::SetText($txt); Show-Toast 'Copied' 'Paste it into Excel or an e-mail.' 'good' } catch { Show-Toast 'The clipboard is busy' 'Try again in a moment.' 'warn' }
+})
+$El.CveInput.Text = [string](Get-PrefValue 'CveLast' '')
+Show-CveResult @() @()
+
 # ---------------------------------------------------------------- background runs (one at a time) and the run panel
 $script:sync = $null; $script:ps = $null; $script:handle = $null
 $script:lastBytes = 0L; $script:lastTick = [DateTime]::Now; $script:speed = 0
 $script:RunTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(300) }
 function Set-Running([bool]$Running) {
-    foreach ($b in 'WinCheck', 'DashCheck', 'SetSave') { $El[$b].IsEnabled = -not $Running }
+    foreach ($b in 'WinCheck', 'DashCheck', 'SetSave', 'CveFind') { $El[$b].IsEnabled = -not $Running }
     $El.RunCancel.Visibility = if ($Running) { 'Visible' } else { 'Collapsed' }
+    $El.CveStop.Visibility = if ($Running -and $script:RunKind -eq 'Cve') { 'Visible' } else { 'Collapsed' }; $El.CveStop.IsEnabled = $true
+    $El.CveFind.Visibility = if ($El.CveStop.Visibility -eq 'Visible') { 'Collapsed' } else { 'Visible' }
     $El.RunHide.Visibility = if ($Running) { 'Collapsed' } else { 'Visible' }
     Update-WinSelection; Update-AppsSelection
 }
@@ -729,6 +1013,7 @@ function Start-Engine([string]$Kind, [string]$Title, [int]$Steps, [scriptblock]$
     $El.RunOverall.Maximum = [Math]::Max(1, $Steps); $El.RunOverall.Value = 0; $El.RunCurrent.Value = 0; $El.RunCurrent.IsIndeterminate = $true
     $El.RunPanel.Visibility = 'Visible'
     $script:sync = New-PatchSync
+    $script:sync.Status = 'Starting...'
     $Arguments[1] = $script:sync
     Set-Running $true
     $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
@@ -739,6 +1024,7 @@ function Start-Engine([string]$Kind, [string]$Title, [int]$Steps, [scriptblock]$
     $script:lastBytes = 0L; $script:lastTick = [DateTime]::Now; $script:speed = 0
     $script:RunTimer.Start()
 }
+$El.CveStop.Add_Click({ if ($script:sync) { $script:sync.Cancel = $true }; $El.CveStop.IsEnabled = $false; $El.RunCancel.IsEnabled = $false; $El.RunCurrentText.Text = 'Stopping the search...' })
 $El.RunCancel.Add_Click({ if ($script:sync) { $script:sync.Cancel = $true }; $El.RunCancel.IsEnabled = $false; $El.RunCurrentText.Text = 'Cancelling...' })
 $El.RunHide.Add_Click({ $El.RunPanel.Visibility = 'Collapsed' })
 $El.RunLogToggle.Add_Click({ $show = $El.RunLog.Visibility -ne 'Visible'; $El.RunLog.Visibility = if ($show) { 'Visible' } else { 'Collapsed' }; $El.RunLogToggle.Content = if ($show) { 'Hide log' } else { 'Show log' } })
@@ -747,11 +1033,25 @@ $script:TickBody = {
     $s = $script:sync; if (-not $s) { return }
     $line = $null
     while ($s.LogQueue.TryDequeue([ref]$line)) { Add-LogLine $line }
+    if ($s.Steps -gt 0 -and $El.RunOverall.Maximum -ne $s.Steps) { $El.RunOverall.Maximum = $s.Steps }
     $El.RunOverall.Value = [Math]::Min($s.Step, $El.RunOverall.Maximum)
-    $El.RunOverallText.Text = if ($script:RunKind -eq 'WinUpd') { "Overall: $($s.Step) of $($s.Steps) done" } else { "Overall: $($s.Step) of $($s.Steps) applications done" }
+    $El.RunOverallText.Text = if ($script:RunKind -eq 'Cve') { "Overall: step $($s.Step) of $($s.Steps)$(if ($s.Where) { "  -  now: $($s.Where)" })" } elseif ($script:RunKind -eq 'WinUpd') { "Overall: $($s.Step) of $($s.Steps) done" } else { "Overall: $($s.Step) of $($s.Steps) applications done" }
     $now = [DateTime]::Now; $elapsed = ($now - $script:lastTick).TotalSeconds
     if ($elapsed -ge 1) { $delta = $s.Bytes - $script:lastBytes; $script:speed = if ($delta -gt 0) { $delta / $elapsed } else { 0 }; $script:lastBytes = $s.Bytes; $script:lastTick = $now }
     $speedText = if ($script:speed -gt 0) { " at $(Format-Size $script:speed)/s" } else { '' }
+    if (-not $s.Done -and $script:handle -and $script:handle.IsCompleted) {
+        # The run stopped without finishing (an error before it could report): say why instead of waiting forever.
+        # The real error: a terminating one comes back from EndInvoke / InvocationStateInfo, not from the Error stream.
+        $why = @()
+        try { $script:ps.EndInvoke($script:handle) | Out-Null } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $why += $e.Message }
+        try { $r = $script:ps.InvocationStateInfo.Reason; if ($r -and $why -notcontains $r.Message) { $why += $r.Message }; if ($r.ErrorRecord) { Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [ERROR] at {1} {2}' -f (Get-Date), ($r.ErrorRecord.InvocationInfo.PositionMessage -replace '\s+', ' '), $r.ErrorRecord.ScriptStackTrace) } } catch { }
+        try { foreach ($er in @($script:ps.Streams.Error)) { $why += $er.Exception.Message; Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [ERROR] {1} at {2}' -f (Get-Date), $er.Exception.Message, ($er.InvocationInfo.PositionMessage -replace '\s+', ' ')) } } catch { }
+        $why = @($why | Where-Object { $_ } | Select-Object -Unique -First 3)
+        $s.Status = "Failed: $(if ($why) { $why -join '; ' } else { 'the background run stopped unexpectedly' })"
+        Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [ERROR] {1}' -f (Get-Date), $s.Status)
+        if ($null -eq $s.CveResult) { $s.CveResult = @() }; if ($null -eq $s.CveItems) { $s.CveItems = @() }
+        $s.Done = $true
+    }
     if ($s.Done) { Complete-Run; return }
     if ($s.Total -gt 0) {
         $El.RunCurrent.IsIndeterminate = $false; $El.RunCurrent.Value = [int][Math]::Min(1000, 1000 * $s.Bytes / $s.Total)
@@ -772,7 +1072,13 @@ function Complete-Run {
     try { $script:ps.Runspace.Close(); $script:ps.Dispose() } catch { }
     Set-Running $false
     $ok = $s.Status -eq 'Finished'
-    if ($script:RunKind -eq 'WinUpd') {
+    if ($script:RunKind -eq 'Cve') {
+        Show-CveResult $s.CveResult $s.CveItems
+        $El.RunTitle.Text = "CVE lookup: $($s.Status)"
+        $ms = @($s.CveResult | Where-Object { $_.Kbs }).Count; $other = @($s.CveResult | Where-Object { -not $_.Kbs -and $_.Source -ne 'Not found' }).Count
+        Show-Toast "CVE lookup: $($s.Status)" "$ms fixed by Microsoft updates, $other by other vendors$(if (@($s.CveItems).Count) { "; $(@($s.CveItems).Count) Microsoft download(s) found" })" $(if ($ok) { 'good' } else { 'warn' })
+        Add-Activity "CVE lookup: $(@($s.CveResult).Count) CVE(s), $ms Microsoft, $other other vendors" $(if ($ok) { 'info' } else { 'bad' })
+    } elseif ($script:RunKind -eq 'WinUpd') {
         Show-WinUpdItems $s.WinUpdResult
         $failed = @($s.WinUpdResult | Where-Object { $_.Result -like 'FAILED*' }); $errs = @($s.WinUpdErrors)
         $El.RunTitle.Text = "Windows updates: $($s.Status)"

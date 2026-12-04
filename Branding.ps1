@@ -29,9 +29,160 @@ function Get-LogoPath($b) {
     if (Test-Path -LiteralPath $p) { $p }
 }
 
+# The space the controls need: the furthest right and bottom edge of the controls that are not docked, plus a margin.
+function Get-ContentExtent($Controls) {
+    $w = 0; $h = 0
+    foreach ($c in @($Controls)) {
+        if ($c.Dock -ne 'None') { continue }
+        if ($c.Right -gt $w) { $w = $c.Right }; if ($c.Bottom -gt $h) { $h = $c.Bottom }
+    }
+    New-Object Drawing.Size(($w + 8), ($h + 8))
+}
+
+# A window bigger than the screen (small screen, or 125% / 150% display scale) is made to fit;
+# its content panel then scrolls, so nothing is cut off or hidden behind the footer.
+function Set-FitToScreen([Windows.Forms.Form]$Form) {
+    $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $w = $Form.Width; $h = $Form.Height
+    if ($h -gt $wa.Height) { $h = $wa.Height; $w += [Windows.Forms.SystemInformation]::VerticalScrollBarWidth }
+    if ($w -gt $wa.Width) { $w = $wa.Width; if ($h -lt $wa.Height) { $h = [Math]::Min($wa.Height, $h + [Windows.Forms.SystemInformation]::HorizontalScrollBarHeight) } }
+    if ($w -ne $Form.Width -or $h -ne $Form.Height) {
+        if ($Form.MinimumSize.Width -gt $w -or $Form.MinimumSize.Height -gt $h) {
+            $Form.MinimumSize = New-Object Drawing.Size([Math]::Min($Form.MinimumSize.Width, $w), [Math]::Min($Form.MinimumSize.Height, $h))
+        }
+        $Form.Size = New-Object Drawing.Size($w, $h)
+    }
+}
+
 # Adds the header (logo, company, tool name) and the fixed footer to a window and moves the
 # existing controls down. $Subtitle names the window, e.g. 'Publish to SCCM'.
 # $OnCustomize: optional click action for a "Branding..." button in the header (main window only).
+# Display scale. The modern window (WPF) makes this process DPI aware, so at 125% or 150% Windows no
+# longer enlarges the classic screens as a picture: their text is drawn bigger but the places and sizes
+# of their controls stay in 100% pixels and the text runs into the next control. Set-UiScale enlarges a
+# finished screen by the same factor as its text. (Not DPI aware, as the classic window is: factor 1.)
+if (-not ('CptDpi.W' -as [type])) { Add-Type -Namespace CptDpi -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsProcessDPIAware();' }
+function Get-UiScale {
+    try {
+        if (-not [CptDpi.W]::IsProcessDPIAware()) { return 1.0 }
+        $g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero); $d = $g.DpiX; $g.Dispose()
+        [Math]::Round([double]$d / 96, 2)
+    } catch { 1.0 }
+}
+# A dialog built in 100% pixels grows with its text when it opens (125% / 150% displays, DPI-aware process).
+function Register-UiScale([Windows.Forms.Form]$Form) { $Form.Add_Load({ [void](Set-UiScale $this); Set-ModernTheme $this }); $Form }
+# Width of a text in 100% pixels (the layout units Set-UiScale enlarges later), whatever the display scale.
+function Get-TextWidth([string]$Text, [Drawing.Font]$Font) { [int][Math]::Ceiling([Windows.Forms.TextRenderer]::MeasureText($Text, $Font).Width / (Get-UiScale)) }
+function Set-UiScale([Windows.Forms.Control]$Control) {
+    $f = Get-UiScale
+    if ($f -le 1.01 -or "$($Control.AccessibleDescription)" -eq 'ui-scaled') { return 1.0 }
+    $Control.Scale((New-Object Drawing.SizeF([single]$f, [single]$f)))
+    $Control.AccessibleDescription = 'ui-scaled'
+    # Text does not grow exactly with the display scale: a wrapped label can need a few pixels more.
+    $fit = $null
+    $fit = { param($p) foreach ($c in @($p.Controls)) {
+        if ($c -is [Windows.Forms.Label] -and -not $c.AutoSize -and -not $c.AutoEllipsis -and $c.Text) {
+            $need = [Windows.Forms.TextRenderer]::MeasureText($c.Text, $c.Font, (New-Object Drawing.Size(($c.ClientSize.Width - $c.Padding.Horizontal), 100000)), ([Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::TextBoxControl)).Height
+            $more = $need - $c.ClientSize.Height
+            if ($more -gt 0 -and $more -le 8) { $c.Height += $more }
+        }
+        if ($c.Controls.Count -and -not ($c -is [Windows.Forms.DataGridView] -or $c -is [Windows.Forms.ListView])) { & $fit $c } } }
+    try { & $fit $Control } catch { }
+    # A fixed-size dialog: its borders do not grow like its content, so make the inside big enough for the controls.
+    if ($Control -is [Windows.Forms.Form]) {
+        try {
+            $kids = @($Control.Controls | Where-Object { $_.Visible -and $_.Dock -eq 'None' -and -not ($_.Anchor -band [Windows.Forms.AnchorStyles]::Bottom) })
+            $b = ($kids | ForEach-Object { $_.Bottom } | Measure-Object -Maximum).Maximum
+            $r = ($kids | ForEach-Object { $_.Right } | Measure-Object -Maximum).Maximum
+            $w = [Math]::Max($Control.ClientSize.Width, [int]$r + 8); $h = [Math]::Max($Control.ClientSize.Height, [int]$b + 8)
+            if ($w -ne $Control.ClientSize.Width -or $h -ne $Control.ClientSize.Height) { $Control.ClientSize = New-Object Drawing.Size($w, $h) }
+        } catch { }
+    }
+    $f
+}
+
+# ---------------------------------------------------------------- modern look for the classic (WinForms) screens
+# Same colors as the main (WPF) window: white surfaces, flat buttons with a light border, the brand color for the
+# main button of a screen (bold text) and for the selected tab, clean table headers. Sizes and places are not
+# changed, so layouts stay as tested. Controls added later (lists filled at run time) get the look too.
+$script:ThemeLine = [Drawing.Color]::FromArgb(208, 213, 221); $script:ThemeHover = [Drawing.Color]::FromArgb(240, 244, 248)
+$script:ThemeSoft = [Drawing.Color]::FromArgb(228, 236, 244); $script:ThemeText = [Drawing.Color]::FromArgb(31, 35, 40); $script:ThemeSub = [Drawing.Color]::FromArgb(95, 102, 112)
+$script:ThemeHead = [Drawing.Color]::FromArgb(245, 247, 250); $script:ThemeGrid = [Drawing.Color]::FromArgb(227, 230, 234)
+function Get-ThemeAccent { try { Get-BrandColor (Get-Branding) } catch { [Drawing.Color]::FromArgb(31, 78, 121) } }
+function Set-ModernTheme([Windows.Forms.Control]$Root) {
+    if (-not $Root) { return }
+    try { Set-ModernControl $Root } catch { }
+}
+function Set-ThemeButtonState([Windows.Forms.Button]$b) {
+    $t = $script:ThemeButtons[$b]; if (-not $t) { return }
+    $a = Get-ThemeAccent
+    if (-not $b.Enabled) { $b.BackColor = [Drawing.Color]::FromArgb(243, 244, 246); $b.ForeColor = [Drawing.Color]::FromArgb(160, 166, 173); $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(225, 228, 232) }
+    elseif ($t.Primary) { $b.BackColor = $a; $b.ForeColor = [Drawing.Color]::White; $b.FlatAppearance.BorderColor = $a }
+    else { $b.BackColor = [Drawing.Color]::White; $b.ForeColor = $t.Fore; $b.FlatAppearance.BorderColor = $script:ThemeLine }
+}
+$script:ThemeButtons = @{}
+function Set-ModernControl([Windows.Forms.Control]$c) {
+    if (-not $script:ThemeDone.Add($c)) { return }
+    $acc = Get-ThemeAccent
+    $sysBack = [Drawing.SystemColors]::Control
+    if ($c -is [Windows.Forms.Form] -or $c -is [Windows.Forms.TabPage] -or ($c -is [Windows.Forms.Panel] -and -not ($c -is [Windows.Forms.TableLayoutPanel] -and $false)) -or $c -is [Windows.Forms.GroupBox] -or $c -is [Windows.Forms.SplitContainer] -or $c -is [Windows.Forms.SplitterPanel]) {
+        if ($c.BackColor.ToArgb() -eq $sysBack.ToArgb() -or $c -is [Windows.Forms.TabPage] -or $c -is [Windows.Forms.GroupBox]) { $c.BackColor = [Drawing.Color]::White }
+        if ($c -is [Windows.Forms.TabPage]) { $c.UseVisualStyleBackColor = $false }
+    }
+    $plainBack = { param($x) $x.BackColor.ToArgb() -in @($sysBack.ToArgb(), [Drawing.Color]::White.ToArgb(), [Drawing.SystemColors]::ButtonFace.ToArgb()) }
+    if ($c -is [Windows.Forms.Button] -and ($c.FlatStyle -ne 'Flat' -or ($c.Font.Bold -and (& $plainBack $c)))) {
+        $primary = $c.Font.Bold -and (& $plainBack $c)
+        $c.FlatStyle = 'Flat'; $c.UseVisualStyleBackColor = $false
+        $fore = if ($primary) { [Drawing.Color]::White } elseif ($c.ForeColor.ToArgb() -eq [Drawing.SystemColors]::ControlText.ToArgb()) { $script:ThemeText } else { $c.ForeColor }
+        $c.FlatAppearance.MouseOverBackColor = $(if ($primary) { [Drawing.ControlPaint]::Light($acc, 0.25) } else { $script:ThemeHover })
+        # Remember the colors; a button that cannot be used shows grey (the default disabled look is lost when flat).
+        $script:ThemeButtons[$c] = @{ Primary = $primary; Fore = $fore }
+        Set-ThemeButtonState $c
+        $c.Add_EnabledChanged({ param($b) try { Set-ThemeButtonState $b } catch { } })
+        $c.FlatAppearance.MouseDownBackColor = $script:ThemeSoft
+    } elseif ($c -is [Windows.Forms.CheckBox] -or $c -is [Windows.Forms.RadioButton]) {
+        if ($c.Appearance -ne 'Button' -and $c.BackColor.ToArgb() -eq $sysBack.ToArgb()) { $c.BackColor = [Drawing.Color]::Transparent }
+    } elseif ($c -is [Windows.Forms.Label] -or $c -is [Windows.Forms.LinkLabel]) {
+        if ($c.BackColor.ToArgb() -eq $sysBack.ToArgb()) { $c.BackColor = [Drawing.Color]::Transparent }
+        if ($c.ForeColor.ToArgb() -eq [Drawing.Color]::Gray.ToArgb() -or $c.ForeColor.ToArgb() -eq [Drawing.Color]::DimGray.ToArgb()) { $c.ForeColor = $script:ThemeSub }
+    } elseif ($c -is [Windows.Forms.TextBox] -or $c -is [Windows.Forms.RichTextBox]) {
+        if ($c.BorderStyle -eq 'Fixed3D') { $c.BorderStyle = 'FixedSingle' }
+    } elseif ($c -is [Windows.Forms.ComboBox]) {
+        if ($c.DropDownStyle -eq 'DropDownList') { $c.FlatStyle = 'Flat'; $c.BackColor = [Drawing.Color]::White }
+    } elseif ($c -is [Windows.Forms.NumericUpDown] -or ($c -is [Windows.Forms.ListBox] -and -not ($c -is [Windows.Forms.CheckedListBox]))) {
+        if ($c.BorderStyle -eq 'Fixed3D') { $c.BorderStyle = 'FixedSingle' }
+    } elseif ($c -is [Windows.Forms.ListView]) {
+        if ($c.BorderStyle -eq 'Fixed3D') { $c.BorderStyle = 'FixedSingle' }
+    } elseif ($c -is [Windows.Forms.DataGridView]) {
+        $c.BackgroundColor = [Drawing.Color]::White; $c.GridColor = $script:ThemeGrid
+        if ($c.BorderStyle -eq 'Fixed3D') { $c.BorderStyle = 'FixedSingle' }
+        $c.EnableHeadersVisualStyles = $false; $c.ColumnHeadersBorderStyle = 'Single'
+        $h = $c.ColumnHeadersDefaultCellStyle
+        if ($h.BackColor.ToArgb() -eq $sysBack.ToArgb() -or $h.BackColor.IsEmpty) { $h.BackColor = $script:ThemeHead }
+        $h.ForeColor = $script:ThemeText; $h.SelectionBackColor = $h.BackColor
+        if ($c.DefaultCellStyle.SelectionBackColor.ToArgb() -eq [Drawing.SystemColors]::Highlight.ToArgb()) { $c.DefaultCellStyle.SelectionBackColor = $script:ThemeSoft; $c.DefaultCellStyle.SelectionForeColor = $script:ThemeText }
+        $c.RowHeadersDefaultCellStyle.BackColor = $script:ThemeHead
+    } elseif ($c -is [Windows.Forms.TabControl] -and $c.DrawMode -eq 'Normal' -and -not ($c.Appearance -ne 'Normal')) {
+        # Flat tabs: white, the selected one in the brand color with a line under it.
+        $c.DrawMode = 'OwnerDrawFixed'
+        $c.Add_DrawItem({ param($s, $e)
+            try {
+                $sel = $e.Index -eq $s.SelectedIndex; $r = $s.GetTabRect($e.Index)
+                $e.Graphics.FillRectangle($(if ($sel) { [Drawing.Brushes]::White } else { New-Object Drawing.SolidBrush($script:ThemeHead) }), $r)
+                $a = Get-ThemeAccent
+                if ($sel) { $e.Graphics.FillRectangle((New-Object Drawing.SolidBrush($a)), $r.X, $r.Bottom - 3, $r.Width, 3) }
+                [Windows.Forms.TextRenderer]::DrawText($e.Graphics, $s.TabPages[$e.Index].Text, $s.Font, $r, $(if ($sel) { $a } else { $script:ThemeSub }), ([Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [Windows.Forms.TextFormatFlags]::VerticalCenter -bor [Windows.Forms.TextFormatFlags]::EndEllipsis))
+            } catch { } })
+        $c.Padding = New-Object Drawing.Point([Math]::Max($c.Padding.X, 10), [Math]::Max($c.Padding.Y, 4))
+    }
+    if (-not ($c -is [Windows.Forms.DataGridView] -or $c -is [Windows.Forms.ListView] -or $c -is [Windows.Forms.ComboBox] -or $c -is [Windows.Forms.NumericUpDown] -or $c -is [Windows.Forms.TextBoxBase])) {
+        foreach ($k in @($c.Controls)) { try { Set-ModernControl $k } catch { } }
+        if (-not $script:ThemeHooked.Contains($c)) { [void]$script:ThemeHooked.Add($c); $c.Add_ControlAdded({ param($s, $e) try { Set-ModernControl $e.Control } catch { } }) }
+    }
+}
+$script:ThemeHooked = New-Object System.Collections.Generic.HashSet[object]
+$script:ThemeDone = New-Object System.Collections.Generic.HashSet[object]
+
 function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [scriptblock]$OnCustomize = $null, [switch]$FooterOnly) {
     $h = if ($FooterOnly) { 0 } else { $script:BrandHeaderHeight }
     # The window's own controls go into a content panel that scrolls on small screens,
@@ -39,14 +190,17 @@ function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [script
     $existing = @($Form.Controls)
     $Form.AutoScroll = $false
     $Form.SuspendLayout()
-    # Same size as the window's client area, so anchored controls keep their layout when moved.
-    $content = New-Object Windows.Forms.Panel -Property @{ Location = '0,0'; Size = $Form.ClientSize; AutoScroll = $true }
+    # The content area is the window's client area, made bigger where a control reaches past it
+    # (window borders differ between Windows versions), so no button is cut off at the bottom or right.
+    $need = Get-ContentExtent $existing
+    $cw = [Math]::Max($Form.ClientSize.Width, $need.Width); $ch = [Math]::Max($Form.ClientSize.Height, $need.Height)
+    $content = New-Object Windows.Forms.Panel -Property @{ Location = '0,0'; Size = (New-Object Drawing.Size($cw, $ch)); AutoScroll = $true }
     foreach ($c in $existing) { $Form.Controls.Remove($c); $content.Controls.Add($c) }
-    $Form.ClientSize = New-Object Drawing.Size($Form.ClientSize.Width, ($Form.ClientSize.Height + $h + $script:BrandFooterHeight))
+    $Form.ClientSize = New-Object Drawing.Size($cw, ($ch + $h + $script:BrandFooterHeight))
     $Form.Controls.Add($content)
     $content.Dock = 'Fill'
-    # Scrolling area = the original window size, so a smaller window scrolls instead of squeezing.
-    $content.AutoScrollMinSize = New-Object Drawing.Size(0, ($Form.ClientSize.Height - $h - $script:BrandFooterHeight))
+    # Scrolling area = the full content size, so a smaller window (or screen) scrolls instead of cutting.
+    $content.AutoScrollMinSize = New-Object Drawing.Size($cw, $ch)
     if ($Form.MinimumSize.Height -gt 0) { $Form.MinimumSize = New-Object Drawing.Size($Form.MinimumSize.Width, ($Form.MinimumSize.Height + $h + $script:BrandFooterHeight)) }
 
     # Fixed footer.
@@ -73,10 +227,12 @@ function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [script
         $state.Header = $header; $state.Logo = $logo; $state.Company = $lblCompany; $state.Tool = $lblTool
     }
     $content.BringToFront()        # fill the space between header and footer
+    Set-ModernTheme $content
     $Form.ResumeLayout()
+    $f = Set-UiScale $Form
+    if ($f -gt 1.01) { $content.AutoScrollMinSize = New-Object Drawing.Size([int]($cw * $f), [int]($ch * $f)) }
     # Fit small screens: the content panel scrolls instead of the window being cut off.
-    $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    if ($Form.Height -gt $wa.Height) { $Form.Height = $wa.Height; $Form.Width += 18 }   # room for the scroll bar
+    Set-FitToScreen $Form
     [void]$script:BrandForms.Add($state)
     Update-Branding $state
 }

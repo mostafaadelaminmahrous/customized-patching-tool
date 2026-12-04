@@ -113,6 +113,7 @@ $tabs = Add-Control TabControl @{ Location = '12,102'; Size = '778,200'; Anchor 
 # ---------------- Windows security updates page (Microsoft sources only, see WindowsUpdatesCore.ps1)
 $pageWin = New-Object Windows.Forms.TabPage -Property @{ Text = '  Windows security updates  ' }
 $tabs.TabPages.Add($pageWin)
+$pageWin.Size = $tabs.DisplayRectangle.Size   # real page size before adding controls: a new page is 200x100, and anchored controls measured against that stuck out past the right edge
 $addWin = { param($t, $p, $parent = $pageWin) $c = New-Object "Windows.Forms.$t" -Property $p; $parent.Controls.Add($c); $c }
 $grpOS = & $addWin GroupBox @{ Text = 'Windows versions'; Location = '6,4'; Size = '372,150' }
 $winOSChecks = [ordered]@{}; $n = 0
@@ -127,11 +128,20 @@ foreach ($k in $script:WinUpdTypes.Keys) {
 }
 $grpProd = & $addWin GroupBox @{ Text = 'Microsoft server and developer products'; Location = '6,158'; Size = '758,150' }
 $winProdChecks = [ordered]@{}; $x = 8
+# Each column is as wide as its longest name (e.g. "ASP.NET Hosting Bundle"), so no name is cut off.
+$boldFont = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
+$colW = @{}
 foreach ($g in $script:WinUpdProducts.Keys) {
-    & $addWin Label @{ Text = $g; Location = "$x,20"; AutoSize = $true; Font = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold) } $grpProd | Out-Null
-    $cl = & $addWin CheckedListBox @{ Location = "$x,40"; Size = '144,104'; CheckOnClick = $true; BorderStyle = 'None'; BackColor = [Drawing.SystemColors]::Control; IntegralHeight = $false } $grpProd
+    $w = Get-TextWidth $g $boldFont
+    foreach ($v in $script:WinUpdProducts[$g].Values) { $w = [Math]::Max($w, (Get-TextWidth ([string]$v) $font) + 24) }
+    $colW[$g] = $w
+}
+$gap = [Math]::Max(6, [int](($grpProd.Width - 16 - ($colW.Values | Measure-Object -Sum).Sum) / [Math]::Max(1, $colW.Count - 1)))
+foreach ($g in $script:WinUpdProducts.Keys) {
+    & $addWin Label @{ Text = $g; Location = "$x,20"; AutoSize = $true; Font = $boldFont } $grpProd | Out-Null
+    $cl = & $addWin CheckedListBox @{ Location = "$x,40"; Size = "$($colW[$g]),104"; CheckOnClick = $true; BorderStyle = 'None'; BackColor = [Drawing.SystemColors]::Control; IntegralHeight = $false } $grpProd
     foreach ($k in $script:WinUpdProducts[$g].Keys) { [void]$cl.Items.Add($script:WinUpdProducts[$g][$k], (@($settings.WinProducts) -contains $k)); $winProdChecks[$k] = @{ List = $cl; Index = $cl.Items.Count - 1 } }
-    $x += 150
+    $x += $colW[$g] + $gap
 }
 & $addWin Label @{ Text = 'Month:'; Location = '8,318'; AutoSize = $true } | Out-Null
 $cmbMonth = & $addWin ComboBox @{ Location = '56,314'; Width = 220; DropDownStyle = 'DropDownList' }
@@ -140,7 +150,7 @@ $script:MonthValues = @($latestMonth) + @(1..3 | ForEach-Object { $latestMonth.A
 $cmbMonth.Items.Add("Latest (Patch Tuesday $((Get-PatchTuesday $latestMonth).ToString('yyyy-MM-dd')))") | Out-Null
 foreach ($m in $script:MonthValues | Select-Object -Skip 1) { $cmbMonth.Items.Add($m.ToString('MMMM yyyy')) | Out-Null }
 $cmbMonth.SelectedIndex = 0
-& $addWin Label @{ Text = 'Microsoft sources only: Update Catalog, .NET release data, Microsoft download links. Files are checked by SHA512 or Microsoft signature.'; Location = '284,312'; Size = '480,30'; ForeColor = 'Gray' } | Out-Null
+& $addWin Label @{ Text = 'Microsoft sources only: Update Catalog, .NET release data, Microsoft download links. Files are checked by SHA512 or Microsoft signature.'; Location = '284,308'; Size = '480,34'; ForeColor = 'Gray' } | Out-Null
 $lvWin = & $addWin ListView @{ Location = '6,344'; Size = '758,128'; View = 'Details'; FullRowSelect = $true; GridLines = $true; CheckBoxes = $true; Anchor = $anchorLR }
 foreach ($c in @(@('KB / version', 92), @('Title', 300), @('Severity', 140), @('Product', 110), @('Size', 50), @('Status', 66))) { [void]$lvWin.Columns.Add($c[0], $c[1]) }
 $lvWin.ShowItemToolTips = $true
@@ -220,6 +230,7 @@ $btnWinSccm.Add_Click({
 
 $page3rd = New-Object Windows.Forms.TabPage -Property @{ Text = '  Third-party applications  ' }
 $tabs.TabPages.Add($page3rd)
+$page3rd.Size = $tabs.DisplayRectangle.Size   # real page size before adding controls: a new page is 200x100, and anchored controls measured against that stuck out past the right edge
 
 # Standard products in two columns.
 $rows = [Math]::Ceiling($ProductInfo.Count / 2)
@@ -671,6 +682,8 @@ $mainTabs.Add_SelectedIndexChanged({
     if ($mainTabs.SelectedTab -ne $pageHealth -or $script:HealthModule) { return }
     try {
         $script:HealthModule = New-Module -Name CptHealthTab -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $pageHealth -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
+        # Built after the window was scaled (125% / 150% in a DPI-aware process): scale this tab too.
+        foreach ($c in @($pageHealth.Controls)) { [void](Set-UiScale $c) }
     } catch {
         $script:HealthModule = $false
         $pageHealth.Controls.Add((New-Object Windows.Forms.Label -Property @{ Location = '20,20'; Size = '1000,200'; ForeColor = 'Red'

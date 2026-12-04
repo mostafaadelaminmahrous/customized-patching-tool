@@ -80,7 +80,7 @@ function Show-RunScriptsDialog($Prefill = $null) {
     $R.Approve = & $mk $grp CheckBox @{ Text = 'Approve it (when SCCM allows the author to)'; Location = '432,48'; AutoSize = $true; Checked = $true }
     $R.Publish = & $mk $grp Button @{ Text = 'Publish only'; Location = '864,14'; Size = '110,28' }
     $R.Run = & $mk $grp Button @{ Text = 'Publish and run'; Location = '980,14'; Size = '136,28'; Font = $bold }
-    $R.Status = & $mk $grp Label @{ Text = 'Tip: run on one device first (type its name), check tab 3, then on the collection.'; Location = '700,50'; Size = '416,18'; ForeColor = 'Gray'; AutoEllipsis = $true }
+    $R.Status = & $mk $grp Label @{ Text = 'Tip: try one device first, check tab 3, then run on the collection.'; Location = '700,50'; Size = '416,18'; ForeColor = 'Gray'; AutoEllipsis = $true }
     $tip = New-Object Windows.Forms.ToolTip
     $tip.SetToolTip($R.TestHere, 'Runs the detection (or a read-only script) on this PC in a separate PowerShell. Fix scripts are never run here.')
     $tip.SetToolTip($R.Part, 'Fix: SCCM gets one script that runs the detection first and the fix only where it is needed, then checks again.')
@@ -92,7 +92,7 @@ function Show-RunScriptsDialog($Prefill = $null) {
     $R.Problem = & $mk $pB TextBox @{ Location = '10,44'; Size = '1000,70'; Multiline = $true; ScrollBars = 'Vertical' }
     $R.Find = & $mk $pB Button @{ Text = 'Find a script'; Location = '1018,44'; Size = '116,32'; Font = $bold }
     $R.FindStop = & $mk $pB Button @{ Text = 'Stop'; Location = '1018,82'; Size = '116,28'; Visible = $false }
-    & $mk $pB Label @{ Text = 'In your library:'; Location = '10,120'; AutoSize = $true } | Out-Null
+    & $mk $pB Label @{ Text = 'In your library:'; Location = '10,118'; AutoSize = $true } | Out-Null
     $R.Hits = & $mk $pB ListView @{ Location = '10,138'; Size = '1124,96'; View = 'Details'; FullRowSelect = $true; GridLines = $true; MultiSelect = $false }
     foreach ($c in @(@('Name', 600), @('Category', 160), @('Tenable plugin', 140), @('Id', 200))) { [void]$R.Hits.Columns.Add($c[0], $c[1]) }
     $R.Trail = & $mk $pB TextBox @{ Location = '10,240'; Size = '1124,90'; Multiline = $true; ReadOnly = $true; ScrollBars = 'Vertical'; BackColor = [Drawing.SystemColors]::Window }

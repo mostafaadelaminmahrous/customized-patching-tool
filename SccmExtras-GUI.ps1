@@ -104,8 +104,10 @@ function Assert-ListsLoaded([string]$Title) {
     $false
 }
 function New-Dialog([string]$Title, [int]$W, [int]$H) {
-    New-Object Windows.Forms.Form -Property @{ Text = $Title; Size = New-Object Drawing.Size($W, $H); StartPosition = 'CenterParent'; Font = $form.Font
+    $f = New-Object Windows.Forms.Form -Property @{ Text = $Title; Size = New-Object Drawing.Size($W, $H); StartPosition = 'CenterParent'; Font = $form.Font
         FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false }
+    if (Get-Command Register-UiScale -ErrorAction SilentlyContinue) { [void](Register-UiScale $f) }
+    $f
 }
 function Export-ListViewCsv($Lv, [string]$Name) {
     $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'CSV file (*.csv)|*.csv'; FileName = $Name }
@@ -154,7 +156,7 @@ function Show-CollectionMembersDialog([string]$Collection = '') {
     $M.CopyNF = & $add Button @{ Text = 'Copy not found'; Location = '694,604'; Size = '100,32'; Enabled = $false }
     $M.Close = & $add Button @{ Text = 'Close'; Location = '800,604'; Size = '72,32'; DialogResult = 'Cancel' }
     $dlg.CancelButton = $M.Close
-    $M.Status = & $add Label @{ Text = ''; Location = '12,630'; Size = '860,18'; ForeColor = 'Gray' }
+    $M.Status = & $add Label @{ Text = ''; Location = '12,642'; Size = '860,18'; ForeColor = 'Gray' }   # below the buttons, not over them
 
     $M.Text.Add_TextChanged({
         $l = ConvertTo-DeviceNameList $script:MemDlg.Text.Text
@@ -315,7 +317,7 @@ function Show-DeploymentStatusDialog([string]$Filter = '') {
 
 # ================================================================ 3. Pilot rollouts and clean-up
 function Show-RolloutsDialog {
-    $dlg = New-Dialog 'Pilot rollouts and clean-up' 980 690
+    $dlg = New-Dialog 'Pilot rollouts and clean-up' 980 760
     $R = @{}; $script:RollDlg = $R
     $add = { param($t, $p, $parent = $dlg) $c = New-Object "Windows.Forms.$t" -Property $p; $parent.Controls.Add($c); $c }
     $g1 = & $add GroupBox @{ Text = "Pilot first (server profile: $($script:ActiveProfile.Name))"; Location = '12,8'; Size = '600,150' }
@@ -346,13 +348,18 @@ function Show-RolloutsDialog {
     $R.Lv = & $add ListView @{ Location = '12,230'; Size = '942,330'; View = 'Details'; FullRowSelect = $true; GridLines = $true }
     foreach ($c in @(@('Application', 205), @('Pilot', 130), @('Target', 140), @('Status', 70), @('Promote after', 120), @('Note', 270))) { [void]$R.Lv.Columns.Add($c[0], $c[1]) }
     $R.Lv.ShowItemToolTips = $true
-    $R.Check = & $add Button @{ Text = 'Check now and promote the due ones'; Location = '12,570'; Size = '240,32' }
-    $R.Now = & $add Button @{ Text = 'Promote selected now'; Location = '258,570'; Size = '160,32' }
-    $R.Cancel = & $add Button @{ Text = 'Cancel selected'; Location = '424,570'; Size = '120,32' }
-    $R.Clean = & $add Button @{ Text = 'Remove finished from list'; Location = '550,570'; Size = '170,32' }
+    $R.Check = & $add Button @{ Text = 'Check the pilots now'; Location = '12,570'; Size = '170,32' }
+    $R.Now = & $add Button @{ Text = 'Send selected to Target now'; Location = '188,570'; Size = '200,32' }
+    $R.Cancel = & $add Button @{ Text = 'Stop selected rollout'; Location = '394,570'; Size = '160,32' }
+    $R.Clean = & $add Button @{ Text = 'Clear finished rows'; Location = '560,570'; Size = '150,32' }
+    $tip = New-Object Windows.Forms.ToolTip -Property @{ AutoPopDelay = 20000 }
+    $tip.SetToolTip($R.Check, 'Does now what the scheduled run does: for each app whose waiting days are over, checks the pilot devices. Few failures: deploys it to its Target collection. Too many: holds it for you.')
+    $tip.SetToolTip($R.Now, 'Deploys the selected app to its Target collection now, without waiting for the days and without checking the pilot devices.')
+    $tip.SetToolTip($R.Cancel, 'The selected app will not go to its Target collection. The pilot deployment stays as it is.')
+    $tip.SetToolTip($R.Clean, 'Removes the rows that are done (promoted or stopped) from this list. Nothing changes in SCCM.')
     $R.Close = & $add Button @{ Text = 'Close'; Location = '868,570'; Size = '86,32'; DialogResult = 'Cancel' }
     $dlg.CancelButton = $R.Close
-    $R.Status = & $add Label @{ Text = 'Scheduled runs with "publish to SCCM" check the rollouts automatically.'; Location = '12,612'; Size = '942,18'; ForeColor = 'Gray' }
+    $R.Status = & $add Label @{ Text = 'Each row is an app on its pilot collection, waiting to go to its Target collection. Scheduled runs check them by themselves; hover a button to see what it does.'; Location = '12,612'; Size = '942,18'; ForeColor = 'Gray' }
 
     $script:RollShow = {
         $R = $script:RollDlg
@@ -403,6 +410,11 @@ function Show-RolloutsDialog {
         Write-Rollouts $all; & $script:RollShow; Update-ExtraLabel
     })
     $R.Clean.Add_Click({ Write-Rollouts @(Read-Rollouts | Where-Object { $_.Status -in 'Waiting', 'Held' }); & $script:RollShow; Update-ExtraLabel })
+    # What this window does, in steps, above everything else.
+    foreach ($c in @($dlg.Controls)) { $c.Top += 70 }
+    & $add Label @{ Text = 'How a pilot rollout works'; Location = '12,10'; AutoSize = $true; Font = New-Object Drawing.Font('Segoe UI', 10, [Drawing.FontStyle]::Bold) } | Out-Null
+    & $add Label @{ Text = '1. Publish with option 2 (or a scheduled run)   >   2. The app is deployed only to the pilot collection   >   3. After the days below, the tool checks the pilot devices   >   4. Few failures: it is deployed to the Target collection. Too many: it is held for you.'; Location = '12,34'; Size = '942,36'; ForeColor = [Drawing.Color]::FromArgb(95, 102, 112) } | Out-Null
+    $R.SaveOpt.Font = New-Object Drawing.Font($dlg.Font, [Drawing.FontStyle]::Bold)
     Set-Branding $dlg 'Pilot rollouts and clean-up' -FooterOnly
     if ($script:DialogProbe) { & $script:DialogProbe $dlg 'rollouts'; return }
     [void]$dlg.ShowDialog((Get-OwnerForm))
