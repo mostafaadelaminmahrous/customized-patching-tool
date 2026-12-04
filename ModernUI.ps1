@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Customized Patching Tool, modern window (WPF). Start it with CustomizedPatchingTool-Modern.cmd.
     Same engine, settings and files as the classic window (PatchingTool-GUI.ps1):

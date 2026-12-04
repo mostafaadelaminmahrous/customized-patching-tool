@@ -1,4 +1,4 @@
-﻿# TenableCore.ps1 - vulnerability remediation from Tenable reports for the Customized Patching Tool.
+# TenableCore.ps1 - vulnerability remediation from Tenable reports for the Customized Patching Tool.
 # Dot-sourced by SccmExtras.ps1 (so it is loaded wherever SCCM work runs).
 #
 #   Stage 1 (offline): read a Tenable report (.csv or .nessus) WITHOUT the hosts/IPs, and find the fix for every
@@ -2310,7 +2310,7 @@ function Find-CveInfo([string]$Cve) {
                 $o.Title = [string](@($rec.descriptions | Where-Object { $_.lang -eq 'en' })[0].value)
                 foreach ($k in 'cvssMetricV40', 'cvssMetricV31', 'cvssMetricV30', 'cvssMetricV2') {
                     $m = @($rec.metrics.$k)[0]
-                    if ($m) { $o.Score = '{0:0.0}' -f [double]$m.cvssData.baseScore; $o.Severity = ((@([string]$m.cvssData.baseSeverity, [string]$m.baseSeverity) | Where-Object { $_ })[0]); break }
+                    if ($m) { $o.Score = '{0:0.0}' -f [double]$m.cvssData.baseScore; $o.Severity = [string](@(@([string]$m.cvssData.baseSeverity, [string]$m.baseSeverity) | Where-Object { $_ })[0]); break }
                 }
                 if ($o.Severity) { $o.Severity = (Get-Culture).TextInfo.ToTitleCase($o.Severity.ToLower()) }
                 if ($rec.cisaExploitAdd) { $o.Exploited = $true }

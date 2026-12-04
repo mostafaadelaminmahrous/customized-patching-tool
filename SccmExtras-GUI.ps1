@@ -1,4 +1,4 @@
-﻿# SccmExtras-GUI.ps1 - windows for the extra SCCM work on the "Publish to SCCM" tab.
+# SccmExtras-GUI.ps1 - windows for the extra SCCM work on the "Publish to SCCM" tab.
 # Dot-sourced by SccmPublisher-GUI.ps1 (same scope: it uses that screen's form, settings and log).
 #
 #   Collection members...           paste server names, add them to / remove them from a device collection

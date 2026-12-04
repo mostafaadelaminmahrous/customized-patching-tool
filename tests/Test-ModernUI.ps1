@@ -1,4 +1,4 @@
-﻿# Test-ModernUI.ps1 - checks the modern window (ModernUI.ps1 + ModernUI.xaml) without SCCM and without downloading.
+# Test-ModernUI.ps1 - checks the modern window (ModernUI.ps1 + ModernUI.xaml) without SCCM and without downloading.
 # Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ModernUI.ps1
 # The window opens off screen with sample data, every page is saved as tests\results\modern-*.png, then it closes.
 # The tool's own settings are not changed (the window writes to the results folder in test mode).
@@ -173,7 +173,7 @@ else { Check 'window ran without errors' $true }
     $ms = Find-CveInfo 'cve-2026-1001'
     Check 'cve core: Microsoft CVE gives KBs, severity, exploited' ($ms.Source -eq 'Microsoft' -and (@($ms.Kbs) -join ',') -eq 'KB5070001,KB5070002' -and $ms.Severity -eq 'Critical' -and $ms.Exploited -and $ms.Score -eq '9.8') "$($ms.Source) $(@($ms.Kbs) -join ',') $($ms.Severity) $($ms.Exploited) $($ms.Score)"
     $ch = Find-CveInfo 'CVE-2026-5555'
-    Check 'cve core: other vendor gives fixed version, CISA exploited' ($ch.Source -eq 'NVD' -and $ch.FixedVersion -eq '140.0.7339.80' -and $ch.Product -eq 'chrome' -and $ch.Severity -eq 'High' -and $ch.Exploited -and $ch.KevDue -eq '2026-12-24') "$($ch.Source) $($ch.FixedVersion) $($ch.Product) $($ch.Severity) $($ch.Exploited)"
+    Check 'cve core: other vendor gives fixed version, CISA exploited' ($ch.Source -eq 'NVD' -and $ch.FixedVersion -eq '140.0.7339.80' -and $ch.Product -eq 'chrome' -and $ch.Severity -eq 'High' -and $ch.Exploited -and $ch.KevDue -eq '2026-12-24') "$($ch.Source) $($ch.FixedVersion) $($ch.Product) $($ch.Severity) $($ch.Exploited) $(@($ch.Errors) -join ' | ')"
 }
 foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-publish.png', 'modern-vuln.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
     $f = Join-Path $out $p
