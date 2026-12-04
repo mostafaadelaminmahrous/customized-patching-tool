@@ -1171,16 +1171,8 @@ function Update-ExtraLabel { & $script:OrigUpdateExtraLabel; $lblExtra2.Text = $
 Update-ExtraLabel
 # ---- right: Ready to run
 $cardPlan = New-Card $form 'Ready to run' '806,418' '246,266' $TBR
-$lblPlan = Add-CardControl $cardPlan (New-Object Windows.Forms.Label -Property @{ Size = '226,170'; Anchor = $TBLR }) '10,22'
-$btnPre = New-FlatButton $cardPlan 'Pre-flight check' '10,224' '226,32' $BLRx; $btnPre.Font = $fontB
-# Short windows: "Ready to run" (with Pre-flight check) stays at the bottom next to Run; Schedule and Behaviour sit in a
-# column that scrolls by itself. The Run row below must always be visible.
-$cardPlan.Anchor = $BRx; $cardPlan.Top = 454; $cardPlan.Height = 230
-$pnlRight = Add-Control $form Panel @{ Location = '798,42'; Size = '264,406'; Anchor = $TBR; AutoScroll = $true }
-foreach ($c in @($cardWhen, $cardHow)) {
-    $form.Controls.Remove($c); $pnlRight.Controls.Add($c)
-    $c.Location = New-Object Drawing.Point(2, ($c.Top - 42)); $c.Width = 244; $c.Anchor = [Windows.Forms.AnchorStyles]'Top, Left'
-}
+$lblPlan = Add-CardControl $cardPlan (New-Object Windows.Forms.Label -Property @{ Size = '226,182'; Anchor = $TBLR }) '10,22'
+$btnPre = New-FlatButton $form '4 · Pre-flight check' '0,692' "$((Get-TextWidth '4 · Pre-flight check' $form.Font) + 26),34" $BLx
 $tipDl.SetToolTip($btnPre, 'Checks before you run: connection, account, source share writable, DP group, every ticked installer downloaded and digitally signed, collections and deadline. Nothing is changed in SCCM.')
 
 # ---- bottom: what should happen, Run
@@ -1192,13 +1184,15 @@ foreach ($o in @(@(1, '1 · Create packages only'), @(2, '2 · Create + deploy t
     $rb.Add_CheckedChanged({ $this.Font = $(if ($this.Checked) { $fontB } else { $form.Font }); $this.ForeColor = $(if ($this.Checked) { $script:Accent } else { [Drawing.Color]::Black }); if ($this.Checked) { Update-Plan } })
     $x += $rb.Width + 2; $script:OptButtons += $rb
 }
+$btnPre.Left = $x + 6   # 4 · Pre-flight check, right after the three options
 $tipDl.SetToolTip($script:OptButtons[0], 'Option 1: create the applications in SCCM (content on the DP group), no deployment.')
 $tipDl.SetToolTip($script:OptButtons[1], 'Option 2: create the applications and deploy each one to its Target collection.')
 $tipDl.SetToolTip($script:OptButtons[2], 'Option 3: deploy applications that are already in SCCM (for example after option 1).')
 $script:OptButtons[0].Font = $fontB; $script:OptButtons[0].ForeColor = $script:Accent
-$btnRun = Add-Control $form Button @{ Text = 'Run'; Location = '822,692'; Size = '230,34'; Anchor = $BRx; Font = $fontB }
-$btnSave.Location = '716,692'; $btnSave.Size = '100,34'; $btnSave.Anchor = $BRx
-$btnCancel.Location = '640,692'; $btnCancel.Size = '70,34'; $btnCancel.Anchor = $BRx
+# Run sits at the bottom of the "Ready to run" card (what it will do is written right above it).
+$btnRun = Add-Control $cardPlan Button @{ Text = 'Run'; Location = '10,214'; Size = '226,40'; Anchor = $BLRx; Font = $fontB }
+$btnSave.Location = '952,692'; $btnSave.Size = '100,34'; $btnSave.Anchor = $BRx
+$btnCancel.Location = '872,692'; $btnCancel.Size = '74,34'; $btnCancel.Anchor = $BRx
 function Get-Option { [int](@($script:OptButtons | Where-Object Checked)[0].Tag) }
 $btnRun.Add_Click({
     switch (Get-Option) { 1 { Start-Publish $false } 2 { Start-Publish $true } 3 { Show-DeployDialog @($script:LastPublished) } }
@@ -1331,8 +1325,12 @@ if ($HostPage) {
     # The grid and the right column shrink with the window (the right column scrolls), so the 1/2/3 buttons, Run and the log stay
     # visible; only below this minimum does the tab scroll.
     # 125% / 150% displays (the main window is DPI aware): the screen grows with its text.
+    # The main window has its own log (Show log), so the log box goes and its space goes to the grid and the right column.
+    $txtLog.Visible = $false
+    foreach ($c in @($script:OptButtons) + @($btnPre, $btnCancel, $btnSave, $lblOverall, $barOverall, $lblCurrent, $barCurrent)) { $c.Top += 84 }
+    $grid.Height += 84; $cardPlan.Height += 84
     $s = 1.0; if (Get-Command Set-UiScale -ErrorAction SilentlyContinue) { $s = Set-UiScale $form }
-    $form.MinimumSize = New-Object Drawing.Size([int](1064 * $s), [int](560 * $s)); $HostPage.AutoScroll = $true
+    $form.MinimumSize = New-Object Drawing.Size([int](1064 * $s), [int](620 * $s)); $HostPage.AutoScroll = $true
     $HostPage.Controls.Add($form); $form.Dock = 'Fill'
     if (Get-Command Set-ModernTheme -ErrorAction SilentlyContinue) { Set-ModernTheme $form }
     $script:WindowStarted = $true

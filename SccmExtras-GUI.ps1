@@ -348,13 +348,18 @@ function Show-RolloutsDialog {
     $R.Lv = & $add ListView @{ Location = '12,230'; Size = '942,330'; View = 'Details'; FullRowSelect = $true; GridLines = $true }
     foreach ($c in @(@('Application', 205), @('Pilot', 130), @('Target', 140), @('Status', 70), @('Promote after', 120), @('Note', 270))) { [void]$R.Lv.Columns.Add($c[0], $c[1]) }
     $R.Lv.ShowItemToolTips = $true
-    $R.Check = & $add Button @{ Text = 'Check now and promote the due ones'; Location = '12,570'; Size = '240,32' }
-    $R.Now = & $add Button @{ Text = 'Promote selected now'; Location = '258,570'; Size = '160,32' }
-    $R.Cancel = & $add Button @{ Text = 'Cancel selected'; Location = '424,570'; Size = '120,32' }
-    $R.Clean = & $add Button @{ Text = 'Remove finished from list'; Location = '550,570'; Size = '170,32' }
+    $R.Check = & $add Button @{ Text = 'Check the pilots now'; Location = '12,570'; Size = '170,32' }
+    $R.Now = & $add Button @{ Text = 'Send selected to Target now'; Location = '188,570'; Size = '200,32' }
+    $R.Cancel = & $add Button @{ Text = 'Stop selected rollout'; Location = '394,570'; Size = '160,32' }
+    $R.Clean = & $add Button @{ Text = 'Clear finished rows'; Location = '560,570'; Size = '150,32' }
+    $tip = New-Object Windows.Forms.ToolTip -Property @{ AutoPopDelay = 20000 }
+    $tip.SetToolTip($R.Check, 'Does now what the scheduled run does: for each app whose waiting days are over, checks the pilot devices. Few failures: deploys it to its Target collection. Too many: holds it for you.')
+    $tip.SetToolTip($R.Now, 'Deploys the selected app to its Target collection now, without waiting for the days and without checking the pilot devices.')
+    $tip.SetToolTip($R.Cancel, 'The selected app will not go to its Target collection. The pilot deployment stays as it is.')
+    $tip.SetToolTip($R.Clean, 'Removes the rows that are done (promoted or stopped) from this list. Nothing changes in SCCM.')
     $R.Close = & $add Button @{ Text = 'Close'; Location = '868,570'; Size = '86,32'; DialogResult = 'Cancel' }
     $dlg.CancelButton = $R.Close
-    $R.Status = & $add Label @{ Text = 'Scheduled runs with "publish to SCCM" check the rollouts automatically.'; Location = '12,612'; Size = '942,18'; ForeColor = 'Gray' }
+    $R.Status = & $add Label @{ Text = 'Each row is an app on its pilot collection, waiting to go to its Target collection. Scheduled runs check them by themselves; hover a button to see what it does.'; Location = '12,612'; Size = '942,18'; ForeColor = 'Gray' }
 
     $script:RollShow = {
         $R = $script:RollDlg
