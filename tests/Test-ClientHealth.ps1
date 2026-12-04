@@ -260,7 +260,7 @@ try {
 try {
     $solo1 = Join-Path $tmp 'solo-agent-to-sccm'; New-Item -ItemType Directory -Force -Path $solo1 | Out-Null
     foreach ($n in 'SccmPortChecker.ps1', 'SccmPortChecker.cmd') { Copy-Item -LiteralPath (Join-Path $root $n) -Destination $solo1 }
-    $cli2 = Join-Path $solo1 'out'
+    $cli2 = Join-Path $solo1 'out'; New-Item -ItemType Directory -Force -Path $cli2 | Out-Null
     $p = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $solo1 'SccmPortChecker.ps1')`" -Servers 127.0.0.1 -NoGui -NoDomainController -OutFolder `"$cli2`" -Ports 135,10123" -Wait -PassThru -NoNewWindow
     Check 'own folder: agent to SCCM checker runs alone' ($p.ExitCode -eq 1 -and @(Get-ChildItem -LiteralPath $cli2 -Filter *.html).Count -eq 1) "exit $($p.ExitCode)"
     $solo2 = Join-Path $tmp 'solo-sccm-to-agent'; New-Item -ItemType Directory -Force -Path $solo2 | Out-Null
