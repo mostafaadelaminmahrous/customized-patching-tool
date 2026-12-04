@@ -833,6 +833,7 @@ $script:Accent = [Drawing.Color]::FromArgb(31, 78, 121)
 $fontB = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
 $fontH = New-Object Drawing.Font('Segoe UI Semibold', 10)
 $TBLR = [Windows.Forms.AnchorStyles]'Top, Bottom, Left, Right'; $TBR = [Windows.Forms.AnchorStyles]'Top, Bottom, Right'
+$TRx = [Windows.Forms.AnchorStyles]'Top, Right'   # ($R is reused as a row variable above)
 $BLx = [Windows.Forms.AnchorStyles]'Bottom, Left'; $BRx = [Windows.Forms.AnchorStyles]'Bottom, Right'; $BLRx = [Windows.Forms.AnchorStyles]'Bottom, Left, Right'
 # A click on a button that is hidden (PerformClick needs it visible); does nothing if it is disabled.
 function Invoke-ButtonClick([Windows.Forms.Button]$b) {
@@ -907,8 +908,8 @@ $lblConn.Add_TextChanged({ $lblConnDlg.Text = $lblConn.Text; $lblConnDlg.ForeCol
 Add-Control $form Label @{ Text = 'Profile:'; Location = '12,14'; AutoSize = $true; Font = $fontB } | Out-Null
 $cmbProfileTop = Add-Control $form ComboBox @{ Location = '70,10'; Width = 260; DropDownStyle = 'DropDownList' }
 $lblChip = Add-Control $form Label @{ Location = '342,9'; Size = '470,26'; TextAlign = 'MiddleLeft'; Font = $fontB; AutoEllipsis = $true; Padding = (New-Object Windows.Forms.Padding(10, 0, 10, 0)) }
-$btnConn = New-FlatButton $form 'Connection...' '840,7' '104,30' $R
-$btnTools = New-FlatButton $form 'Tools  ▾' '950,7' '102,30' $R
+$btnConn = New-FlatButton $form 'Connection...' '840,7' '104,30' $TRx
+$btnTools = New-FlatButton $form 'Tools  ▾' '950,7' '102,30' $TRx
 $tipDl.SetToolTip($btnConn, 'SCCM server, site code, distribution point group, source share, account, downloads and log folders, server profiles; and Test connection.')
 function Update-ConnChip {
     $t = $lblConn.Text
@@ -1097,7 +1098,7 @@ function Show-RowDetails($row) {
 }
 
 # ---- right: Schedule
-$cardWhen = New-Card $form 'Schedule' '806,42' '246,150' $R
+$cardWhen = New-Card $form 'Schedule' '806,42' '246,150' $TRx
 $y = 22
 Add-CardControl $cardWhen (New-Object Windows.Forms.Label -Property @{ Text = 'Available from'; AutoSize = $true }) "10,$y" | Out-Null
 foreach ($w in @(@($dtAvail, ($y + 18)), @($dtDeadline, ($y + 66)))) {
@@ -1118,7 +1119,7 @@ foreach ($d in 1, 3, 7) {
     $x += 54
 }
 # ---- right: Behaviour
-$cardHow = New-Card $form 'Behaviour' '806,198' '246,214' $R
+$cardHow = New-Card $form 'Behaviour' '806,198' '246,214' $TRx
 Add-CardControl $cardHow (New-Object Windows.Forms.Label -Property @{ Text = 'User notifications'; AutoSize = $true }) '10,22' | Out-Null
 Add-CardControl $cardHow $cmbNotify '10,40' | Out-Null; $cmbNotify.Width = 226; $cmbNotify.DropDownWidth = 440; $cmbNotify.Anchor = 'Top, Left'
 Add-CardControl $cardHow (New-Object Windows.Forms.Label -Property @{ Text = 'Console folder for new apps'; AutoSize = $true }) '10,70' | Out-Null
