@@ -201,7 +201,7 @@ if ($PortsOnly -and -not $HostPage) {
 
     <!-- the body fills the window; on a very small screen it keeps a usable size and scrolls -->
     <ScrollViewer Grid.Row="1" x:Name="BodyScroll" Margin="16,14,16,12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-    <Grid MinWidth="920" MinHeight="480" Width="{Binding ViewportWidth, ElementName=BodyScroll}" Height="{Binding ViewportHeight, ElementName=BodyScroll}">
+    <Grid MinWidth="900" MinHeight="480" Width="{Binding ViewportWidth, ElementName=BodyScroll}" Height="{Binding ViewportHeight, ElementName=BodyScroll}">
       <Grid.ColumnDefinitions><ColumnDefinition Width="310"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <!-- left: what to check -->
       <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
