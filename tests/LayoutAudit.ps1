@@ -34,7 +34,7 @@ function Get-LayoutIssues($Root, [string]$Where = '') {
             $scrolls = ($parent -is [Windows.Forms.ScrollableControl]) -and $parent.AutoScroll
             if (-not $scrolls -and $c.Dock -eq 'None' -and -not ($parent -is [Windows.Forms.FlowLayoutPanel] -and $parent.WrapContents)) {
                 $cw = $parent.ClientSize.Width; $ch = $parent.ClientSize.Height
-                if ($cw -gt 0 -and $c.Right -gt $cw + 2) { $issues.Add("OUT   $name right edge $($c.Right) > window $cw") }
+                if ($cw -gt 0 -and $c.Right -gt $cw + 2) { $issues.Add("OUT   $name right edge $($c.Right) > window $cw (anchor $($c.Anchor), parents $($parent.Width)/$($parent.Parent.Width)/$($parent.Parent.Parent.Width))") }
                 if ($ch -gt 0 -and $c.Bottom -gt $ch + 2) { $issues.Add("OUT   $name bottom edge $($c.Bottom) > window $ch") }
             }
             if ($c.Controls.Count -and -not ($c -is [Windows.Forms.ListView] -or $c -is [Windows.Forms.DataGridView] -or $c -is [Windows.Forms.ComboBox] -or $c -is [Windows.Forms.NumericUpDown] -or $c -is [Windows.Forms.DateTimePicker])) {

@@ -2,7 +2,7 @@
 # (tests\results\layout-<Tag>-*.png) and lists text that is cut, overlapping or outside the window.
 # Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 [-Tag 100]
 # The Publish to SCCM screen is photographed for reference only.
-param([string]$Tag = '', [double]$FontScale = 1, [switch]$NoFail)
+param([string]$Tag = '', [double]$FontScale = 1, [switch]$NoFail, [string]$UseDir = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $PSScriptRoot 'results'
@@ -29,6 +29,7 @@ $env:SPT_TEST = 'nomutex'
 $work = Join-Path ([IO.Path]::GetTempPath()) ("spt-layout-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Force -Path $work | Out-Null
 Copy-Item -Path (Join-Path $root '*') -Destination $work -Recurse -Exclude 'tests', '.git'   # the window writes settings next to itself
+if ($UseDir) { Copy-Item -Path (Join-Path $UseDir '*') -Destination $work -Force; Say "using the files in $UseDir" }   # e.g. older files, to compare
 
 $script:Shots = New-Object System.Collections.Generic.List[string]
 $script:Pending = $null; $script:Seen = 0
@@ -46,7 +47,7 @@ function Grab($ctl, [string]$name, [switch]$Reference) {
     try { Save-LayoutShot $ctl $p; $script:Shots.Add($p); Say "screenshot $p" } catch { Say "screenshot $name failed: $($_.Exception.Message)" }
     if ($Reference) { return }
     $ctl.PerformLayout(); [Windows.Forms.Application]::DoEvents()
-    $iss = @(Get-LayoutIssues $ctl $name)
+    $iss = Get-LayoutIssues $ctl $name
     if ($iss.Count) { $script:fail += $iss.Count; foreach ($i in $iss) { Say "  $i" } } else { Say "  OK    $($name): nothing cut or overlapping" }
 }
 
