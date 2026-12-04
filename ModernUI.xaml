@@ -513,6 +513,7 @@
           <DockPanel>
             <StackPanel DockPanel.Dock="Right" VerticalAlignment="Top" Margin="10,0,0,0">
               <Button x:Name="CveFind" Content="Look up" Style="{StaticResource Primary}" MinWidth="120"/>
+              <Button x:Name="CveStop" Content="Stop the search" MinWidth="120" Visibility="Collapsed"/>
               <Button x:Name="CveClear" Content="Clear" Margin="0,6,0,0"/>
             </StackPanel>
             <StackPanel>

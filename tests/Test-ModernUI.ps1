@@ -201,6 +201,16 @@ try {
     Check 'cve live: the background lookup finishes (no hang)' ($h.IsCompleted -and $sync.Done) "done=$($sync.Done) status=$($sync.Status) errors=$($errs -join ' | ')"
     Check 'cve live: CVE-2024-38063 gets its Microsoft KBs' ($r1 -and @($r1.Kbs).Count -gt 0) "$(if ($r1) { "$($r1.Source) kbs=$(@($r1.Kbs).Count) trail=$((@($r1.Trail) | ForEach-Object { "$($_.Source): $($_.Detail)" }) -join ' ; ') errors=$(@($r1.Errors) -join ' | ')" } else { "no result; status=$($sync.Status)" })"
     Say "      trail: $(if ($r1) { (@($r1.Trail) | ForEach-Object { "$($_.Source)=$($_.Ok) ($($_.Detail))" }) -join ' > ' })"
+    Check 'cve live: progress counts every source (search engines, Microsoft, NVD, CISA, AI)' ($sync.Steps -ge 7 -and $sync.Step -eq $sync.Steps) "$($sync.Step) of $($sync.Steps)"
+    $ps.Dispose(); $rs.Close()
+    # Stop the search: a stopped run ends as Cancelled, quickly.
+    $sync2 = & { . (Join-Path $root 'PatchingCore.ps1'); New-PatchSync }; $sync2.Cancel = $true
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open(); $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript({ param($CorePath, $Sync, $Cves) . $CorePath; . (Join-Path (Split-Path $CorePath) 'SccmExtras.ps1'); Start-CveLookupRun -Sync $Sync -Cves $Cves -TargetFolder '' -LogFolder '' -Catalog $true })
+    [void]$ps.AddArgument((Join-Path $root 'PatchingCore.ps1')); [void]$ps.AddArgument($sync2); [void]$ps.AddArgument(@('CVE-2024-38063', 'CVE-2023-4863'))
+    $h = $ps.BeginInvoke(); $t0 = Get-Date
+    while (-not $h.IsCompleted -and ((Get-Date) - $t0).TotalSeconds -lt 120) { Start-Sleep -Milliseconds 300 }
+    Check 'cve live: Stop the search ends the run as Cancelled' ($sync2.Done -and $sync2.Status -eq 'Cancelled') "$($sync2.Status)"
     $ps.Dispose(); $rs.Close()
 } catch { Check 'cve live: background lookup' $false $_.Exception.Message }
 foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-publish.png', 'modern-vuln.png', 'modern-settings.png', 'modern-dashboard-dark.png') {

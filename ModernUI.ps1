@@ -945,6 +945,8 @@ $script:RunTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Int
 function Set-Running([bool]$Running) {
     foreach ($b in 'WinCheck', 'DashCheck', 'SetSave', 'CveFind') { $El[$b].IsEnabled = -not $Running }
     $El.RunCancel.Visibility = if ($Running) { 'Visible' } else { 'Collapsed' }
+    $El.CveStop.Visibility = if ($Running -and $script:RunKind -eq 'Cve') { 'Visible' } else { 'Collapsed' }; $El.CveStop.IsEnabled = $true
+    $El.CveFind.Visibility = if ($El.CveStop.Visibility -eq 'Visible') { 'Collapsed' } else { 'Visible' }
     $El.RunHide.Visibility = if ($Running) { 'Collapsed' } else { 'Visible' }
     Update-WinSelection; Update-AppsSelection
 }
@@ -966,6 +968,7 @@ function Start-Engine([string]$Kind, [string]$Title, [int]$Steps, [scriptblock]$
     $script:lastBytes = 0L; $script:lastTick = [DateTime]::Now; $script:speed = 0
     $script:RunTimer.Start()
 }
+$El.CveStop.Add_Click({ if ($script:sync) { $script:sync.Cancel = $true }; $El.CveStop.IsEnabled = $false; $El.RunCancel.IsEnabled = $false; $El.RunCurrentText.Text = 'Stopping the search...' })
 $El.RunCancel.Add_Click({ if ($script:sync) { $script:sync.Cancel = $true }; $El.RunCancel.IsEnabled = $false; $El.RunCurrentText.Text = 'Cancelling...' })
 $El.RunHide.Add_Click({ $El.RunPanel.Visibility = 'Collapsed' })
 $El.RunLogToggle.Add_Click({ $show = $El.RunLog.Visibility -ne 'Visible'; $El.RunLog.Visibility = if ($show) { 'Visible' } else { 'Collapsed' }; $El.RunLogToggle.Content = if ($show) { 'Hide log' } else { 'Show log' } })
@@ -974,8 +977,9 @@ $script:TickBody = {
     $s = $script:sync; if (-not $s) { return }
     $line = $null
     while ($s.LogQueue.TryDequeue([ref]$line)) { Add-LogLine $line }
+    if ($s.Steps -gt 0 -and $El.RunOverall.Maximum -ne $s.Steps) { $El.RunOverall.Maximum = $s.Steps }
     $El.RunOverall.Value = [Math]::Min($s.Step, $El.RunOverall.Maximum)
-    $El.RunOverallText.Text = if ($script:RunKind -eq 'Cve') { "Overall: $($s.Step) of $($s.Steps) steps done" } elseif ($script:RunKind -eq 'WinUpd') { "Overall: $($s.Step) of $($s.Steps) done" } else { "Overall: $($s.Step) of $($s.Steps) applications done" }
+    $El.RunOverallText.Text = if ($script:RunKind -eq 'Cve') { "Overall: step $($s.Step) of $($s.Steps)$(if ($s.Where) { "  ·  now: $($s.Where)" })" } elseif ($script:RunKind -eq 'WinUpd') { "Overall: $($s.Step) of $($s.Steps) done" } else { "Overall: $($s.Step) of $($s.Steps) applications done" }
     $now = [DateTime]::Now; $elapsed = ($now - $script:lastTick).TotalSeconds
     if ($elapsed -ge 1) { $delta = $s.Bytes - $script:lastBytes; $script:speed = if ($delta -gt 0) { $delta / $elapsed } else { 0 }; $script:lastBytes = $s.Bytes; $script:lastTick = $now }
     $speedText = if ($script:speed -gt 0) { " at $(Format-Size $script:speed)/s" } else { '' }
