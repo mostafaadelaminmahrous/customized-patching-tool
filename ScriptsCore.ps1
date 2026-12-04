@@ -20,7 +20,7 @@ function New-LibScript($E) {
         Cves = @(@(& $g 'Cves' @()) | Where-Object { $_ } | ForEach-Object { [string]$_ })
         Severity = [string](& $g 'Severity'); Description = [string](& $g 'Description')
         Detect = [string](& $g 'Detect'); Fix = [string](& $g 'Fix'); Rollback = [string](& $g 'Rollback')
-        Reboot = [bool](& $g 'Reboot' $false); ReadOnly = [bool](& $g 'ReadOnly' $false); Note = [string](& $g 'Note')
+        Match = [string](& $g 'Match'); Reg = @(& $g 'Reg' @()); Audit = [string](& $g 'Audit'); Service = [string](& $g 'Service'); Scope = [string](& $g 'Scope'); Level = [int](& $g 'Level' 0); Reboot = [bool](& $g 'Reboot' $false); ReadOnly = [bool](& $g 'ReadOnly' $false); Note = [string](& $g 'Note')
         Source = [string](& $g 'Source' 'Built-in'); Version = [int](& $g 'Version' 1); Updated = [string](& $g 'Updated'); Author = [string](& $g 'Author')
     }
 }
@@ -38,7 +38,7 @@ function Get-BuiltInScripts {
     foreach ($t in @($script:VulnTemplates)) {
         $id = "tpl-$($t.Key)"
         if (-not $seen.Add($id)) { continue }
-        $list.Add((New-LibScript @{ Id = $id; Name = $t.Action; Category = 'Vulnerability fix'; Ids = $t.Ids; Description = "Tenable: $($t.Match -replace '\\', '')"
+        $list.Add((New-LibScript @{ Id = $id; Name = $t.Action; Category = 'Vulnerability fix'; Ids = $t.Ids; Description = "Tenable: $($t.Match -replace '\\', '')"; Match = $t.Match
             Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback; Reboot = $t.Reboot; Note = $t.Note; Severity = '' }))
     }
     $script:BuiltInScriptCache = $list.ToArray()
@@ -72,6 +72,7 @@ function Find-ScriptForVuln([string]$PluginId, [string]$Name, $Library = $null) 
     if ($null -eq $Library) { $Library = Get-ScriptLibrary }
     $hit = @($Library | Where-Object { $PluginId -and $_.Ids -contains $PluginId })[0]
     if (-not $hit -and $Name) { $hit = @($Library | Where-Object { $_.Name -eq $Name -or $_.Aliases.Qualys -eq $Name -or $_.Aliases.Rapid7 -eq $Name -or $_.Aliases.OpenVAS -eq $Name })[0] }
+    if (-not $hit -and $Name) { $hit = @($Library | Where-Object { $_.Match -and $Name -match $_.Match })[0] }
     $hit
 }
 
@@ -215,7 +216,7 @@ function New-RunScriptText($S, [string]$Part = 'Fix') {
         'Rollback' { if (-not $S.Rollback.Trim()) { throw "'$($S.Name)' has no rollback script." }; return $head + $S.Rollback }
         default {
             if (-not $S.Fix.Trim()) { return $head + $S.Detect }
-            if (-not $S.Detect.Trim() -or $S.ReadOnly -or (Get-ScriptParams $S.Fix).Count) { return $head + $S.Fix }
+            if (-not $S.Detect.Trim() -or $S.ReadOnly -or (Get-ScriptParams $S.Fix).Count -or $S.Fix -like '# Hardening pick-list*') { return $head + $S.Fix }
             $det = $S.Detect -replace "(?m)^'@", " '@"
             $fix = $S.Fix -replace "(?m)^'@", " '@"
             return $head + @"
@@ -360,4 +361,145 @@ function Read-ScriptRuns { if (Test-Path -LiteralPath $script:ScriptRunsPath) { 
 function Add-ScriptRun($Run) {
     $all = @(@(Read-ScriptRuns) + @($Run) | Select-Object -Last 200)
     ConvertTo-Json -InputObject @($all) -Depth 5 | Set-Content -LiteralPath $script:ScriptRunsPath -Encoding UTF8
+}
+
+# ---------------------------------------------------------------- AI: explain a script, or why it failed (same order: free AI, then the API)
+# The script, exit code and output go to the AI after host names / IP addresses are removed.
+function New-ExplainPrompt([string]$Code, [string]$ExitCode = '', [string]$Output = '') {
+    $failed = ($ExitCode -ne '' -and $ExitCode -ne '0') -or $Output.Trim()
+    $t = "You are helping a Windows server administrator who runs PowerShell 5.1 scripts on servers through Microsoft SCCM Run Scripts (as SYSTEM, no user interaction).`n`n"
+    $t += "The script:`n``````powershell`n$(Remove-HostData $Code)`n```````n`n"
+    if ($failed) {
+        $o = Remove-HostData $Output; if ($o.Length -gt 6000) { $o = $o.Substring(0, 6000) + "`n..." }
+        $t += "It ran on a server and returned exit code $(if ($ExitCode) { $ExitCode } else { '(none)' }) with this output:`n```````n$o`n```````n`n"
+        $t += "Explain in plain words why it failed, and what to check on the server. Then give a corrected full script in one code block marked ``````fix`````` that is safe to run twice, keeps the same purpose, and does not restart the server. If the script is right and the server itself must be fixed, say so and give no code block."
+    } else {
+        $t += "Explain in plain words, in a few short lines: what this script does, what it changes on the server, whether it needs a restart, and anything risky in it. Do not rewrite it. If you see a real bug, give a corrected full script in one code block marked ``````fix``````."
+    }
+    $t -replace '``````', '```'
+}
+function Invoke-AiScriptHelp([string]$Prompt, $Settings = $null, [hashtable]$Keys = @{}, [scriptblock]$Log = $null) {
+    if (-not $Settings) { $Settings = Get-AiSettings }
+    $order = @(@(@($Settings.FreeAi) | Where-Object { $_ }) + @($(if ($Settings.PaidApi) { $Settings.PaidApi })) | Select-Object -Unique)
+    if (-not $order.Count) { throw 'Free AI and the API are both turned off in AI settings.' }
+    $v = [pscustomobject]@{ PluginId = ''; Name = 'Script help'; Severity = ''; Cvss = ''; CveText = ''; Cves = @(); Synopsis = ''; Description = ''; Solution = ''; SeeAlso = ''; Findings = ''; Prompt = $Prompt }
+    $why = New-Object System.Collections.ArrayList
+    foreach ($p in $order) {
+        $isFree = @($Settings.FreeAi) -contains $p
+        $label = "$($script:AiProviders[$p].Short)$(if ($isFree) { ' (free AI)' } else { ' (API)' })"
+        $key = if ($Keys.ContainsKey($p)) { [string]$Keys[$p] } else { Get-AiApiKey $p }
+        $no = Get-AiReadyReason $p $Settings $key
+        if ($no) { [void]$why.Add("$($label): $no"); if ($Log) { & $Log "$($label): $no" }; continue }
+        if ($Log) { & $Log "Asking $label..." }
+        $s2 = $Settings.PSObject.Copy(); $s2.Provider = $p
+        $script:AiLastText = ''; $f = $null
+        try { $f = Invoke-AiVulnFix $v $s2 $key $null } catch { if (-not $script:AiLastText) { [void]$why.Add("$($label): $($_.Exception.Message)"); if ($Log) { & $Log "$($label): $($_.Exception.Message)" }; continue } }
+        $text = [string]$script:AiLastText
+        $notes = ([regex]::Replace($text, '```(?:fix|detect|rollback)[\s\S]*?```', '')).Trim()
+        return [pscustomobject]@{ Source = $label; Text = $notes; Fix = $(if ($f) { [string]$f.Fix } else { [string](Read-VulnScriptsFromText $text).Fix }) }
+    }
+    throw "No AI answered. $($why -join '; ')"
+}
+
+# ---------------------------------------------------------------- hardening pick-list (CIS settings chosen one by one)
+# The settings that can go into one combined script: registry values, audit subcategories and services.
+function Get-HardeningItems($Library = $null) {
+    if ($null -eq $Library) { $Library = Get-ScriptLibrary }
+    @($Library | Where-Object { $_.Category -eq 'CIS hardening' -and (@($_.Reg).Count -or $_.Audit -or $_.Service) })
+}
+# One SCCM script for the chosen settings. Detect: lists what is not set (exit 1 when something is). Fix: saves the
+# old values (the same rollback files as the single scripts) and sets them (exit 3010 when one needs a restart).
+# Rollback: puts every saved value back. Settings for member servers only / domain controllers only are skipped
+# on the other kind of server.
+function New-HardeningScript($Items, [string]$Part = 'Fix') {
+    $Items = @($Items | Where-Object { $_ })
+    if (-not $Items.Count) { throw 'Choose at least one setting.' }
+    $q = { param($t) "'" + ([string]$t -replace "'", "''") + "'" }
+    $rows = foreach ($e in $Items) {
+        $kind = if (@($e.Reg).Count) { 'Reg' } elseif ($e.Audit) { 'Audit' } else { 'Service' }
+        $set = '@()'
+        if ($kind -eq 'Reg') {
+            $parts = @(foreach ($r in @($e.Reg)) { $v = if ($r[2] -is [string]) { & $q $r[2] } else { [string]$r[2] }; "@($(& $q $r[0]), $(& $q $r[1]), $v, $(& $q $(if (@($r).Count -gt 3) { $r[3] } else { 'DWord' })))" })
+            $set = '@(' + $(if ($parts.Count -eq 1) { ', ' }) + ($parts -join ', ') + ')'
+        }
+        "    @{ Id = $(& $q $e.Id); Name = $(& $q $e.Name); Kind = '$kind'; Scope = $(& $q $e.Scope); Reboot = `$$([bool]$e.Reboot); Set = $set; Audit = $(& $q $e.Audit); Service = $(& $q $e.Service) }"
+    }
+    $head = "# Hardening pick-list - $($Part): $($Items.Count) setting(s) (CIS Microsoft Windows Server benchmark)`r`n# Customized Patching Tool, built $(Get-Date -Format 'yyyy-MM-dd HH:mm')`r`n"
+    $common = $script:RegHelper + "`n" + $script:RegBackupHelper + "`n" + @'
+function Get-AuditMap {
+    $f = Join-Path $env:TEMP ('cpt-audit-' + [guid]::NewGuid().ToString('n') + '.csv')
+    & auditpol.exe /backup "/file:$f" | Out-Null
+    $m = @{}; foreach ($r in @(Import-Csv -LiteralPath $f -ErrorAction SilentlyContinue)) { if ($r.'Subcategory GUID' -and "$($r.'Setting Value')" -match '^\d+$') { $m[$r.'Subcategory GUID'.ToUpper()] = [int]$r.'Setting Value' } }
+    Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue
+    $m
+}
+function Set-AuditValue([string]$Guid, [int]$Value) {
+    & auditpol.exe /set "/subcategory:$Guid" "/success:$(if ($Value -band 1) { 'enable' } else { 'disable' })" "/failure:$(if ($Value -band 2) { 'enable' } else { 'disable' })" | Out-Null
+    $LASTEXITCODE
+}
+function Get-BackupFile([string]$Id) { Join-Path $env:ProgramData "CustomizedPatchingTool\rollback\$Id.json" }
+function Test-Item($e) {
+    switch ($e.Kind) {
+        'Reg' { @(foreach ($w in $e.Set) { $v = Get-RegValue $w[0] $w[1]; if ("$v" -ne "$($w[2])") { $w[1] } }).Count -eq 0 }
+        'Audit' { $g, $want = $e.Audit -split '\|'; $cur = [int]$script:Audit[$g.ToUpper()]; ($cur -band [int]$want) -eq [int]$want }
+        'Service' { $s = Get-CimInstance Win32_Service -Filter "Name='$($e.Service)'" -ErrorAction SilentlyContinue; (-not $s) -or ($s.StartMode -eq 'Disabled' -and $s.State -ne 'Running') }
+    }
+}
+$isDc = [bool](Get-Service NTDS -ErrorAction SilentlyContinue)
+$script:Audit = Get-AuditMap
+$lines = New-Object System.Collections.Generic.List[string]
+$list = @(
+'@ + "`n" + ($rows -join "`n") + "`n)`n" + '$list = @($list | Where-Object { -not (($_.Scope -eq ''MS'' -and $isDc) -or ($_.Scope -eq ''DC'' -and -not $isDc)) })' + "`n"
+    $body = switch ($Part) {
+        'Detect' { @'
+$need = @($list | Where-Object { -not (Test-Item $_) })
+foreach ($e in $need) { $lines.Add("NEEDED: $($e.Name)") }
+"$($need.Count) of $($list.Count) setting(s) need the change."
+$lines
+if ($need.Count) { exit 1 } else { exit 0 }
+'@ }
+        'Rollback' { @'
+$n = 0
+foreach ($e in $list) {
+    try {
+        switch ($e.Kind) {
+            'Reg' { if (Restore-RegBackup $e.Id) { $n++; $lines.Add("Back: $($e.Name)") } }
+            'Audit' { $f = Get-BackupFile $e.Id; if (Test-Path -LiteralPath $f) { $b = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; [void](Set-AuditValue $b.Guid ([int]$b.Value)); Remove-Item -LiteralPath $f -Force; $n++; $lines.Add("Back: $($e.Name)") } }
+            'Service' { $f = Get-BackupFile $e.Id; if (Test-Path -LiteralPath $f) { $b = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; $mode = switch ([string]$b.StartMode) { 'Auto' { 'Automatic' } 'Manual' { 'Manual' } default { 'Disabled' } }; Set-Service -Name $e.Service -StartupType $mode; if ($b.State -eq 'Running') { Start-Service -Name $e.Service -ErrorAction SilentlyContinue }; Remove-Item -LiteralPath $f -Force; $n++; $lines.Add("Back: $($e.Name)") } }
+        }
+    } catch { $lines.Add("Failed: $($e.Name): $($_.Exception.Message)") }
+}
+"$n of $($list.Count) setting(s) put back (the others had no backup on this server)."
+$lines
+exit 0
+'@ }
+        default { @'
+$changed = 0; $failed = 0; $reboot = $false
+foreach ($e in $list) {
+    if (Test-Item $e) { continue }
+    try {
+        switch ($e.Kind) {
+            'Reg' { Save-RegBackup $e.Id $e.Set; foreach ($w in $e.Set) { Set-RegValue $w[0] $w[1] $w[2] $w[3] } }
+            'Audit' {
+                $g, $want = $e.Audit -split '\|'; $cur = [int]$script:Audit[$g.ToUpper()]; $f = Get-BackupFile $e.Id
+                if (-not (Test-Path -LiteralPath $f)) { New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null; ConvertTo-Json -InputObject @{ Guid = $g; Value = $cur } | Set-Content -LiteralPath $f -Encoding UTF8 }
+                if ((Set-AuditValue $g ($cur -bor [int]$want)) -ne 0) { throw 'auditpol failed' }
+            }
+            'Service' {
+                $s = Get-CimInstance Win32_Service -Filter "Name='$($e.Service)'"; $f = Get-BackupFile $e.Id
+                if (-not (Test-Path -LiteralPath $f)) { New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null; ConvertTo-Json -InputObject @{ StartMode = [string]$s.StartMode; State = [string]$s.State } | Set-Content -LiteralPath $f -Encoding UTF8 }
+                Stop-Service -Name $e.Service -Force -ErrorAction SilentlyContinue; Set-Service -Name $e.Service -StartupType Disabled
+            }
+        }
+        $changed++; if ($e.Reboot) { $reboot = $true }; $lines.Add("Set: $($e.Name)")
+    } catch { $failed++; $lines.Add("Failed: $($e.Name): $($_.Exception.Message)") }
+}
+$script:Audit = Get-AuditMap
+$still = @($list | Where-Object { -not (Test-Item $_) }).Count
+"$changed setting(s) changed, $failed failed, $still of $($list.Count) still not as wanted$(if ($reboot) { ' (a restart is needed)' }). A Group Policy that sets other values wins at the next refresh."
+$lines
+if ($failed -or $still) { exit 1 } elseif ($reboot) { exit 3010 } else { exit 0 }
+'@ }
+    }
+    $head + $common + $body
 }

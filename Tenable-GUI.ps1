@@ -197,9 +197,11 @@ function Show-VulnerabilitiesDialog {
     $rowC = & $mk $pA FlowLayoutPanel @{ Location = '710,586'; Size = '428,32'; WrapContents = $false; FlowDirection = 'RightToLeft' }
     $T.Approve = & $fb $rowC 'Approve fix' 130 @{ Enabled = $false; Font = $bold }
     $T.Reject = & $fb $rowC 'Reject' 80 @{ Enabled = $false }
+    $T.AsScript = & $fb $rowC 'Run as SCCM script...' 140 @{ Enabled = $false }
     $tipA = New-Object Windows.Forms.ToolTip
     $tipA.SetToolTip($T.FindFix, 'Looks for the fix of the selected vulnerabilities: free open sources first (Microsoft, NVD, CISA, Tenable, web search), then free AI, then your AI API. Change the order in AI settings.')
     $tipA.SetToolTip($T.FindAll, 'Find fix for every vulnerability that has no fix yet (in the background; you can keep working)')
+    $tipA.SetToolTip($T.AsScript, 'Run this fix right away with SCCM Run Scripts (no application): the Run Scripts window opens with the detection, fix and rollback filled in.')
     $tipA.SetToolTip($T.More, 'Ask one source only: Microsoft lookup, or one AI provider')
     $tipA.SetToolTip($T.Prompt, 'Copies the question (no host names or IPs) and opens ChatGPT, Gemini, Claude or Copilot in your browser: no API key needed')
     $tipA.SetToolTip($T.Paste, 'Reads the detect and fix code blocks of the AI chat answer you copied')
@@ -380,7 +382,7 @@ function Show-VulnerabilitiesDialog {
     $script:VulnShowA = {
         $T = $script:VulnDlg
         $on = $T.Lv.SelectedItems.Count -gt 0
-        foreach ($b in @($T.TestHere, $T.Prompt, $T.Paste, $T.Check, $T.Reset, $T.Reject, $T.Approve)) { $b.Enabled = $on }
+        foreach ($b in @($T.TestHere, $T.Prompt, $T.Paste, $T.Check, $T.Reset, $T.Reject, $T.Approve, $T.AsScript)) { $b.Enabled = $on }
         $idle = -not ($script:AiSync -and -not $script:AiSync.Done)
         $T.FindFix.Enabled = $on -and $idle; $T.More.Enabled = $on -and $idle
         $nSel = @(& $script:VulnSelected).Count
@@ -570,6 +572,17 @@ function Show-VulnerabilitiesDialog {
         & $script:VulnFillA; & $script:VulnShowA; & $script:VulnFillB
     }
     $T.Approve.Add_Click({ & $script:VulnApprove 'Approved' })
+    # The reviewed fix as an SCCM Run Script (instant, no application): opens the Run Scripts window filled in.
+    $script:VulnAsScript = {
+        $T = $script:VulnDlg; $v = $T.Current
+        if (-not $v) { return $null }
+        if (-not $T.Fix.Text.Trim()) { $T.Note.Text = 'This fix has no script (Windows update or app upgrade): use tab 2 to deploy it.'; return $null }
+        $st = $T.State[[string]$v.PluginId]
+        @{ Name = "$($v.Name)"; Category = 'Vulnerability fix'; Source = 'Yours'; Ids = @([string]$v.PluginId | Where-Object { $_ }); Cves = @($v.Cves)
+           Description = "From the Vulnerabilities window$(if ($st -and $st.Status -eq 'Approved') { " (approved by $($st.ApprovedBy))" } else { ' (not approved yet)' })."
+           Detect = $T.Detect.Text; Fix = $T.Fix.Text; Rollback = $T.Rollback.Text; Reboot = ($T.Fix.Text -match 'exit\s+3010') }
+    }
+    $T.AsScript.Add_Click({ $p = & $script:VulnAsScript; if ($p) { Show-RunScriptsDialog $p } })
     $T.Reject.Add_Click({ & $script:VulnApprove 'Rejected' })
 
     # ------------------------------------------------------------ tab 1: your fix library (no API)

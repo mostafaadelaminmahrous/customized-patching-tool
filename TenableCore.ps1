@@ -1030,6 +1030,7 @@ function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-o
         [void]$messages.Add(@{ role = 'assistant'; content = $r.content })
     }
     $all = $text.ToString()
+    $script:AiLastText = $all
     $p = Read-VulnScriptsFromText $all
     if (-not $p.Detect -and -not $p.Fix) { throw 'Claude''s answer has no detect and fix code blocks. Try again, or use Copy prompt.' }
     $notes = ([regex]::Replace($all, '```[\s\S]*?```', '')).Trim()
@@ -1375,6 +1376,7 @@ function Invoke-AiVulnFix($Vuln, $Settings, [string]$ApiKey, $Intel = $null) {
 }
 # Turns an AI answer (text with ```detect and ```fix blocks) into a fix object for review.
 function ConvertTo-AiFix($Vuln, [string]$Text, $Urls, [string]$Source, [string]$Detail) {
+    $script:AiLastText = $Text   # the whole answer, for answers that are mostly text (Explain a script)
     $p = Read-VulnScriptsFromText $Text
     if (-not $p.Detect -and -not $p.Fix) { throw "The answer from $Source has no detect and fix code blocks. Try again, or use Copy prompt." }
     $links = New-Object System.Collections.ArrayList   # (not $urls: PowerShell names ignore case, that is the parameter)
