@@ -125,7 +125,7 @@ try { [Windows.Forms.Application]::SetUnhandledExceptionMode([Windows.Forms.Unha
 [Windows.Forms.Application]::add_ThreadException({ param($s, $e) Say "window error: $($e.Exception.Message)" })
 $timer.Start()
 try {
-    . (Join-Path $work 'PatchingTool-GUI.ps1')
+    if ((Get-Content (Join-Path $work 'PatchingTool-GUI.ps1') -Raw) -match '\[switch\]\$Classic') { . (Join-Path $work 'PatchingTool-GUI.ps1') -Classic } else { . (Join-Path $work 'PatchingTool-GUI.ps1') }   # the classic window (the modern one is tested by Test-ModernUI.ps1)
 } catch { Say "ERROR: $($_.Exception.Message) $($_.InvocationInfo.PositionMessage)"; $script:fail++ }
 $timer.Stop()
 Say "$($script:Shots.Count) screenshot(s), $($script:fail) layout problem(s) at $Tag%"
