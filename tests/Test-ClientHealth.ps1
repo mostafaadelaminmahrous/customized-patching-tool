@@ -266,8 +266,9 @@ try {
     $solo2 = Join-Path $tmp 'solo-sccm-to-agent'; New-Item -ItemType Directory -Force -Path $solo2 | Out-Null
     foreach ($n in 'SccmToAgentPortChecker.cmd', 'ClientHealth-GUI.ps1', 'ClientHealthCore.ps1', 'StartupCheck.ps1', 'Branding.ps1') { Copy-Item -LiteralPath (Join-Path $root $n) -Destination $solo2 }
     $env:SPT_TEST = 'clienthealth'
+    try { & $m2 { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } } catch { }   # section 8 holds the one-window lock
     $m3 = New-Module -Name TestSoloPorts -ArgumentList (Join-Path $solo2 'ClientHealth-GUI.ps1') -ScriptBlock { param($Path) . $Path -PortsOnly }
-    Check 'own folder: SCCM to agent checker opens alone' ((& $m3 { $chTabs.TabPages.Count }) -eq 1 -and (& $m3 { $chForm.Text }) -like '*SCCM to Agent Port Checker')
+    Check 'own folder: SCCM to agent checker opens alone' ((& $m3 { $chTabs.TabPages.Count }) -eq 1 -and (& $m3 { $chForm.Text }) -like '*SCCM to Agent Port Checker') "$(& $m3 { $chForm.Text })"
     try { (& $m3 { $chForm }).Dispose() } catch { }
 } catch { $script:fail++; Say "FAIL  own folder: $($_.Exception.Message)" } finally { $env:SPT_TEST = '' }
 
