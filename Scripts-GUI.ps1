@@ -72,14 +72,14 @@ function Show-RunScriptsDialog($Prefill = $null) {
     $R.Part = & $mk $grp ComboBox @{ Location = '50,18'; Width = 190; DropDownStyle = 'DropDownList' }
     $R.Part.Items.AddRange(@('Fix (only where needed)', 'Detection only', 'Rollback')); $R.Part.SelectedIndex = 0
     $R.ToDevices = & $mk $grp RadioButton @{ Text = 'Devices:'; Location = '252,20'; AutoSize = $true; Checked = $true }
-    $R.Devices = & $mk $grp TextBox @{ Location = '330,18'; Width = 250 }
-    $R.ToCol = & $mk $grp RadioButton @{ Text = 'Collection:'; Location = '592,20'; AutoSize = $true }
-    $R.Col = & $mk $grp ComboBox @{ Location = '682,18'; Width = 230; DropDownStyle = 'DropDown'; AutoCompleteMode = 'SuggestAppend'; AutoCompleteSource = 'ListItems' }
+    $R.Devices = & $mk $grp TextBox @{ Location = '330,18'; Width = 220 }
+    $R.ToCol = & $mk $grp RadioButton @{ Text = 'Collection:'; Location = '562,20'; AutoSize = $true }
+    $R.Col = & $mk $grp ComboBox @{ Location = '652,18'; Width = 200; DropDownStyle = 'DropDown'; AutoCompleteMode = 'SuggestAppend'; AutoCompleteSource = 'ListItems' }
     $R.Sign = & $mk $grp CheckBox @{ Text = 'Sign the script'; Location = '10,48'; AutoSize = $true }
     $R.Cert = & $mk $grp ComboBox @{ Location = '120,46'; Width = 300; DropDownStyle = 'DropDownList'; Enabled = $false }
     $R.Approve = & $mk $grp CheckBox @{ Text = 'Approve it (when SCCM allows the author to)'; Location = '432,48'; AutoSize = $true; Checked = $true }
-    $R.Publish = & $mk $grp Button @{ Text = 'Publish only'; Location = '922,14'; Size = '92,28' }
-    $R.Run = & $mk $grp Button @{ Text = 'Publish and run'; Location = '1018,14'; Size = '98,28'; Font = $bold }
+    $R.Publish = & $mk $grp Button @{ Text = 'Publish only'; Location = '864,14'; Size = '110,28' }
+    $R.Run = & $mk $grp Button @{ Text = 'Publish and run'; Location = '980,14'; Size = '136,28'; Font = $bold }
     $R.Status = & $mk $grp Label @{ Text = 'Tip: run on one device first (type its name), check tab 3, then on the collection.'; Location = '700,50'; Size = '416,18'; ForeColor = 'Gray'; AutoEllipsis = $true }
     $tip = New-Object Windows.Forms.ToolTip
     $tip.SetToolTip($R.TestHere, 'Runs the detection (or a read-only script) on this PC in a separate PowerShell. Fix scripts are never run here.')
