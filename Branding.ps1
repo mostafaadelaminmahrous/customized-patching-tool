@@ -69,6 +69,10 @@ function Get-UiScale {
         [Math]::Round([double]$d / 96, 2)
     } catch { 1.0 }
 }
+# A dialog built in 100% pixels grows with its text when it opens (125% / 150% displays, DPI-aware process).
+function Register-UiScale([Windows.Forms.Form]$Form) { $Form.Add_Load({ [void](Set-UiScale $this) }); $Form }
+# Width of a text in 100% pixels (the layout units Set-UiScale enlarges later), whatever the display scale.
+function Get-TextWidth([string]$Text, [Drawing.Font]$Font) { [int][Math]::Ceiling([Windows.Forms.TextRenderer]::MeasureText($Text, $Font).Width / (Get-UiScale)) }
 function Set-UiScale([Windows.Forms.Control]$Control) {
     $f = Get-UiScale
     if ($f -le 1.01 -or "$($Control.AccessibleDescription)" -eq 'ui-scaled') { return 1.0 }

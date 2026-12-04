@@ -392,6 +392,7 @@ function Show-Profile($p) {
 # Small dialog: profile name and the domain of that SCCM server (used to pick the profile automatically).
 function Read-ProfileInfo([string]$Title, [string]$Name, [string]$Domain) {
     $dlg = New-Object Windows.Forms.Form -Property @{ Text = $Title; Size = New-Object Drawing.Size(460, 210); StartPosition = 'CenterParent'; Font = $form.Font; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false }
+    [void](Register-UiScale $dlg)
     $dlg.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = 'Profile name:'; Location = '12,20'; AutoSize = $true }))
     $tn = New-Object Windows.Forms.TextBox -Property @{ Location = '150,16'; Width = 280; Text = $Name }
     $dlg.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = 'Domain of that server:'; Location = '12,54'; AutoSize = $true }))
@@ -967,7 +968,7 @@ $script:FilterButtons = @()
 $x = 208
 foreach ($f in @(@('All', 'All'), @('Update', 'Update available'), @('NotDl', 'Not downloaded'), @('Ticked', 'Ticked'))) {
     $rb = Add-Control $form RadioButton @{ Text = $f[1]; Tag = $f[0]; Appearance = 'Button'; FlatStyle = 'Flat'; Location = "$x,47"; AutoSize = $false; TextAlign = 'MiddleCenter'; Height = 26; Checked = ($f[0] -eq 'All') }
-    $rb.Width = [Windows.Forms.TextRenderer]::MeasureText($f[1], $form.Font).Width + 22
+    $rb.Width = (Get-TextWidth $f[1] $form.Font) + 22
     $rb.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(206, 212, 220); $rb.FlatAppearance.CheckedBackColor = [Drawing.Color]::FromArgb(230, 238, 247)
     $rb.Add_CheckedChanged({ if ($this.Checked) { Set-RowFilter } })
     $x += $rb.Width - 1; $script:FilterButtons += $rb
@@ -1069,6 +1070,7 @@ $grid.Add_CellDoubleClick({
 function Show-RowDetails($row) {
     $grid.EndEdit() | Out-Null
     $dlg = New-Object Windows.Forms.Form -Property @{ Text = "$($row.Cells['Product'].Value): package settings"; ClientSize = New-Object Drawing.Size(560, 330); StartPosition = 'CenterParent'; Font = $form.Font; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false }
+    [void](Register-UiScale $dlg)
     $add = { param($t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $dlg.Controls.Add($c); $c }
     $y = 16; $boxes = @{}
     foreach ($f in @(@('AppName', 'App name in SCCM (version is added)', 'Text'), @('Mode', 'How to create', 'List'), @('SourceApp', 'Existing app (copy from / supersede)', 'Combo'), @('Supersede', 'Supersede the existing app', 'Check'), @('Collection', 'Target collection (option 2)', 'Combo'), @('Purpose', 'Purpose', 'List'), @('Folder', 'Console folder (empty = default)', 'Text'))) {
@@ -1145,7 +1147,7 @@ $tipDl.SetToolTip($btnPre, 'Checks before you run: connection, account, source s
 $script:OptButtons = @()
 $x = 12
 foreach ($o in @(@(1, '1 · Create packages only'), @(2, '2 · Create + deploy to collection'), @(3, '3 · Deploy existing package'))) {
-    $rb = Add-Control $form RadioButton @{ Text = $o[1]; Tag = $o[0]; Appearance = 'Button'; FlatStyle = 'Flat'; Location = "$x,692"; Size = "$([Windows.Forms.TextRenderer]::MeasureText($o[1], $fontB).Width + 26),34"; TextAlign = 'MiddleCenter'; Anchor = $BLx; Checked = ($o[0] -eq 1) }
+    $rb = Add-Control $form RadioButton @{ Text = $o[1]; Tag = $o[0]; Appearance = 'Button'; FlatStyle = 'Flat'; Location = "$x,692"; Size = "$((Get-TextWidth $o[1] $fontB) + 26),34"; TextAlign = 'MiddleCenter'; Anchor = $BLx; Checked = ($o[0] -eq 1) }
     $rb.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(206, 212, 220); $rb.FlatAppearance.CheckedBackColor = [Drawing.Color]::FromArgb(230, 238, 247)
     $rb.Add_CheckedChanged({ $this.Font = $(if ($this.Checked) { $fontB } else { $form.Font }); $this.ForeColor = $(if ($this.Checked) { $script:Accent } else { [Drawing.Color]::Black }); if ($this.Checked) { Update-Plan } })
     $x += $rb.Width - 1; $script:OptButtons += $rb
@@ -1246,6 +1248,7 @@ function Show-PreFlight {
     $script:PreFlightNote = "Pre-flight $(Get-Date -Format 'HH:mm'): $(@($res).Count - $bad - $warn) OK, $warn warning(s), $bad problem(s)."
     Update-Plan
     $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'Pre-flight check'; ClientSize = New-Object Drawing.Size(760, 420); StartPosition = 'CenterParent'; Font = $form.Font; MinimizeBox = $false; ShowInTaskbar = $false }
+    [void](Register-UiScale $dlg)
     $hd = New-Object Windows.Forms.Label -Property @{ Dock = 'Top'; Height = 34; Padding = (New-Object Windows.Forms.Padding(10, 8, 0, 0)); Font = $fontB; Text = $(if ($bad) { "$bad problem(s) to fix before you run." } elseif ($warn) { "Ready, with $warn warning(s)." } else { 'All checks passed: ready to run.' }) }
     $hd.ForeColor = if ($bad) { [Drawing.Color]::FromArgb(196, 43, 28) } elseif ($warn) { [Drawing.Color]::FromArgb(154, 103, 0) } else { [Drawing.Color]::FromArgb(15, 123, 63) }
     $lv = New-Object Windows.Forms.ListView -Property @{ Dock = 'Fill'; View = 'Details'; FullRowSelect = $true; HeaderStyle = 'Nonclickable' }

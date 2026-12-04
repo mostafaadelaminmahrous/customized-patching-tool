@@ -132,8 +132,8 @@ $winProdChecks = [ordered]@{}; $x = 8
 $boldFont = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
 $colW = @{}
 foreach ($g in $script:WinUpdProducts.Keys) {
-    $w = [Windows.Forms.TextRenderer]::MeasureText($g, $boldFont).Width
-    foreach ($v in $script:WinUpdProducts[$g].Values) { $w = [Math]::Max($w, [Windows.Forms.TextRenderer]::MeasureText([string]$v, $font).Width + 24) }
+    $w = Get-TextWidth $g $boldFont
+    foreach ($v in $script:WinUpdProducts[$g].Values) { $w = [Math]::Max($w, (Get-TextWidth ([string]$v) $font) + 24) }
     $colW[$g] = $w
 }
 $gap = [Math]::Max(6, [int](($grpProd.Width - 16 - ($colW.Values | Measure-Object -Sum).Sum) / [Math]::Max(1, $colW.Count - 1)))
@@ -682,6 +682,8 @@ $mainTabs.Add_SelectedIndexChanged({
     if ($mainTabs.SelectedTab -ne $pageHealth -or $script:HealthModule) { return }
     try {
         $script:HealthModule = New-Module -Name CptHealthTab -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $pageHealth -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
+        # Built after the window was scaled (125% / 150% in a DPI-aware process): scale this tab too.
+        foreach ($c in @($pageHealth.Controls)) { [void](Set-UiScale $c) }
     } catch {
         $script:HealthModule = $false
         $pageHealth.Controls.Add((New-Object Windows.Forms.Label -Property @{ Location = '20,20'; Size = '1000,200'; ForeColor = 'Red'

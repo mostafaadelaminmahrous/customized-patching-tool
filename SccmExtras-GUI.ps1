@@ -1,4 +1,4 @@
-# SccmExtras-GUI.ps1 - windows for the extra SCCM work on the "Publish to SCCM" tab.
+﻿# SccmExtras-GUI.ps1 - windows for the extra SCCM work on the "Publish to SCCM" tab.
 # Dot-sourced by SccmPublisher-GUI.ps1 (same scope: it uses that screen's form, settings and log).
 #
 #   Collection members...           paste server names, add them to / remove them from a device collection
@@ -104,8 +104,10 @@ function Assert-ListsLoaded([string]$Title) {
     $false
 }
 function New-Dialog([string]$Title, [int]$W, [int]$H) {
-    New-Object Windows.Forms.Form -Property @{ Text = $Title; Size = New-Object Drawing.Size($W, $H); StartPosition = 'CenterParent'; Font = $form.Font
+    $f = New-Object Windows.Forms.Form -Property @{ Text = $Title; Size = New-Object Drawing.Size($W, $H); StartPosition = 'CenterParent'; Font = $form.Font
         FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false }
+    if (Get-Command Register-UiScale -ErrorAction SilentlyContinue) { [void](Register-UiScale $f) }
+    $f
 }
 function Export-ListViewCsv($Lv, [string]$Name) {
     $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'CSV file (*.csv)|*.csv'; FileName = $Name }
