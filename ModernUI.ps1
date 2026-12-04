@@ -858,7 +858,8 @@ function Show-CveResult($Result, $Items) {
     $script:CveRows = @(foreach ($i in @($Result)) {
         $app = if (-not $i.Kbs) { Find-CveApp $i } else { $null }
         $fix = if ($i.Kbs) { "$((@($i.Kbs) | Select-Object -First 3) -join ', ')$(if (@($i.Kbs).Count -gt 3) { " +$(@($i.Kbs).Count - 3) more" })" }
-               elseif ($i.FixedVersion) { "Version $($i.FixedVersion) or later" } elseif ($i.KevAction) { $i.KevAction } elseif ($i.Links) { 'See the vendor advisory' } else { '-' }
+               elseif ($i.FixedVersion) { "Version $($i.FixedVersion) or later" } elseif ($i.KevAction) { $i.KevAction } elseif ($i.AiFix) { "$($i.AiFix) (AI: check it)" }
+               elseif ($i.WebKbs) { "Web search mentions $((@($i.WebKbs) | Select-Object -First 3) -join ', ')" } elseif ($i.Links) { 'See the vendor advisory' } else { '-' }
         $o = [pscustomobject]@{ Cve = $i.Cve; Product = $(if ($i.Product) { $i.Product } elseif ($i.Vendor) { $i.Vendor } else { '-' }); Title = ([string]$i.Title -replace '\s+', ' ').Trim(); Fix = $fix
             Rank = [int]$script:CveRankUi[[string]$i.Severity] + $(if ($i.Exploited) { 10 } else { 0 }); Info = $i; App = $app
             Downloads = @($script:CveItems | Where-Object { $_.Cves -match [regex]::Escape($i.Cve) }).Count }
@@ -867,6 +868,7 @@ function Show-CveResult($Result, $Items) {
         if ($i.Kbs -and $o.Downloads) { Set-Pill $o "$($o.Downloads) Microsoft download(s)" 'good' }
         elseif ($i.Kbs) { Set-Pill $o 'Microsoft KB (see link)' 'info' }
         elseif ($app) { Set-Pill $o "$($app.Name): can download" 'good' }
+        elseif ($i.AiFix) { Set-Pill $o 'AI suggestion: check it' 'warn' }
         elseif ($i.Source -eq 'Not found') { Set-Pill $o 'Not found' 'none' }
         elseif ($i.Errors -and -not $i.Source) { Set-Pill $o 'Lookup failed' 'bad' }
         else { Set-Pill $o 'Vendor advisory only' 'warn' }
@@ -925,6 +927,7 @@ $El.CveGrid.Add_MouseDoubleClick({ $r = $El.CveGrid.SelectedItem; if ($r) {
     if ($i.Kbs) { $t += "`n`n" + ((@($i.Kbs) | Select-Object -First 12 | ForEach-Object { "$_ : $((@($i.KbProducts[$_]) | Select-Object -First 3) -join '; ')" }) -join "`n") }
     if ($i.Exploited) { $t += "`n`nEXPLOITED in the wild$(if ($i.KevDue) { " (CISA: fix by $($i.KevDue))" })" }
     if ($i.Links) { $t += "`n`nAdvisory: $(@($i.Links)[0])" }
+    if ($i.Trail) { $t += "`n`nWhere the tool looked (in this order):`n$((@($i.Trail) | ForEach-Object { "$(if ($_.Ok) { 'OK ' } else { '-- ' }) $($_.Source): $($_.Detail)" }) -join "`n")" }
     if ($i.Errors) { $t += "`n`nLookups that failed:`n$(@($i.Errors) -join "`n")" }
     Show-Message $t 'CVE lookup' } })
 $El.CveCopy.Add_Click({
@@ -952,6 +955,7 @@ function Start-Engine([string]$Kind, [string]$Title, [int]$Steps, [scriptblock]$
     $El.RunOverall.Maximum = [Math]::Max(1, $Steps); $El.RunOverall.Value = 0; $El.RunCurrent.Value = 0; $El.RunCurrent.IsIndeterminate = $true
     $El.RunPanel.Visibility = 'Visible'
     $script:sync = New-PatchSync
+    $script:sync.Status = 'Starting...'
     $Arguments[1] = $script:sync
     Set-Running $true
     $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
@@ -975,6 +979,14 @@ $script:TickBody = {
     $now = [DateTime]::Now; $elapsed = ($now - $script:lastTick).TotalSeconds
     if ($elapsed -ge 1) { $delta = $s.Bytes - $script:lastBytes; $script:speed = if ($delta -gt 0) { $delta / $elapsed } else { 0 }; $script:lastBytes = $s.Bytes; $script:lastTick = $now }
     $speedText = if ($script:speed -gt 0) { " at $(Format-Size $script:speed)/s" } else { '' }
+    if (-not $s.Done -and $script:handle -and $script:handle.IsCompleted) {
+        # The run stopped without finishing (an error before it could report): say why instead of waiting forever.
+        $why = @(try { $script:ps.Streams.Error | ForEach-Object { $_.Exception.Message } } catch { }) | Select-Object -First 3
+        $s.Status = "Failed: $(if ($why) { $why -join '; ' } else { 'the background run stopped unexpectedly' })"
+        Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [ERROR] {1}' -f (Get-Date), $s.Status)
+        if ($null -eq $s.CveResult) { $s.CveResult = @() }; if ($null -eq $s.CveItems) { $s.CveItems = @() }
+        $s.Done = $true
+    }
     if ($s.Done) { Complete-Run; return }
     if ($s.Total -gt 0) {
         $El.RunCurrent.IsIndeterminate = $false; $El.RunCurrent.Value = [int][Math]::Min(1000, 1000 * $s.Bytes / $s.Total)

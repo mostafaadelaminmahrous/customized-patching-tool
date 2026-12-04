@@ -170,11 +170,39 @@ else { Check 'window ran without errors' $true }
     function Get-NvdCve { param($Cve) [pscustomobject]@{ id = $Cve; descriptions = @([pscustomobject]@{ lang = 'en'; value = 'Heap overflow in Google Chrome' }); metrics = [pscustomobject]@{ cvssMetricV31 = @([pscustomobject]@{ cvssData = [pscustomobject]@{ baseScore = 8.8; baseSeverity = 'HIGH' } }) }
         references = @([pscustomobject]@{ url = 'https://chromereleases.googleblog.com/x'; tags = @('Vendor Advisory') }); configurations = @([pscustomobject]@{ nodes = @([pscustomobject]@{ cpeMatch = @([pscustomobject]@{ vulnerable = $true; criteria = 'cpe:2.3:a:google:chrome:*:*:*:*:*:*:*:*'; versionEndExcluding = '140.0.7339.80' }) }) }) } }
     function Get-KevIndex { @{ 'CVE-2026-5555' = [pscustomobject]@{ cveID = 'CVE-2026-5555'; dueDate = '2026-12-24'; requiredAction = 'Apply updates per vendor instructions.'; vendorProject = 'Google'; product = 'Chromium' } } }
+    # The web search engines come first (their pages are replaced by a sample), then Microsoft, NVD, CISA, then AI.
+    function Invoke-FreeGet { param($Uri, $Hours, [switch]$Raw) if ($Uri -match 'bing') { throw 'www.bing.com could not be reached (test)' }; '<html><a class="result__a" href="https://example-vendor.com/security/advisory-1">Vendor advisory for the CVE, fixed in version 9.1.2</a> see KB5070009</html>' }
+    function Find-VulnFixChain { param($Vuln, $Settings) $script:AiAsked = $Settings.FreeSources; [pscustomobject]@{ Type = 'App upgrade'; Action = 'Upgrade ExampleApp to 9.1.2 or later.'; Kbs = @(); Source = 'Gemini (free AI)'; Sources = @([pscustomobject]@{ Ok = $true; Source = '2. Gemini'; Detail = 'answered' }) } }
+    $script:AiAsked = 'not asked'
     $ms = Find-CveInfo 'cve-2026-1001'
+    Check 'cve core: the web search engines are asked first, then Microsoft' ((@($ms.Trail)[0].Source -like 'Web: *') -and (@($ms.Trail | ForEach-Object Source) -join '|') -match '^Web: .*\|Microsoft \(MSRC\)') ((@($ms.Trail | ForEach-Object Source) -join ' > '))
+    Check 'cve core: one engine down does not stop the others' (@($ms.Trail | Where-Object { $_.Source -eq 'Web: Bing' -and -not $_.Ok }).Count -eq 1 -and @($ms.Trail | Where-Object { $_.Source -eq 'Web: DuckDuckGo' -and $_.Ok }).Count -eq 1) ((@($ms.Trail | ForEach-Object { "$($_.Source)=$($_.Ok)" }) -join ' '))
+    Check 'cve core: Microsoft found the fix, so no AI' ($script:AiAsked -eq 'not asked') "$script:AiAsked"
+    ${function:Get-NvdCve2} = ${function:Get-NvdCve}
+    function Get-NvdCve { param($Cve) if ($Cve -eq 'CVE-2026-8888') { $null } else { Get-NvdCve2 $Cve } }
+    $un = Find-CveInfo 'CVE-2026-8888'
+    Check 'cve core: nothing found by web/Microsoft/NVD/CISA, so the free AI then the API are asked' ($un.AiFix -eq 'Upgrade ExampleApp to 9.1.2 or later.' -and $script:AiAsked -eq $false -and $un.WebLinks -contains 'https://example-vendor.com/security/advisory-1') "$($un.AiFix) / $script:AiAsked / $(@($un.WebLinks) -join ',')"
+    Check 'cve core: KBs the web search mentions are kept' (@($un.WebKbs) -contains 'KB5070009') (@($un.WebKbs) -join ',')
     Check 'cve core: Microsoft CVE gives KBs, severity, exploited' ($ms.Source -eq 'Microsoft' -and (@($ms.Kbs) -join ',') -eq 'KB5070001,KB5070002' -and $ms.Severity -eq 'Critical' -and $ms.Exploited -and $ms.Score -eq '9.8') "$($ms.Source) $(@($ms.Kbs) -join ',') $($ms.Severity) $($ms.Exploited) $($ms.Score)"
     $ch = Find-CveInfo 'CVE-2026-5555'
     Check 'cve core: other vendor gives fixed version, CISA exploited' ($ch.Source -eq 'NVD' -and $ch.FixedVersion -eq '140.0.7339.80' -and $ch.Product -eq 'chrome' -and $ch.Severity -eq 'High' -and $ch.Exploited -and $ch.KevDue -eq '2026-12-24') "$($ch.Source) $($ch.FixedVersion) $($ch.Product) $($ch.Severity) $($ch.Exploited) $(@($ch.Errors) -join ' | ')"
 }
+# The real lookup in a background runspace, like the window does it (internet needed): it must finish, never hang.
+try {
+    $sync = & { . (Join-Path $root 'PatchingCore.ps1'); New-PatchSync }
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
+    $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript({ param($CorePath, $Sync, $Cves) . $CorePath; . (Join-Path (Split-Path $CorePath) 'SccmExtras.ps1'); Start-CveLookupRun -Sync $Sync -Cves $Cves -TargetFolder '' -LogFolder '' -Catalog $false })
+    [void]$ps.AddArgument((Join-Path $root 'PatchingCore.ps1')); [void]$ps.AddArgument($sync); [void]$ps.AddArgument(@('CVE-2024-38063'))
+    $h = $ps.BeginInvoke(); $t0 = Get-Date
+    while (-not $h.IsCompleted -and ((Get-Date) - $t0).TotalSeconds -lt 240) { Start-Sleep -Milliseconds 500 }
+    $errs = @($ps.Streams.Error | ForEach-Object { $_.ToString() })
+    $r1 = @($sync.CveResult)[0]
+    Check 'cve live: the background lookup finishes (no hang)' ($h.IsCompleted -and $sync.Done) "done=$($sync.Done) status=$($sync.Status) errors=$($errs -join ' | ')"
+    Check 'cve live: CVE-2024-38063 gets its Microsoft KBs' ($r1 -and @($r1.Kbs).Count -gt 0) "$(if ($r1) { "$($r1.Source) kbs=$(@($r1.Kbs).Count) trail=$((@($r1.Trail) | ForEach-Object { "$($_.Source): $($_.Detail)" }) -join ' ; ') errors=$(@($r1.Errors) -join ' | ')" } else { "no result; status=$($sync.Status)" })"
+    Say "      trail: $(if ($r1) { (@($r1.Trail) | ForEach-Object { "$($_.Source)=$($_.Ok) ($($_.Detail))" }) -join ' > ' })"
+    $ps.Dispose(); $rs.Close()
+} catch { Check 'cve live: background lookup' $false $_.Exception.Message }
 foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-publish.png', 'modern-vuln.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
     $f = Join-Path $out $p
     Check "screenshot $p" ((Test-Path $f) -and (Get-Item $f).Length -gt 10KB)

@@ -507,7 +507,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
           <TextBlock Text="CVE lookup" Style="{StaticResource H1}"/>
-          <TextBlock Text="Type or paste CVE numbers. The tool asks Microsoft (MSRC), NVD and CISA which update or version fixes each one, then you download it or send it to SCCM. Only the CVE numbers are sent; no key or account is needed." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+          <TextBlock Text="Type or paste CVE numbers. The tool searches the web first (DuckDuckGo, Bing, Mojeek, your SearXNG), then asks Microsoft (MSRC), NVD and CISA, and only when none of them knows the fix, the free AI and then your AI API (AI settings). Then you download the fix or send it to SCCM. Double-click a row to see where it looked." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
         </StackPanel>
         <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,12" Padding="12">
           <DockPanel>

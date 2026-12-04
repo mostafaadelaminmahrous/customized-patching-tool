@@ -1544,6 +1544,46 @@ function Search-FreeWeb([string]$Query, $Settings) {
     if (-not $out.Count -and $html -match '(?i)anomaly|captcha|unusual traffic') { throw 'DuckDuckGo asked for a check (too many searches); try again later, or use your own SearXNG' }
     @($out)
 }
+# A CVE on every free web search engine (no key): DuckDuckGo, Bing, Mojeek, and your SearXNG when set in AI settings.
+# Returns the result links (vendor advisories first), the KB numbers and fixed versions the results mention, and one
+# line per engine (the search trail). One engine that is down or blocked does not stop the others.
+$script:CveWebEngines = [ordered]@{
+    DuckDuckGo = 'https://html.duckduckgo.com/html/?q={0}'
+    Bing       = 'https://www.bing.com/search?q={0}&setlang=en'
+    Mojeek     = 'https://www.mojeek.com/search?q={0}'
+}
+function Search-CveWeb([string]$Cve, $Settings = $null) {
+    $res = [pscustomobject]@{ Links = New-Object System.Collections.ArrayList; Kbs = @(); Versions = @(); Trail = New-Object System.Collections.ArrayList }
+    $q = [Uri]::EscapeDataString("$Cve fix patch")
+    $kbs = New-Object System.Collections.Generic.List[string]; $vers = New-Object System.Collections.Generic.List[string]
+    $engines = [ordered]@{}; foreach ($k in $script:CveWebEngines.Keys) { $engines[$k] = $script:CveWebEngines[$k] }
+    if ($Settings -and $Settings.SearxUrl) { $engines['SearXNG'] = "$(([string]$Settings.SearxUrl).TrimEnd('/'))/search?q={0}&format=html" }
+    foreach ($name in $engines.Keys) {
+        try {
+            $html = Invoke-FreeGet ($engines[$name] -f $q) 72 -Raw
+            $engineHost = ([Uri]($engines[$name] -f 'x')).Host -replace '^(www|html)\.', ''
+            $n = 0
+            foreach ($m in [regex]::Matches($html, '<a[^>]+href="([^"]+)"[^>]*>(.*?)</a>', 'Singleline')) {
+                $href = [Net.WebUtility]::HtmlDecode($m.Groups[1].Value)
+                $u = [regex]::Match($href, '[?&](uddg|u)=([^&]+)'); if ($u.Success -and $href -notmatch '^https?://') { $href = [Uri]::UnescapeDataString($u.Groups[2].Value) }
+                if ($href -notmatch '^https?://' -or $href -match [regex]::Escape($engineHost) -or $href -match '(?i)bing\.com|microsofttranslator|duckduckgo|mojeek|go\.microsoft\.com/fwlink|javascript:') { continue }
+                $text = ([Net.WebUtility]::HtmlDecode(($m.Groups[2].Value -replace '<[^>]+>', ''))).Trim()
+                if ($text.Length -lt 8) { continue }
+                if (-not $res.Links.Contains($href)) { [void]$res.Links.Add($href); $n++ }
+                if ($n -ge 10) { break }
+            }
+            $plain = [Net.WebUtility]::HtmlDecode(($html -replace '<script.*?</script>', ' ' -replace '<[^>]+>', ' '))
+            foreach ($k in [regex]::Matches($plain, '\bKB\s?(\d{7})\b')) { $kb = "KB$($k.Groups[1].Value)"; if (-not $kbs.Contains($kb)) { $kbs.Add($kb) } }
+            foreach ($v in [regex]::Matches($plain, '(?i)(?:fixed in|upgrade to|update to|patched in)\s+(?:version\s+)?v?(\d+(?:\.\d+){1,3})')) { if (-not $vers.Contains($v.Groups[1].Value)) { $vers.Add($v.Groups[1].Value) } }
+            if (-not $n -and $html -match '(?i)captcha|unusual traffic|anomaly') { throw 'asked for a check (too many searches); try again later' }
+            [void]$res.Trail.Add([pscustomobject]@{ Ok = [bool]$n; Source = "Web: $name"; Detail = "$n result(s)" })
+        } catch { [void]$res.Trail.Add([pscustomobject]@{ Ok = $false; Source = "Web: $name"; Detail = $_.Exception.Message }) }
+    }
+    # Vendor advisories first (they say what fixes it), then the rest.
+    $res.Links = New-Object System.Collections.ArrayList (, @($res.Links | Sort-Object { if ($_ -match '(?i)msrc\.microsoft|support\.microsoft|nvd\.nist|cisa\.gov|security|advisor|release|bulletin|cve\.org') { 0 } else { 1 } }))
+    $res.Kbs = @($kbs | Select-Object -First 10); $res.Versions = @($vers | Select-Object -First 5)
+    $res
+}
 # Step 1: everything the free sources know about one vulnerability. $Step logs each source (the search trail).
 function Get-VulnIntel($Vuln, $Settings, [scriptblock]$Step) {
     $cves = @(Get-VulnCves $Vuln | Select-Object -First 10)
@@ -2265,12 +2305,26 @@ function New-VulnReport([string]$Path, $Settings = $null, $Risk = @{}) {
 #   CISA KEV: exploited in the wild, and the date CISA wants it fixed by.
 $script:CveRank = @{ Critical = 4; High = 3; Important = 3; Medium = 2; Moderate = 2; Low = 1 }
 function ConvertTo-CveList([string]$Text) { @([regex]::Matches([string]$Text, '(?i)CVE-\d{4}-\d{4,7}') | ForEach-Object { $_.Value.ToUpper() } | Select-Object -Unique) }
-function Find-CveInfo([string]$Cve) {
+# Search order (the user's rule, same as Find fix): 1. the free web search engines, 2. Microsoft, 3. NVD and CISA,
+# 4. free AI, 5. your AI API (4 and 5 only when nothing above found a fix). $Step is called with each source.
+function Find-CveInfo([string]$Cve, $Settings = $null, [scriptblock]$Step = $null) {
     $Cve = $Cve.ToUpper()
     $o = [pscustomobject]@{ Cve = $Cve; Vendor = ''; Product = ''; Title = ''; Severity = ''; Score = ''; Exploited = $false; KevDue = ''; KevAction = ''
-        Kbs = @(); KbProducts = @{}; FixedVersion = ''; FixedProduct = ''; Links = @(); Source = ''; Errors = @() }
+        Kbs = @(); KbProducts = @{}; FixedVersion = ''; FixedProduct = ''; Links = @(); Source = ''; Errors = @(); WebKbs = @(); WebLinks = @(); AiFix = ''; AiSource = ''; Trail = @() }
     $errs = New-Object System.Collections.Generic.List[string]
-    # 1. Microsoft
+    $trail = New-Object System.Collections.Generic.List[object]
+    $say = { param($ok, $src, $detail) $trail.Add([pscustomobject]@{ Ok = [bool]$ok; Source = [string]$src; Detail = [string]$detail }); if ($Step) { & $Step $ok $src $detail } }
+    if (-not $Settings) { try { $Settings = Get-AiSettings } catch { } }
+    # 1. The web search engines
+    if (-not $Settings -or $Settings.FreeSources) {
+        if ($Step) { & $Step $null 'Web search' 'DuckDuckGo, Bing, Mojeek...' }
+        $web = Search-CveWeb $Cve $Settings
+        foreach ($t in $web.Trail) { & $say $t.Ok $t.Source $t.Detail }
+        $o.WebKbs = @($web.Kbs); $o.WebLinks = @($web.Links | Select-Object -First 8)
+        if (-not @($web.Trail | Where-Object Ok).Count) { $errs.Add("Web search: $((@($web.Trail | ForEach-Object { "$($_.Source -replace '^Web: ', ''): $($_.Detail)" })) -join '; ')") }
+    } else { & $say $false 'Web search' 'free open sources are turned off in AI settings' }
+    # 2. Microsoft
+    if ($Step) { & $Step $null 'Microsoft (MSRC)' 'asking' }
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
     try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch { }
     $u = $null
@@ -2295,14 +2349,16 @@ function Find-CveInfo([string]$Cve) {
             $o.Links = @("https://msrc.microsoft.com/update-guide/vulnerability/$Cve")
         }
     }
+    & $say ($o.Source -eq 'Microsoft') 'Microsoft (MSRC)' $(if ($o.Source -eq 'Microsoft') { "$($o.KbProducts.Count) update(s)" } else { 'not a Microsoft CVE' })
     if ($o.KbProducts.Count) {
         # Windows first, then the rest; the products in short ("Windows Server 2022, Windows 11 ...").
         $o.Kbs = @($o.KbProducts.Keys | Sort-Object { if (@($o.KbProducts[$_]) -match 'Windows Server') { 0 } elseif (@($o.KbProducts[$_]) -match 'Windows') { 1 } else { 2 } }, { $_ })
         $fam = @($o.KbProducts.Values | ForEach-Object { $_ } | ForEach-Object { ($_ -replace '\s+(for|on)\s+.*$', '' -replace '\s+\(.*$', '').Trim() } | Select-Object -Unique)
         $o.Product = (@($fam | Select-Object -First 3) -join ', ') + $(if ($fam.Count -gt 3) { " and $($fam.Count - 3) more" })
     }
-    # 2. Other vendors (and the description when Microsoft does not know the CVE)
+    # 3. Other vendors (and the description when Microsoft does not know the CVE)
     if ($o.Source -ne 'Microsoft') {
+        if ($Step) { & $Step $null 'NVD' 'asking' }
         try {
             $rec = Get-NvdCve $Cve
             if ($rec) {
@@ -2322,13 +2378,33 @@ function Find-CveInfo([string]$Cve) {
                     if ($cpe.Count -ge 5) { $o.Vendor = $cpe[3]; $o.Product = ($cpe[4] -replace '_', ' ') }
                 }
             }
-        } catch { $errs.Add("NVD: $($_.Exception.Message)") }
+            & $say ([bool]$rec) 'NVD' $(if ($o.FixedVersion) { "fixed in $($o.FixedProduct) $($o.FixedVersion)" } elseif ($rec) { 'found, no fixed version' } else { 'not found' })
+        } catch { $errs.Add("NVD: $($_.Exception.Message)"); & $say $false 'NVD' $_.Exception.Message }
     }
     # 3. CISA KEV
     try {
         $k = (Get-KevIndex)[$Cve]
         if ($k) { $o.Exploited = $true; $o.KevDue = [string]$k.dueDate; $o.KevAction = [string]$k.requiredAction; if (-not $o.Product) { $o.Vendor = [string]$k.vendorProject; $o.Product = [string]$k.product } }
-    } catch { $errs.Add("CISA KEV: $($_.Exception.Message)") }
+        & $say ([bool]$k) 'CISA KEV' $(if ($k) { "exploited; fix by $($k.dueDate)" } else { 'not in the list' })
+    } catch { $errs.Add("CISA KEV: $($_.Exception.Message)"); & $say $false 'CISA KEV' $_.Exception.Message }
+    # 4. free AI, 5. your AI API: only when nothing above says what fixes it (same chain as Find fix in the Tenable window).
+    if (-not $o.Kbs -and -not $o.FixedVersion -and -not $o.KevAction -and $Settings -and (Get-Command Find-VulnFixChain -ErrorAction SilentlyContinue)) {
+        if ($Step) { & $Step $null 'AI' 'asking the free AI, then your API' }
+        try {
+            $v = [pscustomobject]@{ PluginId = ''; Name = "$Cve $($o.Title)".Trim(); CveText = $Cve; Solution = ''; Synopsis = [string]$o.Title; Description = [string]$o.Title; Severity = [string]$o.Severity; Hosts = @(); Output = '' }
+            $s2 = $Settings.PSObject.Copy(); $s2.FreeSources = $false
+            $f = Find-VulnFixChain $v $s2 @() @() @{} { param($l) }
+            foreach ($t in @($f.Sources | Where-Object { $_.Source -match '^[23]\. ' })) { & $say $t.Ok $t.Source $t.Detail }
+            if ($f.Type -ne 'Manual' -and $f.Action) {
+                $o.AiFix = [string]$f.Action; $o.AiSource = [string]$f.Source
+                if (-not $o.Source) { $o.Source = 'AI' }
+                if (-not $o.Kbs -and @($f.Kbs).Count) { $o.WebKbs = @(@($f.Kbs) | ForEach-Object { if ("$_" -match '^\d+$') { "KB$_" } else { "$_" } }) }
+            }
+        } catch { & $say $false 'AI' $_.Exception.Message }
+    }
+    if (-not $o.Source -and ($o.WebKbs -or $o.WebLinks)) { $o.Source = 'Web search' }
+    if (-not $o.Links -and $o.WebLinks) { $o.Links = @($o.WebLinks) }
+    $o.Trail = @($trail)
     if (-not $o.Source -and -not $errs.Count) { $o.Source = 'Not found' }
     $o.Errors = @($errs)
     $o
@@ -2344,23 +2420,24 @@ function Start-CveLookupRun([hashtable]$Sync, [string[]]$Cves, [string]$TargetFo
         New-Item -ItemType Directory -Force -Path $logDir | Out-Null
         $script:LogFile = Join-Path $logDir ("CveLookup_{0:yyyy-MM-dd_HHmmss}.log" -f (Get-Date)); $Sync.LogFile = $script:LogFile
         $Sync.Steps = @($Cves).Count + $(if ($Catalog) { 1 } else { 0 })
+        Set-Status 'Starting the lookup'
         foreach ($c in @($Cves)) {
             Assert-NotCancelled
-            Set-Status "$($c): asking Microsoft, NVD and CISA"
-            $i = Find-CveInfo $c
+            $ai = $null; try { $ai = Get-AiSettings } catch { }
+            $i = Find-CveInfo $c $ai { param($ok, $src, $detail) if ($null -eq $ok) { Set-Status "$($c): $src ($detail)" } else { Write-Log "$($c): $($src): $detail" $(if ($ok) { 'OK' } else { 'INFO' }) } }
             $out.Add($i)
-            $what = if ($i.Kbs) { "Microsoft: $(@($i.Kbs).Count) update(s) ($((@($i.Kbs) | Select-Object -First 4) -join ', ')$(if (@($i.Kbs).Count -gt 4) { ', ...' }))" } elseif ($i.FixedVersion) { "$($i.Product): fixed in version $($i.FixedVersion)" } elseif ($i.Source -eq 'Not found') { 'not found in Microsoft, NVD or CISA' } else { "$($i.Product) $(if ($i.Links) { '(see the vendor advisory)' })".Trim() }
+            $what = if ($i.Kbs) { "Microsoft: $(@($i.Kbs).Count) update(s) ($((@($i.Kbs) | Select-Object -First 4) -join ', ')$(if (@($i.Kbs).Count -gt 4) { ', ...' }))" } elseif ($i.FixedVersion) { "$($i.Product): fixed in version $($i.FixedVersion)" } elseif ($i.AiFix) { "AI ($($i.AiSource)): $($i.AiFix)" } elseif ($i.WebKbs) { "web search mentions $((@($i.WebKbs) | Select-Object -First 4) -join ', ')" } elseif ($i.Source -eq 'Not found') { 'not found by the web search, Microsoft, NVD, CISA or AI' } else { "$($i.Product) $(if ($i.Links) { '(see the vendor advisory)' })".Trim() }
             Write-Log "$($c): $what$(if ($i.Exploited) { '; EXPLOITED in the wild' })" $(if ($i.Errors) { 'WARN' } elseif ($i.Source -eq 'Not found') { 'WARN' } else { 'OK' })
             foreach ($e in $i.Errors) { Write-Log "$($c): $e" 'WARN' }
             $Sync.Step++
         }
         if ($Catalog) {
-            $kbs = @($out | Where-Object { $_.Kbs } | ForEach-Object { $_.Kbs } | Select-Object -Unique | Select-Object -First 30)
+            $kbs = @($out | ForEach-Object { if ($_.Kbs) { $_.Kbs } elseif ($_.WebKbs) { $_.WebKbs | Select-Object -First 3 } } | Select-Object -Unique | Select-Object -First 30)
             $n = 0
             foreach ($kb in $kbs) {
                 Assert-NotCancelled
                 $n++; Set-Status "$($kb): finding the download in the Microsoft Update Catalog ($n of $($kbs.Count))"
-                $cv = @($out | Where-Object { $_.Kbs -contains $kb })
+                $cv = @($out | Where-Object { $_.Kbs -contains $kb -or $_.WebKbs -contains $kb })
                 try {
                     $hits = @(Search-MsCatalog $kb | Where-Object { $_.KB -eq $kb -and -not (Test-CatalogNot $_.Title) -and $_.Title -notmatch '(?i)\bx86\b|32-bit|ARM64' } | Sort-Object Date -Descending | Select-Object -First 12)
                     foreach ($h in $hits) {
