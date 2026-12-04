@@ -971,7 +971,7 @@ foreach ($f in @(@('All', 'All'), @('Update', 'Update available'), @('NotDl', 'N
     $rb.Width = (Get-TextWidth $f[1] $form.Font) + 22
     $rb.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(206, 212, 220); $rb.FlatAppearance.CheckedBackColor = [Drawing.Color]::FromArgb(230, 238, 247)
     $rb.Add_CheckedChanged({ if ($this.Checked) { Set-RowFilter } })
-    $x += $rb.Width - 1; $script:FilterButtons += $rb
+    $x += $rb.Width + 2; $script:FilterButtons += $rb
 }
 $btnSync2 = New-FlatButton $form '⟳ Sync with downloads' '600,46' '140,28'
 $tipDl.SetToolTip($btnSync2, $tipDl.GetToolTip($btnSync))
@@ -1150,7 +1150,7 @@ foreach ($o in @(@(1, '1 · Create packages only'), @(2, '2 · Create + deploy t
     $rb = Add-Control $form RadioButton @{ Text = $o[1]; Tag = $o[0]; Appearance = 'Button'; FlatStyle = 'Flat'; Location = "$x,692"; Size = "$((Get-TextWidth $o[1] $fontB) + 26),34"; TextAlign = 'MiddleCenter'; Anchor = $BLx; Checked = ($o[0] -eq 1) }
     $rb.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(206, 212, 220); $rb.FlatAppearance.CheckedBackColor = [Drawing.Color]::FromArgb(230, 238, 247)
     $rb.Add_CheckedChanged({ $this.Font = $(if ($this.Checked) { $fontB } else { $form.Font }); $this.ForeColor = $(if ($this.Checked) { $script:Accent } else { [Drawing.Color]::Black }); if ($this.Checked) { Update-Plan } })
-    $x += $rb.Width - 1; $script:OptButtons += $rb
+    $x += $rb.Width + 2; $script:OptButtons += $rb
 }
 $tipDl.SetToolTip($script:OptButtons[0], 'Option 1: create the applications in SCCM (content on the DP group), no deployment.')
 $tipDl.SetToolTip($script:OptButtons[1], 'Option 2: create the applications and deploy each one to its Target collection.')

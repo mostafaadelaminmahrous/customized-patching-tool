@@ -78,6 +78,26 @@ function Set-UiScale([Windows.Forms.Control]$Control) {
     if ($f -le 1.01 -or "$($Control.AccessibleDescription)" -eq 'ui-scaled') { return 1.0 }
     $Control.Scale((New-Object Drawing.SizeF([single]$f, [single]$f)))
     $Control.AccessibleDescription = 'ui-scaled'
+    # Text does not grow exactly with the display scale: a wrapped label can need a few pixels more.
+    $fit = $null
+    $fit = { param($p) foreach ($c in @($p.Controls)) {
+        if ($c -is [Windows.Forms.Label] -and -not $c.AutoSize -and -not $c.AutoEllipsis -and $c.Text) {
+            $need = [Windows.Forms.TextRenderer]::MeasureText($c.Text, $c.Font, (New-Object Drawing.Size(($c.ClientSize.Width - $c.Padding.Horizontal), 100000)), ([Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::TextBoxControl)).Height
+            $more = $need - $c.ClientSize.Height
+            if ($more -gt 0 -and $more -le 8) { $c.Height += $more }
+        }
+        if ($c.Controls.Count -and -not ($c -is [Windows.Forms.DataGridView] -or $c -is [Windows.Forms.ListView])) { & $fit $c } } }
+    try { & $fit $Control } catch { }
+    # A fixed-size dialog: its borders do not grow like its content, so make the inside big enough for the controls.
+    if ($Control -is [Windows.Forms.Form]) {
+        try {
+            $kids = @($Control.Controls | Where-Object { $_.Visible -and $_.Dock -eq 'None' -and -not ($_.Anchor -band [Windows.Forms.AnchorStyles]::Bottom) })
+            $b = ($kids | ForEach-Object { $_.Bottom } | Measure-Object -Maximum).Maximum
+            $r = ($kids | ForEach-Object { $_.Right } | Measure-Object -Maximum).Maximum
+            $w = [Math]::Max($Control.ClientSize.Width, [int]$r + 8); $h = [Math]::Max($Control.ClientSize.Height, [int]$b + 8)
+            if ($w -ne $Control.ClientSize.Width -or $h -ne $Control.ClientSize.Height) { $Control.ClientSize = New-Object Drawing.Size($w, $h) }
+        } catch { }
+    }
     $f
 }
 
