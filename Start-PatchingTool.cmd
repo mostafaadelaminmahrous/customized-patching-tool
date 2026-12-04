@@ -1,5 +1,5 @@
 @echo off
-rem Opens the Customized Patching Tool window.
+rem Opens the Customized Patching Tool (the modern window; the classic one is in Settings).
 rem The console stays open only if the window cannot start, and then shows why.
 title Customized Patching Tool
 rem Unblock files copied from another computer (a command, so the execution policy does not apply).

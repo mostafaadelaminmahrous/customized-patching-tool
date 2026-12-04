@@ -61,7 +61,15 @@ Step 'main window, third-party apps' { $tabs.SelectedIndex = 1; [Windows.Forms.A
 Step 'branding' { [void](Show-BrandingDialog $form) } 'classic-3-branding'
 Step 'reports and alerts' { Show-NotifyDialog } 'classic-4-reports-alerts'
 Step 'schedule' { Show-ScheduleDialog } 'classic-5-schedule'
-Step 'SCCM tab' { $mainTabs.SelectedIndex = 1; [Windows.Forms.Application]::DoEvents(); Grab $form 'classic-6-sccm-tab' -Reference }
+Step 'SCCM tab' { $mainTabs.SelectedIndex = 1; [Windows.Forms.Application]::DoEvents(); Grab $form 'classic-6-sccm-tab' }
+Step 'deploy existing packages' { & $script:SccmModule { param($l) $script:Lists = $l; Show-DeployDialog } $sampleLists } 'sccm-0-deploy'
+Step 'agent health tab' {
+    if (-not (Get-Variable pageHealth -ErrorAction SilentlyContinue)) { Say '  (no agent health tab in this version)'; return }
+    $mainTabs.SelectedTab = $pageHealth; [Windows.Forms.Application]::DoEvents()
+    $ht = @($pageHealth.Controls | ForEach-Object { $_; $_.Controls } | Where-Object { $_ -is [Windows.Forms.TabControl] }) | Select-Object -First 1
+    if (-not $ht) { Grab $form 'classic-7-health'; return }
+    for ($i = 0; $i -lt $ht.TabPages.Count; $i++) { $ht.SelectedIndex = $i; [Windows.Forms.Application]::DoEvents(); Grab $form "classic-7-health-tab$($i + 1)" }
+}
 Step 'collection members' { & $script:SccmModule { param($l) $script:Lists = $l; Show-CollectionMembersDialog } $sampleLists } 'sccm-1-members'
 Step 'deployment status' { & $script:SccmModule { Show-DeploymentStatusDialog } } 'sccm-2-status'
 Step 'pilot rollouts' { & $script:SccmModule { Show-RolloutsDialog } } 'sccm-3-rollouts'

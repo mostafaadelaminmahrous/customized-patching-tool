@@ -36,6 +36,16 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ConsoleExtension.ps1
 
+      - name: SCCM client health and port checker (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ClientHealth.ps1
+
+      - name: Publish to SCCM screen layout (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1
+
       - name: Layout - nothing cut or overlapping at 100%, 125% and 150% (classic window and dialogs)
         if: always()
         shell: powershell
@@ -56,8 +66,8 @@ jobs:
           [void][T.S]::EnumDisplaySettings($null, -1, [ref]$dm)
           if ($dm.dmPelsWidth -lt 1920) { $dm.dmPelsWidth = 1920; $dm.dmPelsHeight = 1080; $dm.dmFields = 0x180000; Write-Host ("ChangeDisplaySettings 1920x1080: " + [T.S]::ChangeDisplaySettings([ref]$dm, 0)) }
           # the files as they were before the layout fixes, for before/after screenshots
-          git fetch -q --depth=1 origin claude/project-thread-055zzs; New-Item -ItemType Directory -Force "$env:TEMP\old" | Out-Null
-          foreach ($f in 'Branding.ps1','PatchingTool-GUI.ps1','MainDialogs-GUI.ps1','SccmExtras-GUI.ps1','Tenable-GUI.ps1','Scripts-GUI.ps1') { cmd /c "git show FETCH_HEAD:$f > ""$env:TEMP\old\$f""" }
+          git fetch -q --depth=1 origin claude/project-thread-59a57w; New-Item -ItemType Directory -Force "$env:TEMP\old" | Out-Null
+          foreach ($f in 'Branding.ps1','PatchingTool-GUI.ps1','MainDialogs-GUI.ps1','SccmExtras-GUI.ps1','Tenable-GUI.ps1','Scripts-GUI.ps1','SccmPublisher-GUI.ps1','ClientHealth-GUI.ps1','SccmPortChecker.ps1') { cmd /c "git show FETCH_HEAD:$f > ""$env:TEMP\old\$f""" }
           Get-ChildItem "$env:TEMP\old" | ForEach-Object { Write-Host "old file $($_.Name) $($_.Length) bytes" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag before100 -UseDir "$env:TEMP\old"
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 100
@@ -92,3 +102,4 @@ jobs:
         with:
           name: test-results
           path: tests/results
+

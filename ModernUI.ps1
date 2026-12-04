@@ -287,7 +287,7 @@ $El.SetClassic.Add_Click({
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
     NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'
-    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
+    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
 function Show-Page([string]$Nav) {
@@ -300,6 +300,8 @@ function Show-Page([string]$Nav) {
         'NavDashboard' { Update-Dashboard }
         'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { } } }
         'NavSettings' { $El.SetMsg.Text = '' }
+        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents' }
+        'NavHealthPorts' { Initialize-Health; Select-HealthTab 'Ports' }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
     }
     Update-SccmBadge
@@ -326,6 +328,30 @@ function Initialize-Sccm {
         $El.SccmHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
             Text = "The SCCM screen could not be loaded here:`n$($script:SccmError)`n`nYou can still open it on its own with Start-SccmPublisher.cmd." }
         return $false
+    }
+}
+# SCCM agent health (all agents from SCCM, live check, port check): built the first time its page is opened.
+# "Agent health" and its sub-item "Port check" in the menu open the same page on another tab.
+$script:HealthModule = $null
+function Select-HealthTab([string]$Name) {
+    if (-not $script:HealthModule) { return }
+    try { & $script:HealthModule { param($n) Select-ChTab $n } $Name } catch { }
+}
+function Initialize-Health {
+    if ($null -ne $script:HealthModule) { return }
+    try {
+        $panel = New-Object Windows.Forms.Panel -Property @{ Dock = 'Fill'; BackColor = [Drawing.Color]::White }
+        $El.HealthHost.Child = $panel
+        $script:HealthModule = New-Module -Name CptHealthModern -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $panel -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
+        # Opening the Port check tab by hand lights up its menu item (and back).
+        & $script:HealthModule { param($h) $chTabs.Add_SelectedIndexChanged($h) } {
+            $n = if ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2) { 'NavHealthPorts' } else { 'NavHealth' }
+            if ($script:CurrentNav -in 'NavHealth', 'NavHealthPorts' -and $script:CurrentNav -ne $n) { $script:CurrentNav = $n; $El[$n].IsChecked = $true }
+        }
+    } catch {
+        $script:HealthModule = $false
+        $El.HealthHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
+            Text = "The SCCM client health section could not be loaded here:`n$($_.Exception.Message)`n`nYou can still open it on its own with CustomizedPatchingTool-ClientHealth.cmd." }
     }
 }
 function Invoke-Sccm([scriptblock]$Block, [object[]]$ArgList = @()) {
@@ -919,7 +945,7 @@ function Invoke-ConsoleRequest($Req) {
         Show-Page 'NavPublish'
         $what = @{ Scan = 'Version scan'; Members = 'Collection members' }[$kind]
         Show-Toast 'Connecting to SCCM' "$what opens when the SCCM lists are loaded." 'info'
-        & $script:SccmModule { param($r) $script:PendingConsole = $r; $btnTest.PerformClick() } $Req
+        & $script:SccmModule { param($r) $script:PendingConsole = $r; Invoke-ButtonClick $btnTest } $Req
     }
 }
 $script:ConsoleTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromSeconds(1) }
@@ -950,6 +976,14 @@ function Save-ModernShot([string]$Name) {
             $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($sub, [int]$pt.X, [int]$pt.Y, $pw, $ph); $g.Dispose(); $sub.Dispose()
         }
     }
+    if ($El.PageHealth.Visibility -eq 'Visible' -and $El.HealthHost.Child) {
+        $pt = $El.HealthHost.TransformToAncestor($c).Transform((New-Object Windows.Point(0, 0)))
+        $pw = [int]$El.HealthHost.ActualWidth; $ph = [int]$El.HealthHost.ActualHeight
+        if ($pw -gt 0 -and $ph -gt 0) {
+            $sub = New-Object Drawing.Bitmap($pw, $ph); $El.HealthHost.Child.DrawToBitmap($sub, (New-Object Drawing.Rectangle(0, 0, $pw, $ph)))
+            $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($sub, [int]$pt.X, [int]$pt.Y, $pw, $ph); $g.Dispose(); $sub.Dispose()
+        }
+    }
     $p = Join-Path $Probe $Name; $bmp.Save($p, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $ms.Dispose()
     $p
 }
@@ -973,5 +1007,5 @@ $win.Add_ContentRendered({ $script:ConsoleTimer.Start(); if ($script:ConsoleReq)
 [void]$win.ShowDialog()
 if ($script:OpenClassic) {
     try { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } catch { }
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $Root 'PatchingTool-GUI.ps1')`""
+    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $Root 'PatchingTool-GUI.ps1')`" -Classic"
 }
