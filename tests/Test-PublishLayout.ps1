@@ -92,10 +92,11 @@ try {
     $btnPublish.Enabled = $false; Check 'Run follows the busy state' (-not $btnRun.Enabled); $btnPublish.Enabled = $true
     Save-Shot $host1 'publish-main.png'
 
+    # (Height only: the CI screen at 100% can be narrower than the page.)
     # A short window (like the main window with its progress panel open): the 1/2/3 buttons, Pre-flight, Cancel, Save and Run stay visible.
     $host1.ClientSize = New-Object Drawing.Size([int](1100 * $uiScale), [int](640 * $uiScale)); [Windows.Forms.Application]::DoEvents()
     $pageRect = $page.RectangleToScreen($page.ClientRectangle)
-    $hidden = @(foreach ($c in @($script:OptButtons) + @($btnPre, $btnCancel, $btnSave, $btnRun)) { $r2 = $c.RectangleToScreen($c.ClientRectangle); if ($r2.Bottom -gt $pageRect.Bottom -or $r2.Top -lt $pageRect.Top) {   # (height only: the CI screen can be narrower than the page) "'$($c.Text)'" } })
+    $hidden = @(foreach ($c in @($script:OptButtons) + @($btnPre, $btnCancel, $btnSave, $btnRun)) { $r2 = $c.RectangleToScreen($c.ClientRectangle); if ($r2.Bottom -gt $pageRect.Bottom -or $r2.Top -lt $pageRect.Top) { "'$($c.Text)'" } })
     Check 'short window: the 1/2/3, Pre-flight, Cancel, Save and Run buttons are visible' (-not $hidden.Count) ($hidden -join ', ')
     $ov = @(Get-Overlaps $form); Check 'short window: no visible controls overlap' (-not $ov.Count) ($ov -join ' | ')
     Check 'short window: the grid still shows rows' ($grid.Height -ge 150) "$($grid.Height)"
