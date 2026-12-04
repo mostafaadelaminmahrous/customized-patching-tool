@@ -248,10 +248,18 @@ function New-PortTicketText($Rows, $Ports) {
     if (-not $lines.Count) { return 'All tested SCCM ports are open. Nothing to request.' }
     $src = $lines[0]
     $sb = New-Object Text.StringBuilder
-    [void]$sb.AppendLine("Please open the following ports from the SCCM server $($src.Source) ($($src.SourceIP)) to the clients below. They are needed by Microsoft Configuration Manager (SCCM).")
-    [void]$sb.AppendLine('')
-    [void]$sb.AppendLine(('{0,-22} {1,-16} {2,-18} {3}' -f 'Destination', 'Destination IP', 'Port', 'Used by SCCM for'))
-    foreach ($l in $lines) { [void]$sb.AppendLine(('{0,-22} {1,-16} {2,-18} {3}' -f $l.Destination, $l.DestinationIP, $l.Port, $l.Purpose)) }
+    if (@($lines | ForEach-Object Source | Select-Object -Unique).Count -gt 1) {
+        # Several SCCM servers: the source is on every line.
+        [void]$sb.AppendLine('Please open the following ports from the SCCM servers to the clients below. They are needed by Microsoft Configuration Manager (SCCM).')
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine(('{0,-20} {1,-16} {2,-22} {3,-16} {4,-18} {5}' -f 'Source', 'Source IP', 'Destination', 'Destination IP', 'Port', 'Used by SCCM for'))
+        foreach ($l in $lines) { [void]$sb.AppendLine(('{0,-20} {1,-16} {2,-22} {3,-16} {4,-18} {5}' -f $l.Source, $l.SourceIP, $l.Destination, $l.DestinationIP, $l.Port, $l.Purpose)) }
+    } else {
+        [void]$sb.AppendLine("Please open the following ports from the SCCM server $($src.Source) ($($src.SourceIP)) to the clients below. They are needed by Microsoft Configuration Manager (SCCM).")
+        [void]$sb.AppendLine('')
+        [void]$sb.AppendLine(('{0,-22} {1,-16} {2,-18} {3}' -f 'Destination', 'Destination IP', 'Port', 'Used by SCCM for'))
+        foreach ($l in $lines) { [void]$sb.AppendLine(('{0,-22} {1,-16} {2,-18} {3}' -f $l.Destination, $l.DestinationIP, $l.Port, $l.Purpose)) }
+    }
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('Port list: Microsoft Learn, "Ports used in Configuration Manager".')
     $sb.ToString()
@@ -268,18 +276,20 @@ function New-PortScanHtml($Rows, $Ports, [string]$Company = '', [string]$Color =
     $sb = New-Object Text.StringBuilder
     [void]$sb.Append("<!doctype html><html><head><meta charset='utf-8'><title>SCCM port check report</title><style>body{font-family:'Segoe UI',Arial,sans-serif;font-size:13px;color:#1B1F24;margin:32px}h1{color:$Color;font-size:22px;margin:0}h2{font-size:15px;margin:22px 0 8px}.sub{color:#5F6B7A}.bar{border-bottom:3px solid $Color;padding-bottom:10px;margin-bottom:16px}table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #E3E6EB;vertical-align:top}th{background:#F5F7FA;color:#5F6B7A}.bad{background:#FDE7E5}.c{background:#C42B1C;color:#fff;font-weight:700;border-radius:4px;padding:1px 6px}.o{color:#0F7B3F;font-weight:600}.u{color:#8A95A3}.foot{margin-top:24px;color:#8A95A3;font-size:11.5px}</style></head><body>")
     [void]$sb.Append("<div class='bar'><h1>SCCM port check report</h1><div class='sub'>$(& $e $Company)$(if ($Company) { ' &middot; ' })$(Get-Date -Format 'd MMM yyyy HH:mm') &middot; SCCM server to clients</div></div>")
-    [void]$sb.Append("<table style='width:auto'><tr><td class='u'>Tested from</td><td><b>$(& $e $src.From)</b> &middot; $(& $e $src.FromIP)</td></tr><tr><td class='u'>Clients</td><td>$(@($Rows).Count)</td></tr><tr><td class='u'>Result</td><td>$(if ($bad) { "<b style='color:#C42B1C'>$bad client(s) with closed ports</b>, $($lines.Count) rule(s) to open" } else { '<b class=o>All tested ports are open</b>' })</td></tr></table>")
+    $froms = @($Rows | ForEach-Object { "<b>$(& $e $_.From)</b> &middot; $(& $e $_.FromIP)" } | Select-Object -Unique)
+    $multi = $froms.Count -gt 1
+    [void]$sb.Append("<table style='width:auto'><tr><td class='u'>Tested from</td><td>$($froms -join '<br>')</td></tr><tr><td class='u'>Clients</td><td>$(@($Rows).Count)</td></tr><tr><td class='u'>Result</td><td>$(if ($bad) { "<b style='color:#C42B1C'>$bad client(s) with closed ports</b>, $($lines.Count) rule(s) to open" } else { '<b class=o>All tested ports are open</b>' })</td></tr></table>")
     if ($lines.Count) {
         [void]$sb.Append("<h2>Ports to open (SCCM server &rarr; client)</h2><table><tr><th>Source</th><th>Source IP</th><th>Destination</th><th>Destination IP</th><th>Port</th><th>Used by SCCM for</th><th>What happened</th></tr>")
         foreach ($l in $lines) { [void]$sb.Append("<tr class='bad'><td>$(& $e $l.Source)</td><td>$(& $e $l.SourceIP)</td><td>$(& $e $l.Destination)</td><td>$(& $e $l.DestinationIP)</td><td><b>$(& $e $l.Port)</b></td><td>$(& $e $l.Purpose)</td><td class='u'>$(& $e $l.Detail)</td></tr>") }
         [void]$sb.Append('</table>')
     }
-    [void]$sb.Append("<h2>All clients</h2><table><tr><th>Client</th><th>IP</th>")
+    [void]$sb.Append("<h2>All clients</h2><table><tr>$(if ($multi) { '<th>From</th>' })<th>Client</th><th>IP</th>")
     foreach ($p in $Ports) { [void]$sb.Append("<th>$(& $e $p.Label)</th>") }
     [void]$sb.Append('<th>Result</th></tr>')
     foreach ($r in $Rows) {
         $v = Get-PortScanVerdict $r $Ports
-        [void]$sb.Append("<tr><td><b>$(& $e $r.Name)</b></td><td>$(& $e $r.IP)</td>")
+        [void]$sb.Append("<tr>$(if ($multi) { "<td>$(& $e $r.From)</td>" })<td><b>$(& $e $r.Name)</b></td><td>$(& $e $r.IP)</td>")
         foreach ($p in $Ports) {
             $s = $r.Ports[$p.Key]
             $cell = if (-not $s) { "<span class='u'>-</span>" } elseif ($s.Status -eq 'Open') { "<span class='o'>Open</span>" } elseif ($s.Status -eq 'Closed') { "<span class='c' title='$(& $e $s.Detail)'>Closed</span>" } else { "<span class='u'>?</span>" }

@@ -519,12 +519,13 @@ $ptCol.Text.Height = 170
 foreach ($c in $ptCol.Panel.Controls) { if ($c -is [Windows.Forms.Button] -or ($c -is [Windows.Forms.Label] -and $c.Top -gt 200)) { $c.Top -= 80 } }
 $y = 238
 Add-Ch $ptCol.Panel Label @{ Text = 'Test from'; Location = "2,$y"; AutoSize = $true; Font = $chBold } | Out-Null
-$ptRadServer = Add-Ch $ptCol.Panel RadioButton @{ Text = 'SCCM server (PowerShell remoting):'; Location = "4,$($y + 20)"; Size = '290,22'; Checked = [bool]$script:ChState.FromServer }
-$ptTxtServer = Add-Ch $ptCol.Panel TextBox @{ Location = "22,$($y + 44)"; Size = '274,23'; Text = [string]$script:ChState.Server }
-$ptRadLocal = Add-Ch $ptCol.Panel RadioButton @{ Text = "This computer ($env:COMPUTERNAME)"; Location = "4,$($y + 70)"; Size = '290,22'; Checked = -not $script:ChState.FromServer }
-$chTip.SetToolTip($ptRadServer, 'The check runs ON the SCCM server, so it tests exactly the path the firewall team must open. Needs WinRM to the server (the account from "Run as..." on the first tab, or yours).')
-Add-Ch $ptCol.Panel Label @{ Text = 'Ports (SCCM server to client)'; Location = "2,$($y + 98)"; AutoSize = $true; Font = $chBold } | Out-Null
-$ptPorts = Add-Ch $ptCol.Panel CheckedListBox @{ Location = "4,$($y + 118)"; Size = '292,150'; CheckOnClick = $true; IntegralHeight = $false }
+$ptRadServer = Add-Ch $ptCol.Panel RadioButton @{ Text = 'SCCM servers, one per line (IP or name):'; Location = "4,$($y + 20)"; Size = '290,22'; Checked = [bool]$script:ChState.FromServer }
+$ptTxtServer = Add-Ch $ptCol.Panel TextBox @{ Location = "22,$($y + 44)"; Size = '274,46'; Multiline = $true; ScrollBars = 'Vertical'; Text = ([string]$script:ChState.Server -replace '\r?\n', "`r`n") }
+$ptRadLocal = Add-Ch $ptCol.Panel RadioButton @{ Text = "This computer ($env:COMPUTERNAME)"; Location = "4,$($y + 92)"; Size = '290,22'; Checked = -not $script:ChState.FromServer }
+$chTip.SetToolTip($ptRadServer, 'The check runs ON each SCCM server (site server, management points, distribution points), so it tests exactly the paths the firewall team must open. Needs WinRM to each server (the account from "Run as...", or yours).')
+$chTip.SetToolTip($ptTxtServer, 'One SCCM server per line (or separated by commas): IP address or host name. Every client is checked from every server.')
+Add-Ch $ptCol.Panel Label @{ Text = 'Ports (SCCM server to client)'; Location = "2,$($y + 118)"; AutoSize = $true; Font = $chBold } | Out-Null
+$ptPorts = Add-Ch $ptCol.Panel CheckedListBox @{ Location = "4,$($y + 138)"; Size = '292,130'; CheckOnClick = $true; IntegralHeight = $false }
 function Get-PortItemText($p) { '{0,-16} {1}' -f $p.Label, $p.Name }
 foreach ($p in $script:ServerToClientPorts) { [void]$ptPorts.Items.Add((Get-PortItemText $p), (@($script:ChState.Ports) -contains $p.Key)) }
 Add-Ch $ptCol.Panel Label @{ Text = 'Timeout (ms):'; Location = "2,$($y + 278)"; AutoSize = $true } | Out-Null
@@ -545,17 +546,19 @@ $script:PtRows = @(); $script:PtPorts = @()
 
 function Show-PtRows {
     $ptGrid.Rows.Clear(); $ptGrid.Columns.Clear()
-    foreach ($c in @(@('Machine', 'Machine', 130), @('IP', 'IP', 100))) { [void]$ptGrid.Columns.Add((New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = $c[0]; HeaderText = $c[1]; Width = $c[2] })) }
+    $multi = @($script:PtRows | ForEach-Object From | Select-Object -Unique).Count -gt 1
+    $cols = @(@('Machine', 'Machine', 130), @('IP', 'IP', 100)); if ($multi) { $cols = @(, @('From', 'From SCCM server', 120)) + $cols }
+    foreach ($c in $cols) { [void]$ptGrid.Columns.Add((New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = $c[0]; HeaderText = $c[1]; Width = $c[2] })) }
     foreach ($p in $script:PtPorts) {
         $col = New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = "P_$($p.Key)"; HeaderText = $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { [string]$p.Port }); Width = 66 }
         $col.DefaultCellStyle.Alignment = 'MiddleCenter'; $col.ToolTipText = "$($p.Label): $($p.Purpose)"
         [void]$ptGrid.Columns.Add($col)
     }
     [void]$ptGrid.Columns.Add((New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = 'Result'; HeaderText = 'Result'; Width = 150; AutoSizeMode = 'Fill' }))
-    foreach ($r in $script:PtRows) {
+    foreach ($r in @($script:PtRows | Sort-Object Name, From)) {
         $v = Get-PortScanVerdict $r $script:PtPorts
         if ($ptChkClosed.Checked -and $v.Level -eq 'Ok') { continue }
-        $vals = @($r.Name, $(if ($r.IP) { $r.IP } else { '-' }))
+        $vals = @($r.Name, $(if ($r.IP) { $r.IP } else { '-' })); if ($multi) { $vals = @($r.From) + $vals }
         foreach ($p in $script:PtPorts) { $s = $r.Ports[$p.Key]; $vals += $(if (-not $s) { '-' } elseif ($s.Status -eq 'Open') { 'Open' } elseif ($s.Status -eq 'Closed') { 'Closed' } else { '?' }) }
         $vals += $v.Text
         $i = $ptGrid.Rows.Add($vals); $row = $ptGrid.Rows[$i]
@@ -569,7 +572,8 @@ function Show-PtRows {
     }
     $bad = @($script:PtRows | Where-Object { (Get-PortScanVerdict $_ $script:PtPorts).Level -eq 'Bad' }).Count
     $off = @($script:PtRows | Where-Object { (Get-PortScanVerdict $_ $script:PtPorts).Level -in 'Offline', 'Unknown' }).Count
-    $ptLblSum.Text = "$(@($script:PtRows).Count) client(s):  $bad with closed ports,  $(@($script:PtRows).Count - $bad - $off) all open,  $off offline or not found$(if (@($script:PtRows).Count) { '   (from ' + @($script:PtRows)[0].From + ')' })"
+    $from = @($script:PtRows | ForEach-Object From | Select-Object -Unique)
+    $ptLblSum.Text = "$(@($script:PtRows).Count) check(s):  $bad with closed ports,  $(@($script:PtRows).Count - $bad - $off) all open,  $off offline or not found$(if ($from.Count) { '   (from ' + ($from -join ', ') + ')' })"
     $ptLblSum.ForeColor = if ($bad) { $script:Red } elseif ($off) { $script:Amber } else { $script:Green }
     $ptTxtTicket.Text = (New-PortTicketText $script:PtRows $script:PtPorts) -replace "`r?`n", "`r`n"
     $ptBtnCopy.Enabled = $ptBtnExport.Enabled = [bool]@($script:PtRows).Count
@@ -585,47 +589,60 @@ $ptBtnRun.Add_Click({
     if (-not $hosts.Count) { Set-ChStatus 'Paste or import at least one client on the left.' 'Bad'; return }
     $ports = @($script:ServerToClientPorts | Where-Object { $ptPorts.CheckedItems -contains (Get-PortItemText $_) })
     if (-not $ports.Count) { Set-ChStatus 'Tick at least one port.' 'Bad'; return }
-    $server = if ($ptRadServer.Checked) { $ptTxtServer.Text.Trim() } else { '' }
-    if ($ptRadServer.Checked -and -not $server) { Set-ChStatus 'Enter the SCCM server name, or choose "This computer".' 'Bad'; return }
+    $servers = if ($ptRadServer.Checked) { @(ConvertTo-HostList $ptTxtServer.Text) } else { @('') }
+    if ($ptRadServer.Checked -and -not $servers.Count) { Set-ChStatus 'Enter at least one SCCM server (IP or name), or choose "This computer".' 'Bad'; return }
     Save-ChState
     $script:PtPorts = $ports; $script:PtRows = @(); Show-PtRows
-    $sync = [hashtable]::Synchronized(@{ Done = $false; Rows = (New-Object System.Collections.ArrayList); Count = 0; Total = $hosts.Count; Error = ''; Cancel = $false })
+    $sync = [hashtable]::Synchronized(@{ Done = $false; Rows = (New-Object System.Collections.ArrayList); Count = 0; Total = $hosts.Count * $servers.Count; Error = ''; Errors = (New-Object System.Collections.ArrayList); Cancel = $false; Server = '' })
     $script:PtSync = $sync
     $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
     $ps = [powershell]::Create(); $ps.Runspace = $rs
     [void]$ps.AddScript({
-        param($Core, $Hosts, $Ports, $Timeout, $Server, $Cred, $Sync)
+        param($Core, $Hosts, $Ports, $Timeout, $Servers, $Cred, $Sync)
         try {
             . $Core
-            $session = $null
-            if ($Server) {
-                $p = @{ ComputerName = $Server; ErrorAction = 'Stop' }; if ($Cred) { $p.Credential = $Cred }
-                try { $session = New-PSSession @p } catch { throw "PowerShell remoting to $Server failed: $($_.Exception.Message). Choose 'This computer', or enable WinRM on the server." }
+            $done = 0
+            # Every client from every SCCM server; a server that cannot be reached is reported and skipped.
+            foreach ($Server in $Servers) {
+                if ($Sync.Cancel) { break }
+                $Sync.Server = $(if ($Server) { $Server } else { $env:COMPUTERNAME })
+                $session = $null
+                if ($Server) {
+                    $p = @{ ComputerName = $Server; ErrorAction = 'Stop' }; if ($Cred) { $p.Credential = $Cred }
+                    try { $session = New-PSSession @p }
+                    catch { [void]$Sync.Errors.Add("PowerShell remoting to $Server failed: $($_.Exception.Message)"); $done += $Hosts.Count; $Sync.Count = $done; continue }
+                }
+                try {
+                    for ($i = 0; $i -lt $Hosts.Count -and -not $Sync.Cancel; $i += 25) {
+                        $batch = @($Hosts[$i..([Math]::Min($i + 24, $Hosts.Count - 1))])
+                        foreach ($r in @(Invoke-SccmPortScan $batch $Ports $Timeout $session)) { [void]$Sync.Rows.Add($r) }
+                        $Sync.Count = $done + [Math]::Min($i + 25, $Hosts.Count)
+                    }
+                } catch { [void]$Sync.Errors.Add("Check from $($Sync.Server) failed: $($_.Exception.Message)") }
+                finally { if ($session) { Remove-PSSession $session } }
+                $done += $Hosts.Count; $Sync.Count = $done
             }
-            for ($i = 0; $i -lt $Hosts.Count -and -not $Sync.Cancel; $i += 25) {
-                $batch = @($Hosts[$i..([Math]::Min($i + 24, $Hosts.Count - 1))])
-                foreach ($r in @(Invoke-SccmPortScan $batch $Ports $Timeout $session)) { [void]$Sync.Rows.Add($r) }
-                $Sync.Count = [Math]::Min($i + 25, $Hosts.Count)
-            }
-            if ($session) { Remove-PSSession $session }
         } catch { $Sync.Error = $_.Exception.Message }
         $Sync.Done = $true
-    }).AddArgument($script:ChCore).AddArgument($hosts).AddArgument($ports).AddArgument([int]$ptNumTimeout.Value).AddArgument($server).AddArgument($script:ChCred).AddArgument($sync)
+    }).AddArgument($script:ChCore).AddArgument($hosts).AddArgument($ports).AddArgument([int]$ptNumTimeout.Value).AddArgument($servers).AddArgument($script:ChCred).AddArgument($sync)
     $sync.PS = $ps; $sync.Handle = $ps.BeginInvoke(); $sync.Started = Get-Date
     $ptBtnRun.Enabled = $false
-    Set-ChStatus "Checking $($hosts.Count) client(s) from $(if ($server) { $server } else { $env:COMPUTERNAME })..."
+    Set-ChStatus "Checking $($hosts.Count) client(s) from $(if ($servers[0]) { $servers -join ', ' } else { $env:COMPUTERNAME })..."
     $script:PtTimer.Start()
 })
 $script:PtTimer.Add_Tick({
     $s = $script:PtSync; if (-not $s) { $script:PtTimer.Stop(); return }
     $sec = [int]((Get-Date) - $s.Started).TotalSeconds
-    if (-not $s.Done) { Set-ChStatus "Checking ports: $($s.Count) of $($s.Total) client(s) done ($sec s)..."; return }
+    if (-not $s.Done) { Set-ChStatus "Checking ports from $($s.Server): $($s.Count) of $($s.Total) check(s) done ($sec s)..."; return }
     $script:PtTimer.Stop()
     try { $s.PS.EndInvoke($s.Handle) | Out-Null; $s.PS.Runspace.Close(); $s.PS.Dispose() } catch { }
     $script:PtRows = @($s.Rows.ToArray())
     Show-PtRows
     $ptBtnRun.Enabled = $true
-    if ($s.Error) { Set-ChStatus "Port check stopped: $($s.Error)" 'Bad' } else { Set-ChStatus "Port check done in $sec s." 'Ok' }
+    $errs = @($s.Errors.ToArray())
+    if ($s.Error) { Set-ChStatus "Port check stopped: $($s.Error)" 'Bad' }
+    elseif ($errs.Count) { Set-ChStatus "Port check done in $sec s, but: $($errs -join ' | ') (choose 'This computer', or enable WinRM on that server)" 'Bad' }
+    else { Set-ChStatus "Port check done in $sec s." 'Ok' }
 })
 $ptChkClosed.Add_CheckedChanged({ Show-PtRows })
 $ptBtnCopy.Add_Click({
