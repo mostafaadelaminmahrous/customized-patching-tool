@@ -151,10 +151,10 @@ $env:SPT_TEST = ''; $env:SPT_SHOT = ''
 
 
 # 6a. Port check from several SCCM servers: the ticket and the report name every source.
-$p445 = @($script:ServerToClientPorts | Where-Object Key -eq '445')
+$p445 = @($script:ServerToClientPorts | Where-Object { $_.Key -in '445', '135' })
 $two = @(
-    [pscustomobject]@{ Host = 'WS-1'; Name = 'WS-1'; IP = '10.0.0.1'; Resolved = $true; Problem = ''; From = 'CM01'; FromIP = '10.10.1.20'; Ports = @{ '445' = @{ Status = 'Closed'; Detail = 'No answer' } } }
-    [pscustomobject]@{ Host = 'WS-1'; Name = 'WS-1'; IP = '10.0.0.1'; Resolved = $true; Problem = ''; From = 'DP02'; FromIP = '10.10.2.30'; Ports = @{ '445' = @{ Status = 'Closed'; Detail = 'No answer' } } }
+    [pscustomobject]@{ Host = 'WS-1'; Name = 'WS-1'; IP = '10.0.0.1'; Resolved = $true; Problem = ''; From = 'CM01'; FromIP = '10.10.1.20'; Ports = @{ '445' = @{ Status = 'Closed'; Detail = 'No answer' }; '135' = @{ Status = 'Open' } } }
+    [pscustomobject]@{ Host = 'WS-1'; Name = 'WS-1'; IP = '10.0.0.1'; Resolved = $true; Problem = ''; From = 'DP02'; FromIP = '10.10.2.30'; Ports = @{ '445' = @{ Status = 'Closed'; Detail = 'No answer' }; '135' = @{ Status = 'Open' } } }
 )
 $tt2 = New-PortTicketText $two $p445
 Check 'several servers: ticket names both sources' ($tt2 -match 'from the SCCM servers' -and $tt2 -match 'CM01\s+10\.10\.1\.20' -and $tt2 -match 'DP02\s+10\.10\.2\.30') $tt2
