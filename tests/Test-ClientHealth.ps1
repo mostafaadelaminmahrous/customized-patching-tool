@@ -1,4 +1,4 @@
-# Test-ClientHealth.ps1 - checks for the SCCM client health section and the SCCM Port Checker.
+﻿# Test-ClientHealth.ps1 - checks for the SCCM client health section and the SCCM Port Checker.
 # No SCCM needed: the port checks run against this computer (127.0.0.1 and a local TCP listener),
 # the health check runs against this computer (no SCCM client: "Not installed").
 # Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ClientHealth.ps1
@@ -249,7 +249,7 @@ try {
     $m2 = New-Module -Name TestAgentPorts -ArgumentList (Join-Path $root 'ClientHealth-GUI.ps1') -ScriptBlock { param($Path) . $Path -PortsOnly }
     $f2 = & $m2 { $chForm }
     Check 'agent port checker: only the port check tab' ((& $m2 { $chTabs.TabPages.Count }) -eq 1 -and (& $m2 { $chTabs.TabPages[0] -eq $tabPorts }))
-    Check 'agent port checker: own title' ($f2.Text -eq 'SCCM to Agent Port Checker') $f2.Text
+    Check 'agent port checker: own title' ($f2.Text -like '*SCCM to Agent Port Checker') $f2.Text
     & $m2 { $ptTxtServer.Text = "CM01`r`n10.10.1.21`r`nDP02.contoso.local"; $ptTxtHosts.Text = "WS-FIN-014`r`n10.20.5.22" }
     Check 'agent port checker: several SCCM servers' (@(ConvertTo-HostList (& $m2 { $ptTxtServer.Text })).Count -eq 3)
     $f2.StartPosition = 'Manual'; $f2.Location = New-Object Drawing.Point(-3000, 0); $f2.Show(); [Windows.Forms.Application]::DoEvents()

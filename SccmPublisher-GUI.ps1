@@ -120,7 +120,8 @@ if ($HostPage) {
 # Owner window for dialogs (the main window when this screen is a tab of it).
 function Get-OwnerForm { if ($HostPage) { $HostPage.FindForm() } else { $form } }
 function Add-Control($parent, $type, $props) {
-    $c = New-Object "Windows.Forms.$type" -Property $props
+    try { $c = New-Object "Windows.Forms.$type" -Property $props }
+    catch { throw "Add-Control $type ($(($props.Keys | Sort-Object) -join ', ')): $($_.Exception.Message)" }
     $parent.Controls.Add($c); $c
 }
 $LR = [Windows.Forms.AnchorStyles]'Top, Left, Right'
@@ -905,7 +906,7 @@ $lblConn.Add_TextChanged({ $lblConnDlg.Text = $lblConn.Text; $lblConnDlg.ForeCol
 # ---- top bar
 Add-Control $form Label @{ Text = 'Profile:'; Location = '12,14'; AutoSize = $true; Font = $fontB } | Out-Null
 $cmbProfileTop = Add-Control $form ComboBox @{ Location = '70,10'; Width = 260; DropDownStyle = 'DropDownList' }
-$lblChip = Add-Control $form Label @{ Location = '342,9'; Size = '470,26'; TextAlign = 'MiddleLeft'; Font = $fontB; AutoEllipsis = $true; Padding = '10,0,10,0' }
+$lblChip = Add-Control $form Label @{ Location = '342,9'; Size = '470,26'; TextAlign = 'MiddleLeft'; Font = $fontB; AutoEllipsis = $true; Padding = (New-Object Windows.Forms.Padding(10, 0, 10, 0)) }
 $btnConn = New-FlatButton $form 'Connection...' '840,7' '104,30' $R
 $btnTools = New-FlatButton $form 'Tools  ▾' '950,7' '102,30' $R
 $tipDl.SetToolTip($btnConn, 'SCCM server, site code, distribution point group, source share, account, downloads and log folders, server profiles; and Test connection.')
@@ -1234,7 +1235,7 @@ function Show-PreFlight {
     $script:PreFlightNote = "Pre-flight $(Get-Date -Format 'HH:mm'): $(@($res).Count - $bad - $warn) OK, $warn warning(s), $bad problem(s)."
     Update-Plan
     $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'Pre-flight check'; ClientSize = New-Object Drawing.Size(760, 420); StartPosition = 'CenterParent'; Font = $form.Font; MinimizeBox = $false; ShowInTaskbar = $false }
-    $hd = New-Object Windows.Forms.Label -Property @{ Dock = 'Top'; Height = 34; Padding = '10,8,0,0'; Font = $fontB; Text = $(if ($bad) { "$bad problem(s) to fix before you run." } elseif ($warn) { "Ready, with $warn warning(s)." } else { 'All checks passed: ready to run.' }) }
+    $hd = New-Object Windows.Forms.Label -Property @{ Dock = 'Top'; Height = 34; Padding = (New-Object Windows.Forms.Padding(10, 8, 0, 0)); Font = $fontB; Text = $(if ($bad) { "$bad problem(s) to fix before you run." } elseif ($warn) { "Ready, with $warn warning(s)." } else { 'All checks passed: ready to run.' }) }
     $hd.ForeColor = if ($bad) { [Drawing.Color]::FromArgb(196, 43, 28) } elseif ($warn) { [Drawing.Color]::FromArgb(154, 103, 0) } else { [Drawing.Color]::FromArgb(15, 123, 63) }
     $lv = New-Object Windows.Forms.ListView -Property @{ Dock = 'Fill'; View = 'Details'; FullRowSelect = $true; HeaderStyle = 'Nonclickable' }
     [void]$lv.Columns.Add('', 70); [void]$lv.Columns.Add('Check', 180); [void]$lv.Columns.Add('Detail', 480)
