@@ -514,7 +514,7 @@ if ($PortsOnly -and -not $HostPage) {
     function Save-ApShot([string]$Path) {
         $chWin.UpdateLayout(); [void]$chWin.Dispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
         $c = $chWin.Content; $sc = [Windows.Media.VisualTreeHelper]::GetDpi($c).DpiScaleX
-        $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]($c.ActualWidth * $sc), [int]($c.ActualHeight * $sc), 96 * $sc, 96 * $sc, [Windows.Media.PixelFormats]::Pbgra32)
+        $rtb = [Windows.Media.Imaging.RenderTargetBitmap]::new([int]($c.ActualWidth * $sc), [int]($c.ActualHeight * $sc), [double](96 * $sc), [double](96 * $sc), [Windows.Media.PixelFormats]::Pbgra32)
         $rtb.Render($c)
         $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
         $fs = [IO.File]::Create($Path); try { $enc.Save($fs) } finally { $fs.Close() }
