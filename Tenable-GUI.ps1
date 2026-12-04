@@ -175,7 +175,7 @@ function Show-VulnerabilitiesDialog {
     $T.Lv.ShowItemToolTips = $true
     $T.Action = & $mk $pA Label @{ Text = 'Select a vulnerability to see its fix.'; Location = '10,300'; Size = '1124,18'; Font = $bold; AutoEllipsis = $true }
     $T.Sources = & $mk $pA TextBox @{ Location = '10,320'; Size = '1124,58'; Multiline = $true; ReadOnly = $true; ScrollBars = 'Vertical'; BackColor = [Drawing.SystemColors]::Window }
-    & $mk $pA Label @{ Text = 'Detection script (exit 1 = affected, exit 0 = not affected):'; Location = '10,382'; AutoSize = $true } | Out-Null
+    & $mk $pA Label @{ Text = 'Detection script (exit 1 = affected, exit 0 = not affected):'; Location = '10,380'; AutoSize = $true } | Out-Null
     $T.Detect = & $mk $pA TextBox @{ Location = '10,400'; Size = '556,148'; Multiline = $true; ScrollBars = 'Both'; WordWrap = $false; Font = $script:VulnMono; AcceptsTab = $true }
     # Fix and rollback scripts on two tabs: the rollback puts back what the fix changed (saved by the fix on each server).
     $T.FixTabs = & $mk $pA TabControl @{ Location = '578,378'; Size = '556,170' }

@@ -154,7 +154,7 @@ function Show-CollectionMembersDialog([string]$Collection = '') {
     $M.CopyNF = & $add Button @{ Text = 'Copy not found'; Location = '694,604'; Size = '100,32'; Enabled = $false }
     $M.Close = & $add Button @{ Text = 'Close'; Location = '800,604'; Size = '72,32'; DialogResult = 'Cancel' }
     $dlg.CancelButton = $M.Close
-    $M.Status = & $add Label @{ Text = ''; Location = '12,630'; Size = '860,18'; ForeColor = 'Gray' }
+    $M.Status = & $add Label @{ Text = ''; Location = '12,642'; Size = '860,18'; ForeColor = 'Gray' }   # below the buttons, not over them
 
     $M.Text.Add_TextChanged({
         $l = ConvertTo-DeviceNameList $script:MemDlg.Text.Text

@@ -45,6 +45,7 @@ function Grab($ctl, [string]$name, [switch]$Reference) {
     $p = Join-Path $out "layout-$Tag-$name.png"
     try { Save-LayoutShot $ctl $p; $script:Shots.Add($p); Say "screenshot $p" } catch { Say "screenshot $name failed: $($_.Exception.Message)" }
     if ($Reference) { return }
+    $ctl.PerformLayout(); [Windows.Forms.Application]::DoEvents()
     $iss = @(Get-LayoutIssues $ctl $name)
     if ($iss.Count) { $script:fail += $iss.Count; foreach ($i in $iss) { Say "  $i" } } else { Say "  OK    $($name): nothing cut or overlapping" }
 }
