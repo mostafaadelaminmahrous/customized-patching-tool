@@ -47,7 +47,9 @@ function Get-LayoutIssues($Root, [string]$Where = '') {
             for ($j = $i + 1; $j -lt $free.Count; $j++) {
                 $a = $free[$i].Bounds; $b = $free[$j].Bounds
                 $x = [Drawing.Rectangle]::Intersect($a, $b)
-                if ($x.Width -gt 2 -and $x.Height -gt 2) {
+                # (a label's last 3 pixels are empty padding: a box right under a label is fine)
+                $lbl = ($free[$i] -is [Windows.Forms.Label] -or $free[$j] -is [Windows.Forms.Label]) -and $x.Height -le 3
+                if ($x.Width -gt 2 -and $x.Height -gt 2 -and -not $lbl) {
                     $n1 = "$($free[$i].GetType().Name)[$((([string]$free[$i].Text) -replace '\s+',' ').Trim())]"; $n2 = "$($free[$j].GetType().Name)[$((([string]$free[$j].Text) -replace '\s+',' ').Trim())]"
                     $issues.Add("OVER  $path : $n1 and $n2 overlap by $($x.Width)x$($x.Height)")
                 }

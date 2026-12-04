@@ -55,8 +55,10 @@ jobs:
           $dm = New-Object T.S+DEVMODE; $dm.dmSize = [Runtime.InteropServices.Marshal]::SizeOf($dm)
           [void][T.S]::EnumDisplaySettings($null, -1, [ref]$dm)
           if ($dm.dmPelsWidth -lt 1920) { $dm.dmPelsWidth = 1920; $dm.dmPelsHeight = 1080; $dm.dmFields = 0x180000; Write-Host ("ChangeDisplaySettings 1920x1080: " + [T.S]::ChangeDisplaySettings([ref]$dm, 0)) }
-          git fetch -q --depth=1 origin 623c34e; New-Item -ItemType Directory -Force "$env:TEMP\old" | Out-Null
-          foreach ($f in 'Branding.ps1','PatchingTool-GUI.ps1','MainDialogs-GUI.ps1','SccmExtras-GUI.ps1','Tenable-GUI.ps1','Scripts-GUI.ps1') { git show "623c34e:$f" | Set-Content -Encoding UTF8 "$env:TEMP\old\$f" }
+          # the files as they were before the layout fixes, for before/after screenshots
+          git fetch -q --depth=1 origin claude/project-thread-055zzs; New-Item -ItemType Directory -Force "$env:TEMP\old" | Out-Null
+          foreach ($f in 'Branding.ps1','PatchingTool-GUI.ps1','MainDialogs-GUI.ps1','SccmExtras-GUI.ps1','Tenable-GUI.ps1','Scripts-GUI.ps1') { cmd /c "git show FETCH_HEAD:$f > ""$env:TEMP\old\$f""" }
+          Get-ChildItem "$env:TEMP\old" | ForEach-Object { Write-Host "old file $($_.Name) $($_.Length) bytes" }
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag before100 -UseDir "$env:TEMP\old"
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 100
           $r100 = $LASTEXITCODE
