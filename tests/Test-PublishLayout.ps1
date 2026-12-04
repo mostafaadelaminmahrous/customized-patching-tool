@@ -1,0 +1,122 @@
+﻿# Test-PublishLayout.ps1 - the redesigned "Publish to SCCM" screen (no SCCM needed).
+# Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1
+# Writes tests\results\publish-results.txt and screenshots tests\results\publish-*.png.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$out = Join-Path $PSScriptRoot 'results'
+New-Item -ItemType Directory -Force -Path $out | Out-Null
+$log = New-Object System.Collections.Generic.List[string]
+$fail = 0
+function Say([string]$t) { $log.Add($t); Write-Host $t }
+function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
+    if ($Ok) { Say "PASS  $Name" } else { $script:fail++; Say "FAIL  $Name  $Detail" }
+}
+Say "PowerShell $($PSVersionTable.PSVersion) on $([Environment]::OSVersion.VersionString)"
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+[System.Windows.Forms.Application]::EnableVisualStyles()
+function Save-Shot($ctl, [string]$name) {
+    $bmp = New-Object Drawing.Bitmap($ctl.Width, $ctl.Height)
+    $ctl.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $ctl.Width, $ctl.Height)))
+    $p = Join-Path $out $name; $bmp.Save($p, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+    Say "screenshot $p"
+}
+# Visible children of a container that overlap each other.
+function Get-Overlaps($parent) {
+    $c = @($parent.Controls | Where-Object Visible)
+    for ($i = 0; $i -lt $c.Count; $i++) { for ($j = $i + 1; $j -lt $c.Count; $j++) { if ($c[$i].Bounds.IntersectsWith($c[$j].Bounds)) { "$($c[$i].GetType().Name) '$($c[$i].Text)' / $($c[$j].GetType().Name) '$($c[$j].Text)'" } } }
+}
+# Buttons whose text does not fit.
+function Get-Clipped($parent) {
+    foreach ($c in @($parent.Controls | Where-Object Visible)) {
+        if (($c -is [Windows.Forms.ButtonBase]) -and $c.Text -and -not $c.AutoSize) {
+            $w = [Windows.Forms.TextRenderer]::MeasureText($c.Text, $c.Font).Width
+            if ($w -gt $c.Width - 6) { "'$($c.Text)' needs $w px, has $($c.Width)" }
+        }
+        if ($c.Controls.Count -and $c -isnot [Windows.Forms.DataGridView]) { Get-Clipped $c }
+    }
+}
+$host1 = New-Object Windows.Forms.Form -Property @{ Size = New-Object Drawing.Size(1100, 920); StartPosition = 'Manual'; Location = New-Object Drawing.Point(-3000, 0); ShowInTaskbar = $false }
+$tabs = New-Object Windows.Forms.TabControl -Property @{ Dock = 'Fill' }
+$page = New-Object Windows.Forms.TabPage -Property @{ Text = 'SCCM' }
+$tabs.TabPages.Add($page); $host1.Controls.Add($tabs)
+try {
+    . (Join-Path $root 'SccmPublisher-GUI.ps1') -HostPage $page
+    $host1.Show(); [Windows.Forms.Application]::DoEvents()
+    Check 'screen builds' ($null -ne $btnRun -and $grid.Rows.Count -ge 13) "$($grid.Rows.Count) rows"
+    $ov = @(Get-Overlaps $form)
+    Check 'main screen: no visible controls overlap' (-not $ov.Count) ($ov -join ' | ')
+    $cl = @(Get-Clipped $form)
+    Check 'main screen: every button text fits' (-not $cl.Count) ($cl -join ' | ')
+    Check 'old button rows are hidden, still on the screen' (-not $btnPublish.Visible -and -not $btnVerScan.Visible -and $btnVerScan.Parent -eq $form)
+    Check 'connection box moved to its window' (-not $grpConn.Visible -and $txtServer.Parent -eq $pnlConn -and $txtDl.Parent -eq $pnlConn)
+    Check 'Tools menu: 6 tools + sync + log' (@($script:ToolItems).Count -eq 8) "$(@($script:ToolItems).Count)"
+    Check 'options 1, 2, 3 keep their numbers' ((@($script:OptButtons | ForEach-Object Text) -join '|') -eq '1 · Create packages only|2 · Create + deploy to collection|3 · Deploy existing package')
+
+    # Status column from Downloaded vs In SCCM.
+    $r = @($grid.Rows)
+    $grid.Rows | ForEach-Object { $_.Cells['Publish'].Value = $false }
+    $r[0].Cells['AppName'].Value = 'TestApp'; $r[0].Cells['Downloaded'].Value = '7.13'; $r[0].Cells['InSccm'].Value = 'TestApp 7.12'
+    $r[1].Cells['AppName'].Value = 'TestApp2'; $r[1].Cells['Downloaded'].Value = '21.0.9'; $r[1].Cells['InSccm'].Value = 'TestApp2 21.0.9'
+    $r[2].Cells['Downloaded'].Value = '8.8.8'; $r[2].Cells['InSccm'].Value = '(none)'
+    $r[3].Cells['Downloaded'].Value = '-'
+    Check 'status: update available' ($r[0].Cells['Status'].Value -eq 'Update available') "$($r[0].Cells['Status'].Value)"
+    Check 'status: up to date' ($r[1].Cells['Status'].Value -eq 'Up to date') "$($r[1].Cells['Status'].Value)"
+    Check 'status: new in SCCM' ($r[2].Cells['Status'].Value -eq 'New in SCCM')
+    Check 'status: not downloaded' ($r[3].Cells['Status'].Value -eq 'Not downloaded')
+    $r[0].Cells['Publish'].Value = $true; $r[2].Cells['Publish'].Value = $true
+    Check 'Run text follows the ticks (option 1)' ($btnRun.Text -match 'Run 1 .* 2 package') $btnRun.Text
+    $script:OptButtons[1].Checked = $true; [Windows.Forms.Application]::DoEvents()
+    Check 'Run text follows the option (2)' ($btnRun.Text -match 'Run 2') $btnRun.Text
+    Check 'plan lists the collections for option 2' ($lblPlan.Text -match 'Deploys to') $lblPlan.Text
+    @($script:FilterButtons | Where-Object Tag -eq 'Update')[0].Checked = $true; [Windows.Forms.Application]::DoEvents()
+    Check 'filter: update available shows 2 rows' (@($grid.Rows | Where-Object Visible).Count -eq 2) "$(@($grid.Rows | Where-Object Visible).Count)"
+    @($script:FilterButtons | Where-Object Tag -eq 'All')[0].Checked = $true
+    $txtFind.Text = 'TestApp2'; [Windows.Forms.Application]::DoEvents()
+    Check 'find box filters' (@($grid.Rows | Where-Object Visible).Count -eq 1)
+    $txtFind.Text = ''; [Windows.Forms.Application]::DoEvents()
+    Check 'all rows back' (@($grid.Rows | Where-Object Visible).Count -eq $grid.Rows.Count)
+    $btnPublish.Enabled = $false; Check 'Run follows the busy state' (-not $btnRun.Enabled); $btnPublish.Enabled = $true
+    Save-Shot $host1 'publish-main.png'
+
+    # Row details window.
+    $script:RowDialogProbe = { param($dlg, $boxes) $boxes['AppName'].Text = 'Renamed App'; $boxes['Supersede'].Checked = $false; 'OK' }
+    Show-RowDetails $r[4]
+    Check 'row details: values written back' ($r[4].Cells['AppName'].Value -eq 'Renamed App' -and $r[4].Cells['Supersede'].Value -eq $false)
+    $script:RowDialogProbe = $null
+
+    # Connection window.
+    $script:ConnDialogProbe = {
+        param($dlg)
+        $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object Drawing.Point(-3000, 0); $dlg.Show(); [Windows.Forms.Application]::DoEvents()
+        $o = @(Get-Overlaps $pnlConn); Check 'connection window: no overlaps' (-not $o.Count) ($o -join ' | ')
+        $c2 = @(Get-Clipped $pnlConn); Check 'connection window: button texts fit' (-not $c2.Count) ($c2 -join ' | ')
+        $outside = @($pnlConn.Controls | Where-Object { $_.Right -gt $dlg.ClientSize.Width -or $_.Bottom -gt $dlg.ClientSize.Height } | ForEach-Object Text)
+        Check 'connection window: everything inside' (-not $outside.Count) ($outside -join ', ')
+        Save-Shot $dlg 'publish-connection.png'
+        $dlg.Close()
+    }
+    Show-ConnectionDialog
+    Check 'connection controls stay alive after the window closes' ($txtServer.Parent -eq $pnlConn -and -not $txtServer.IsDisposed)
+    $script:ConnDialogProbe = $null
+
+    # Pre-flight (nothing set up: server missing, share missing).
+    $script:PreFlightProbe = {
+        param($dlg, $res)
+        $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object Drawing.Point(-3000, 0); $dlg.Show(); [Windows.Forms.Application]::DoEvents()
+        Check 'pre-flight: server missing is a problem' (@($res | Where-Object { $_.Check -eq 'SCCM server and site' -and $_.Level -eq 'Bad' }).Count -eq 1)
+        Check 'pre-flight: not connected is a warning' (@($res | Where-Object { $_.Check -eq 'Connection' -and $_.Level -eq 'Warn' }).Count -eq 1)
+        Check 'pre-flight: a line per ticked app' (@($res | Where-Object { $_.Check -eq [string]$r[0].Cells['Product'].Value }).Count -eq 1) (($res | ForEach-Object Check) -join ', ')
+        Save-Shot $dlg 'publish-preflight.png'
+        $dlg.Close()
+    }
+    Show-PreFlight
+    Check 'pre-flight summary on the screen' ($lblPlan.Text -match 'Pre-flight')
+    Save-Shot $host1 'publish-after-preflight.png'
+} catch {
+    $script:fail++; Say "FAIL  GUI: $($_.Exception.Message) at $($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber)"
+} finally { try { $host1.Close() } catch { } }
+
+Say ''
+Say $(if ($fail) { "RESULT: $fail check(s) failed" } else { 'RESULT: all checks passed' })
+$log | Set-Content -LiteralPath (Join-Path $out 'publish-results.txt') -Encoding UTF8
+exit [int]($fail -gt 0)

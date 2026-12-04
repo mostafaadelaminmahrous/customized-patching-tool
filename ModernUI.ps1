@@ -935,7 +935,7 @@ function Invoke-ConsoleRequest($Req) {
         Show-Page 'NavPublish'
         $what = @{ Scan = 'Version scan'; Members = 'Collection members' }[$kind]
         Show-Toast 'Connecting to SCCM' "$what opens when the SCCM lists are loaded." 'info'
-        & $script:SccmModule { param($r) $script:PendingConsole = $r; $btnTest.PerformClick() } $Req
+        & $script:SccmModule { param($r) $script:PendingConsole = $r; Invoke-ButtonClick $btnTest } $Req
     }
 }
 $script:ConsoleTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromSeconds(1) }

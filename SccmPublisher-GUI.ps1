@@ -820,8 +820,457 @@ if (-not $HostPage) { $form.Add_FormClosing({
     try { Save-Cfg } catch { }
 }) }
 
+# ---------------------------------------------------------------- layout (2026-12 redesign)
+# Everything above builds the controls and their logic; this part only arranges them:
+#   top bar  : server profile, connection status, Connection... and Tools menu
+#   left     : the packages (find box, quick filters, status column; rarely used columns on demand)
+#   right    : Schedule, Behaviour and "Ready to run" (summary + pre-flight check)
+#   bottom   : what should happen (1 / 2 / 3), Run, then progress and log.
+# The connection settings and the two folders open in their own window (Connection...);
+# the extra SCCM tools are in the Tools menu. Hidden buttons keep working through Invoke-ButtonClick.
+$script:Accent = [Drawing.Color]::FromArgb(31, 78, 121)
+$fontB = New-Object Drawing.Font('Segoe UI', 9, [Drawing.FontStyle]::Bold)
+$fontH = New-Object Drawing.Font('Segoe UI Semibold', 10)
+$TBLR = [Windows.Forms.AnchorStyles]'Top, Bottom, Left, Right'; $TBR = [Windows.Forms.AnchorStyles]'Top, Bottom, Right'
+$BLx = [Windows.Forms.AnchorStyles]'Bottom, Left'; $BRx = [Windows.Forms.AnchorStyles]'Bottom, Right'; $BLRx = [Windows.Forms.AnchorStyles]'Bottom, Left, Right'
+# A click on a button that is hidden (PerformClick needs it visible); does nothing if it is disabled.
+function Invoke-ButtonClick([Windows.Forms.Button]$b) {
+    if (-not $b -or -not $b.Enabled) { return }
+    $b.GetType().GetMethod('OnClick', [Reflection.BindingFlags]'Instance, NonPublic').Invoke($b, @([EventArgs]::Empty)) | Out-Null
+}
+function New-FlatButton($parent, [string]$text, $loc, $size, $anchor = $null) {
+    $b = Add-Control $parent Button @{ Text = $text; Location = $loc; Size = $size; FlatStyle = 'Flat'; BackColor = [Drawing.Color]::White; UseVisualStyleBackColor = $false }
+    $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(206, 212, 220)
+    if ($anchor) { $b.Anchor = $anchor }
+    $b
+}
+function New-Card($parent, [string]$title, $loc, $size, $anchor) {
+    $g = Add-Control $parent GroupBox @{ Text = $title; Location = $loc; Size = $size; Anchor = $anchor; Font = $fontH; ForeColor = $script:Accent }
+    $g
+}
+function Add-CardControl($card, $c, $loc) { $card.Controls.Add($c); $c.Location = $loc; $c.Font = $form.Font; if ($c -isnot [Windows.Forms.Button]) { $c.ForeColor = [Drawing.Color]::Black }; $c }
+
+# The old placement: labels that are not kept in a variable are found by their text.
+$oldLabels = @{}
+foreach ($c in @($form.Controls)) { if ($c -is [Windows.Forms.Label] -and $c.Text) { $oldLabels[$c.Text] = $c } }
+foreach ($c in @($grpConn.Controls)) { if ($c -is [Windows.Forms.Label] -and $c.Text) { $oldLabels[$c.Text] = $c } }
+foreach ($t in @($oldLabels.Keys)) { if ($t -like 'Packages (tick Publish)*' -or $t -in 'Available from:', 'Deadline (Required):', 'User notifications:', 'Console folder for new apps:') { $oldLabels[$t].Visible = $false } }
+foreach ($c in @($btnPublish, $btnPublishDeploy, $btnDeploy, $btnLog, $btnSync, $lblOptions, $lblExtra) + @($script:ExtraButtons)) { $c.Visible = $false }
+
+# ---- connection window: the connection box, laid out top to bottom, plus the two folders
+$pnlConn = New-Object Windows.Forms.Panel -Property @{ Size = '640,500'; Font = $form.Font }
+$place = {
+    param($c, [int]$x, [int]$y, [int]$w = 0)
+    $c.Parent.Controls.Remove($c); $pnlConn.Controls.Add($c); $c.Location = New-Object Drawing.Point($x, $y); $c.Anchor = [Windows.Forms.AnchorStyles]'Top, Left'
+    if ($w) { $c.Width = $w }
+}
+$lc = { param([string]$text, [int]$y) $l = $oldLabels[$text]; if ($l) { & $place $l 12 ($y + 4) } else { $l = Add-Control $pnlConn Label @{ Text = $text; Location = "12,$($y + 4)"; AutoSize = $true } }; $l }
+& $lc 'Server profile:' 12 | Out-Null
+& $place $cmbProfile 170 12 300
+$x = 170; foreach ($b in $btnPNew, $btnPSave, $btnPRen, $btnPDel, $btnPExp, $btnPImp) { & $place $b $x 42; $x += $b.Width + 4 }
+& $place $lblProfile 170 74
+& $lc 'SCCM server (with console):' 102 | Out-Null; & $place $txtServer 170 102 260
+& $lc 'Site code:' 102 | Out-Null; $oldLabels['Site code:'].Left = 444; & $place $txtSite 510 102 70
+& $lc 'Distribution point group:' 134 | Out-Null; & $place $cmbDP 170 134 410
+& $lc 'Source share (UNC):' 166 | Out-Null; & $place $txtShare 170 166 326; & $place $btnShare 502 165 78
+$hint = $oldLabels['(each version goes to <share>\<product>\<version>)']; if ($hint) { & $place $hint 170 192 }
+foreach ($t in @($oldLabels.Keys)) { if ($t -eq 'Downloads folder:') { & $lc $t 220 | Out-Null } elseif ($t -eq 'Log folder:') { & $lc $t 252 | Out-Null } }
+& $place $txtDl 170 220 326; & $place $btnDl 502 219 78
+& $place $txtLogDir 170 252 326; & $place $btnLogDir 502 251 78
+& $lc 'Run as:' 290 | Out-Null
+& $place $rbCurrent 170 290; & $place $rbSaved 170 318; & $place $lblCred 290 320 200; & $place $btnCred 494 315 110
+& $lc 'How to reach SCCM:' 356 | Out-Null; & $place $cmbMode 170 356 410
+$lblConnDlg = Add-Control $pnlConn Label @{ Location = '12,398'; Size = '616,40'; ForeColor = 'Gray' }
+& $place $btnTest 170 444 270; $btnTest.Text = 'Test connection and load SCCM lists'; $btnTest.Height = 32
+$btnConnClose = Add-Control $pnlConn Button @{ Text = 'Close'; Location = '450,444'; Size = '130,32' }
+$btnConnClose.Add_Click({ $f = $this.FindForm(); if ($f) { $f.Close() } })
+$grpConn.Visible = $false
+function Show-ConnectionDialog {
+    $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'SCCM connection'; ClientSize = New-Object Drawing.Size(600, 490); StartPosition = 'CenterParent'; Font = $form.Font
+        FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false }
+    $dlg.Controls.Add($pnlConn); $pnlConn.Location = '0,0'
+    $lblConnDlg.Text = $lblConn.Text; $lblConnDlg.ForeColor = $lblConn.ForeColor
+    $dlg.CancelButton = $btnConnClose
+    try {
+        if ($script:ConnDialogProbe) { & $script:ConnDialogProbe $dlg } else { [void]$dlg.ShowDialog((Get-OwnerForm)) }
+    } finally {
+        $dlg.Controls.Remove($pnlConn); $dlg.Dispose()
+        try { $grid.EndEdit() | Out-Null; Save-Cfg } catch { }
+        Update-ConnChip
+    }
+}
+# The connection status shows in the window too (it changes while a test runs).
+$lblConn.Add_TextChanged({ $lblConnDlg.Text = $lblConn.Text; $lblConnDlg.ForeColor = $lblConn.ForeColor; Update-ConnChip })
+
+# ---- top bar
+Add-Control $form Label @{ Text = 'Profile:'; Location = '12,14'; AutoSize = $true; Font = $fontB } | Out-Null
+$cmbProfileTop = Add-Control $form ComboBox @{ Location = '70,10'; Width = 260; DropDownStyle = 'DropDownList' }
+$lblChip = Add-Control $form Label @{ Location = '342,9'; Size = '470,26'; TextAlign = 'MiddleLeft'; Font = $fontB; AutoEllipsis = $true; Padding = '10,0,10,0' }
+$btnConn = New-FlatButton $form 'Connection...' '840,7' '104,30' $R
+$btnTools = New-FlatButton $form 'Tools  ▾' '950,7' '102,30' $R
+$tipDl.SetToolTip($btnConn, 'SCCM server, site code, distribution point group, source share, account, downloads and log folders, server profiles; and Test connection.')
+function Update-ConnChip {
+    $t = $lblConn.Text
+    if (-not $txtServer.Text.Trim()) { $t = 'Not set up yet: click Connection...' ; $c = 'Amber' }
+    elseif ($t -like 'Connected*') { $c = 'Ok' } elseif ($t -like 'Connection failed*') { $c = 'Bad' } else { $c = 'Grey' }
+    $lblChip.Text = $(if ($c -eq 'Grey') { "$($txtServer.Text.Trim())  ·  not connected (Connection... > Test)" } elseif ($c -eq 'Ok') { "$($txtServer.Text.Trim()) ($($txtSite.Text.Trim()))  ·  $t" } else { $t })
+    switch ($c) {
+        'Ok' { $lblChip.BackColor = [Drawing.Color]::FromArgb(227, 244, 234); $lblChip.ForeColor = [Drawing.Color]::FromArgb(15, 123, 63) }
+        'Bad' { $lblChip.BackColor = [Drawing.Color]::FromArgb(253, 231, 229); $lblChip.ForeColor = [Drawing.Color]::FromArgb(196, 43, 28) }
+        'Amber' { $lblChip.BackColor = [Drawing.Color]::FromArgb(255, 244, 214); $lblChip.ForeColor = [Drawing.Color]::FromArgb(154, 103, 0) }
+        default { $lblChip.BackColor = [Drawing.Color]::FromArgb(237, 240, 243); $lblChip.ForeColor = [Drawing.Color]::FromArgb(95, 107, 122) }
+    }
+}
+# The profile list on top mirrors the one in the connection window.
+$script:OrigUpdateProfileList = ${function:Update-ProfileList}
+function Update-ProfileList {
+    & $script:OrigUpdateProfileList
+    $script:TopSwitching = $true
+    try {
+        $cmbProfileTop.Items.Clear(); foreach ($i in $cmbProfile.Items) { [void]$cmbProfileTop.Items.Add($i) }
+        $cmbProfileTop.SelectedIndex = $cmbProfile.SelectedIndex
+    } finally { $script:TopSwitching = $false }
+    try { Update-ConnChip; Update-Plan } catch { }
+}
+$cmbProfileTop.Add_SelectedIndexChanged({ if (-not $script:TopSwitching -and $cmbProfileTop.SelectedIndex -ge 0 -and $cmbProfileTop.SelectedIndex -ne $cmbProfile.SelectedIndex) { $cmbProfile.SelectedIndex = $cmbProfileTop.SelectedIndex } })
+$btnConn.Add_Click({ Show-ConnectionDialog })
+# Tools menu: the extra SCCM windows and the log.
+$mnuTools = New-Object Windows.Forms.ContextMenuStrip
+$script:ToolItems = @()
+foreach ($t in @(@($btnMembers, 'Collection members...'), @($btnStatus, 'Deployment status...'), @($btnRollouts, 'Pilot rollouts and clean-up...'), @($btnWinUpd, 'Windows updates to SCCM...'), @($btnVerScan, 'Version scan...'), @($btnVuln, 'Vulnerabilities (Tenable)...'), @($null, '-'), @($btnSync, 'Sync with the download tab'), @($btnLog, 'Open log'))) {
+    if ($t[1] -eq '-') { [void]$mnuTools.Items.Add((New-Object Windows.Forms.ToolStripSeparator)); continue }
+    if (-not $t[0]) { continue }
+    $it = New-Object Windows.Forms.ToolStripMenuItem($t[1]); $it.Tag = $t[0]
+    $it.ToolTipText = $tipDl.GetToolTip($t[0])
+    $it.Add_Click({ Invoke-ButtonClick $this.Tag })
+    [void]$mnuTools.Items.Add($it); $script:ToolItems += $it
+}
+$mnuTools.Add_Opening({ foreach ($it in $script:ToolItems) { $it.Enabled = $it.Tag.Enabled } })
+$btnTools.Add_Click({ $mnuTools.Show($btnTools, (New-Object Drawing.Point(0, $btnTools.Height))) })
+
+# ---- packages: toolbar
+Add-Control $form Label @{ Text = 'Find:'; Location = '12,52'; AutoSize = $true } | Out-Null
+$txtFind = Add-Control $form TextBox @{ Location = '48,48'; Width = 150 }
+$script:FilterButtons = @()
+$x = 208
+foreach ($f in @(@('All', 'All'), @('Update', 'Update available'), @('NotDl', 'Not downloaded'), @('Ticked', 'Ticked'))) {
+    $rb = Add-Control $form RadioButton @{ Text = $f[1]; Tag = $f[0]; Appearance = 'Button'; FlatStyle = 'Flat'; Location = "$x,47"; AutoSize = $false; TextAlign = 'MiddleCenter'; Height = 26; Checked = ($f[0] -eq 'All') }
+    $rb.Width = [Windows.Forms.TextRenderer]::MeasureText($f[1], $form.Font).Width + 22
+    $rb.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(206, 212, 220); $rb.FlatAppearance.CheckedBackColor = [Drawing.Color]::FromArgb(230, 238, 247)
+    $rb.Add_CheckedChanged({ if ($this.Checked) { Set-RowFilter } })
+    $x += $rb.Width - 1; $script:FilterButtons += $rb
+}
+$btnSync2 = New-FlatButton $form '⟳ Sync with downloads' '600,46' '140,28'
+$tipDl.SetToolTip($btnSync2, $tipDl.GetToolTip($btnSync))
+$btnSync2.Add_Click({ Invoke-ButtonClick $btnSync; Update-AllStatus; Set-RowFilter })
+$btnCols = New-FlatButton $form 'Columns  ▾' '716,46' '80,28'
+$btnSync2.Left = $btnCols.Left - $btnSync2.Width - 6
+
+# ---- packages: grid
+$grid.Location = '12,80'; $grid.Size = '784,604'; $grid.Anchor = $TBLR
+$grid.BackgroundColor = [Drawing.Color]::White; $grid.BorderStyle = 'FixedSingle'
+$grid.RowTemplate.Height = 26; foreach ($r in $grid.Rows) { $r.Height = 26 }
+$grid.ColumnHeadersDefaultCellStyle.Font = $fontB
+$grid.EnableHeadersVisualStyles = $false
+$grid.ColumnHeadersDefaultCellStyle.BackColor = [Drawing.Color]::FromArgb(245, 247, 250)
+$grid.ColumnHeadersHeightSizeMode = 'DisableResizing'; $grid.ColumnHeadersHeight = 30
+$grid.DefaultCellStyle.SelectionBackColor = [Drawing.Color]::FromArgb(230, 238, 247); $grid.DefaultCellStyle.SelectionForeColor = [Drawing.Color]::Black
+$grid.Columns['InSccm'].HeaderText = 'In SCCM (newest)'
+$grid.Columns['Collection'].HeaderText = 'Target collection (2)'
+$colStatus = New-Object Windows.Forms.DataGridViewTextBoxColumn -Property @{ Name = 'Status'; HeaderText = 'Status'; FillWeight = 95; ReadOnly = $true }
+$grid.Columns.Insert($grid.Columns['InSccm'].Index + 1, $colStatus)
+$grid.Columns['Publish'].HeaderText = '✓'; $grid.Columns['Publish'].FillWeight = 22
+$grid.Columns['Publish'].ToolTipText = 'Tick the apps to publish. Click this header to tick or untick all shown.'
+foreach ($n in 'AppName', 'SourceApp', 'Supersede', 'Folder') { $grid.Columns[$n].Visible = $false }
+$mnuCols = New-Object Windows.Forms.ContextMenuStrip
+foreach ($n in 'Downloaded', 'InSccm', 'Status', 'AppName', 'Mode', 'SourceApp', 'Supersede', 'Collection', 'Purpose', 'Folder', 'Result') {
+    $it = New-Object Windows.Forms.ToolStripMenuItem($grid.Columns[$n].HeaderText); $it.Tag = $n; $it.CheckOnClick = $true; $it.Checked = $grid.Columns[$n].Visible
+    $it.Add_CheckedChanged({ $grid.Columns[$this.Tag].Visible = $this.Checked })
+    [void]$mnuCols.Items.Add($it)
+}
+$btnCols.Add_Click({ $mnuCols.Show($btnCols, (New-Object Drawing.Point(0, $btnCols.Height))) })
+$tipDl.SetToolTip($btnCols, 'Show more columns: app name, existing app to copy from, supersede, console folder. Or double-click a row to edit them.')
+
+# Status of a row: compares the downloaded version with the newest one in SCCM.
+function Get-RowStatus($row) {
+    $dl = [string]$row.Cells['Downloaded'].Value; $in = [string]$row.Cells['InSccm'].Value
+    if (-not $dl -or $dl -eq '-') { return @('Not downloaded', 'Grey') }
+    if (-not $in -or $in -eq '(connect to see)') { return @('Downloaded', 'Info') }
+    if ($in -eq '(none)') { return @('New in SCCM', 'Info') }
+    $prefix = "$($row.Cells['AppName'].Value) "
+    $v = if ($in.StartsWith($prefix, 'OrdinalIgnoreCase')) { $in.Substring($prefix.Length) } else { @($in -split '\s+')[-1] }
+    try { if ([version](ConvertTo-DetectVersion $v) -ge [version](ConvertTo-DetectVersion $dl)) { return @('Up to date', 'Ok') } } catch { if ($v -eq $dl) { return @('Up to date', 'Ok') } }
+    @('Update available', 'Warn')
+}
+function Set-RowStatus($row) {
+    $s = Get-RowStatus $row; $c = $row.Cells['Status']
+    $c.Value = $s[0]
+    $st = $c.Style; $st.Font = $fontB
+    switch ($s[1]) {
+        'Ok' { $st.ForeColor = [Drawing.Color]::FromArgb(15, 123, 63); $st.BackColor = [Drawing.Color]::FromArgb(227, 244, 234) }
+        'Warn' { $st.ForeColor = [Drawing.Color]::FromArgb(154, 103, 0); $st.BackColor = [Drawing.Color]::FromArgb(255, 244, 214) }
+        'Info' { $st.ForeColor = $script:Accent; $st.BackColor = [Drawing.Color]::FromArgb(230, 238, 247) }
+        default { $st.ForeColor = [Drawing.Color]::FromArgb(95, 107, 122); $st.BackColor = [Drawing.Color]::FromArgb(237, 240, 243) }
+    }
+    $st.SelectionForeColor = $st.ForeColor; $st.SelectionBackColor = $st.BackColor
+}
+function Update-AllStatus { foreach ($r in $grid.Rows) { Set-RowStatus $r }; Update-Plan }
+$grid.Add_CellValueChanged({
+    param($s, $e)
+    if ($e.RowIndex -lt 0) { return }
+    $n = $grid.Columns[$e.ColumnIndex].Name
+    if ($n -in 'Downloaded', 'InSccm', 'AppName') { Set-RowStatus $grid.Rows[$e.RowIndex] }
+    if ($n -in 'Publish', 'Collection', 'Purpose', 'Downloaded', 'InSccm') { Update-Plan }
+})
+# A tick counts at once (not only when the cell is left).
+$grid.Add_CurrentCellDirtyStateChanged({ if ($grid.IsCurrentCellDirty -and $grid.CurrentCell -is [Windows.Forms.DataGridViewCheckBoxCell]) { $grid.CommitEdit('CurrentCellChange') | Out-Null } })
+$grid.Add_RowsAdded({ param($s, $e) for ($i = $e.RowIndex; $i -lt $e.RowIndex + $e.RowCount; $i++) { $grid.Rows[$i].Height = 26 } })
+$grid.Add_ColumnHeaderMouseClick({
+    param($s, $e)
+    if ($grid.Columns[$e.ColumnIndex].Name -ne 'Publish') { return }
+    $grid.EndEdit() | Out-Null
+    $shown = @($grid.Rows | Where-Object Visible)
+    $on = @($shown | Where-Object { $_.Cells['Publish'].Value -eq $true }).Count -lt $shown.Count
+    foreach ($r in $shown) { $r.Cells['Publish'].Value = $on }
+})
+function Set-RowFilter {
+    $f = @($script:FilterButtons | Where-Object Checked)[0].Tag
+    $q = $txtFind.Text.Trim()
+    $grid.EndEdit() | Out-Null
+    $grid.CurrentCell = $null
+    foreach ($r in $grid.Rows) {
+        $st = [string]$r.Cells['Status'].Value
+        $ok = switch ($f) { 'Update' { $st -in 'Update available', 'New in SCCM' } 'NotDl' { $st -eq 'Not downloaded' } 'Ticked' { $r.Cells['Publish'].Value -eq $true } default { $true } }
+        if ($ok -and $q) { $ok = ([string]$r.Cells['Product'].Value -like "*$q*") -or ([string]$r.Cells['AppName'].Value -like "*$q*") -or ([string]$r.Cells['Collection'].Value -like "*$q*") }
+        $r.Visible = [bool]$ok
+    }
+}
+$txtFind.Add_TextChanged({ Set-RowFilter })
+# Double-click a row: its rarely used settings in a small window.
+$grid.Add_CellDoubleClick({
+    param($s, $e)
+    if ($e.RowIndex -lt 0) { return }
+    if ($grid.Columns[$e.ColumnIndex].Name -eq 'Result' -and $grid.Rows[$e.RowIndex].Cells['Result'].Tag) { return }   # the failure details window opens instead
+    if ($grid.Columns[$e.ColumnIndex].Name -eq 'Publish') { return }
+    Show-RowDetails $grid.Rows[$e.RowIndex]
+})
+function Show-RowDetails($row) {
+    $grid.EndEdit() | Out-Null
+    $dlg = New-Object Windows.Forms.Form -Property @{ Text = "$($row.Cells['Product'].Value): package settings"; ClientSize = New-Object Drawing.Size(560, 330); StartPosition = 'CenterParent'; Font = $form.Font; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false }
+    $add = { param($t, $p) $c = New-Object "Windows.Forms.$t" -Property $p; $dlg.Controls.Add($c); $c }
+    $y = 16; $boxes = @{}
+    foreach ($f in @(@('AppName', 'App name in SCCM (version is added)', 'Text'), @('Mode', 'How to create', 'List'), @('SourceApp', 'Existing app (copy from / supersede)', 'Combo'), @('Supersede', 'Supersede the existing app', 'Check'), @('Collection', 'Target collection (option 2)', 'Combo'), @('Purpose', 'Purpose', 'List'), @('Folder', 'Console folder (empty = default)', 'Text'))) {
+        & $add Label @{ Text = $f[1] + ':'; Location = "14,$($y + 4)"; AutoSize = $true } | Out-Null
+        $col = $grid.Columns[$f[0]]; $v = $row.Cells[$f[0]].Value
+        $b = switch ($f[2]) {
+            'Text' { & $add TextBox @{ Location = "250,$y"; Width = 290; Text = [string]$v } }
+            'Check' { & $add CheckBox @{ Location = "250,$($y + 2)"; AutoSize = $true; Checked = [bool]$v } }
+            default {
+                $cb = & $add ComboBox @{ Location = "250,$y"; Width = 290; DropDownStyle = $(if ($f[2] -eq 'List') { 'DropDownList' } else { 'DropDown' }); MaxDropDownItems = 20 }
+                foreach ($i in $col.Items) { [void]$cb.Items.Add($i) }
+                if ($f[2] -eq 'List') { $cb.SelectedItem = [string]$v } else { $cb.Text = [string]$v; $cb.AutoCompleteMode = 'SuggestAppend'; $cb.AutoCompleteSource = 'ListItems' }
+                $cb
+            }
+        }
+        $boxes[$f[0]] = $b; $y += 34
+    }
+    $ok = & $add Button @{ Text = 'OK'; Location = "350,$($y + 10)"; Size = '90,30'; DialogResult = 'OK' }
+    $cx = & $add Button @{ Text = 'Cancel'; Location = "450,$($y + 10)"; Size = '90,30'; DialogResult = 'Cancel' }
+    $dlg.AcceptButton = $ok; $dlg.CancelButton = $cx
+    if ($script:RowDialogProbe) { $r = & $script:RowDialogProbe $dlg $boxes } else { $r = $dlg.ShowDialog((Get-OwnerForm)) }
+    if ($r -eq 'OK') {
+        foreach ($k in $boxes.Keys) {
+            $b = $boxes[$k]
+            $nv = if ($b -is [Windows.Forms.CheckBox]) { $b.Checked } else { $b.Text }
+            if ($b -is [Windows.Forms.ComboBox] -and $grid.Columns[$k].Items -notcontains $nv -and $nv) { [void]$grid.Columns[$k].Items.Add($nv) }
+            $row.Cells[$k].Value = $nv
+        }
+    }
+    $dlg.Dispose()
+}
+
+# ---- right: Schedule
+$cardWhen = New-Card $form 'Schedule' '806,42' '246,150' $R
+$y = 22
+Add-CardControl $cardWhen (New-Object Windows.Forms.Label -Property @{ Text = 'Available from'; AutoSize = $true }) "10,$y" | Out-Null
+foreach ($w in @(@($dtAvail, ($y + 18)), @($dtDeadline, ($y + 66)))) {
+    $o = $w[0]; $yy = $w[1]
+    Add-CardControl $cardWhen $o.Date "10,$yy" | Out-Null; $o.Date.Width = 96
+    Add-CardControl $cardWhen $o.Time "110,$yy" | Out-Null; $o.Time.Width = 60
+    Add-CardControl $cardWhen $o.Asap "176,$($yy + 2)" | Out-Null
+}
+Add-CardControl $cardWhen (New-Object Windows.Forms.Label -Property @{ Text = 'Deadline (Required rows)'; AutoSize = $true }) "10,$($y + 48)" | Out-Null
+$lnkY = $y + 96
+Add-CardControl $cardWhen (New-Object Windows.Forms.Label -Property @{ Text = 'Deadline:'; AutoSize = $true; ForeColor = 'Gray' }) "10,$lnkY" | Out-Null
+$x = 66
+foreach ($d in 1, 3, 7) {
+    $ll = New-Object Windows.Forms.LinkLabel -Property @{ Text = "+$d day$(if ($d -gt 1) { 's' })"; AutoSize = $true; Tag = $d; LinkColor = $script:Accent }
+    Add-CardControl $cardWhen $ll "$x,$lnkY" | Out-Null; $ll.ForeColor = $script:Accent
+    $ll.Add_LinkClicked({ $dtDeadline.Asap.Checked = $false; $dtDeadline.Value = $dtAvail.Value.AddDays([int]$this.Tag) })
+    $tipDl.SetToolTip($ll, "Deadline = available time + $($ll.Tag) day(s)")
+    $x += 54
+}
+# ---- right: Behaviour
+$cardHow = New-Card $form 'Behaviour' '806,198' '246,214' $R
+Add-CardControl $cardHow (New-Object Windows.Forms.Label -Property @{ Text = 'User notifications'; AutoSize = $true }) '10,22' | Out-Null
+Add-CardControl $cardHow $cmbNotify '10,40' | Out-Null; $cmbNotify.Width = 226; $cmbNotify.DropDownWidth = 440; $cmbNotify.Anchor = 'Top, Left'
+Add-CardControl $cardHow (New-Object Windows.Forms.Label -Property @{ Text = 'Console folder for new apps'; AutoSize = $true }) '10,70' | Out-Null
+Add-CardControl $cardHow $cmbFolder '10,88' | Out-Null; $cmbFolder.Width = 226; $cmbFolder.DropDownWidth = 360; $cmbFolder.Anchor = 'Top, Left'
+Add-CardControl $cardHow $chkNoReboot '10,118' | Out-Null; $chkNoReboot.Text = 'Suppress restarts'; $chkNoReboot.Anchor = 'Top, Left'
+$lblExtra2 = Add-CardControl $cardHow (New-Object Windows.Forms.Label -Property @{ Size = '226,34'; ForeColor = 'Gray' }) '10,144'
+$lnkPilot = Add-CardControl $cardHow (New-Object Windows.Forms.LinkLabel -Property @{ Text = 'Pilot and clean-up settings...'; AutoSize = $true; LinkColor = $script:Accent }) '10,184'
+$lnkPilot.Add_LinkClicked({ Invoke-ButtonClick $btnRollouts })
+$script:OrigUpdateExtraLabel = ${function:Update-ExtraLabel}
+function Update-ExtraLabel { & $script:OrigUpdateExtraLabel; $lblExtra2.Text = $lblExtra.Text -replace '  \|  ', "`n"; $lblExtra2.ForeColor = $lblExtra.ForeColor }
+Update-ExtraLabel
+# ---- right: Ready to run
+$cardPlan = New-Card $form 'Ready to run' '806,418' '246,266' $TBR
+$lblPlan = Add-CardControl $cardPlan (New-Object Windows.Forms.Label -Property @{ Size = '226,170'; Anchor = $TBLR }) '10,22'
+$btnPre = New-FlatButton $cardPlan 'Pre-flight check' '10,224' '226,32' $BLRx; $btnPre.Font = $fontB
+$tipDl.SetToolTip($btnPre, 'Checks before you run: connection, account, source share writable, DP group, every ticked installer downloaded and digitally signed, collections and deadline. Nothing is changed in SCCM.')
+
+# ---- bottom: what should happen, Run
+$script:OptButtons = @()
+$x = 12
+foreach ($o in @(@(1, '1 · Create packages only'), @(2, '2 · Create + deploy to collection'), @(3, '3 · Deploy existing package'))) {
+    $rb = Add-Control $form RadioButton @{ Text = $o[1]; Tag = $o[0]; Appearance = 'Button'; FlatStyle = 'Flat'; Location = "$x,692"; Size = "$([Windows.Forms.TextRenderer]::MeasureText($o[1], $fontB).Width + 26),34"; TextAlign = 'MiddleCenter'; Anchor = $BLx; Checked = ($o[0] -eq 1) }
+    $rb.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(206, 212, 220); $rb.FlatAppearance.CheckedBackColor = [Drawing.Color]::FromArgb(230, 238, 247)
+    $rb.Add_CheckedChanged({ $this.Font = $(if ($this.Checked) { $fontB } else { $form.Font }); $this.ForeColor = $(if ($this.Checked) { $script:Accent } else { [Drawing.Color]::Black }); if ($this.Checked) { Update-Plan } })
+    $x += $rb.Width - 1; $script:OptButtons += $rb
+}
+$tipDl.SetToolTip($script:OptButtons[0], 'Option 1: create the applications in SCCM (content on the DP group), no deployment.')
+$tipDl.SetToolTip($script:OptButtons[1], 'Option 2: create the applications and deploy each one to its Target collection.')
+$tipDl.SetToolTip($script:OptButtons[2], 'Option 3: deploy applications that are already in SCCM (for example after option 1).')
+$script:OptButtons[0].Font = $fontB; $script:OptButtons[0].ForeColor = $script:Accent
+$btnRun = Add-Control $form Button @{ Text = 'Run'; Location = '822,692'; Size = '230,34'; Anchor = $BRx; Font = $fontB }
+$btnSave.Location = '716,692'; $btnSave.Size = '100,34'; $btnSave.Anchor = $BRx
+$btnCancel.Location = '640,692'; $btnCancel.Size = '70,34'; $btnCancel.Anchor = $BRx
+function Get-Option { [int](@($script:OptButtons | Where-Object Checked)[0].Tag) }
+$btnRun.Add_Click({
+    switch (Get-Option) { 1 { Start-Publish $false } 2 { Start-Publish $true } 3 { Show-DeployDialog @($script:LastPublished) } }
+})
+# Run follows the old buttons: disabled while something runs.
+$btnPublish.Add_EnabledChanged({ $btnRun.Enabled = $btnPublish.Enabled; $btnPre.Enabled = $btnPublish.Enabled })
+
+# What the Run button will do, and a short plan on the right.
+function Update-Plan {
+    $t = @($grid.Rows | Where-Object { $_.Cells['Publish'].Value -eq $true })
+    $opt = Get-Option
+    $btnRun.Text = switch ($opt) { 1 { "▶  Run 1 · create $($t.Count) package(s)" } 2 { "▶  Run 2 · create + deploy $($t.Count)" } 3 { '▶  Run 3 · choose packages to deploy' } }
+    $lines = @()
+    if ($opt -eq 3) { $lines += 'Option 3 opens a window: pick packages that are already in SCCM and the collection to deploy them to.' }
+    elseif (-not $t.Count) { $lines += 'Tick the apps to publish in the ✓ column (click its header to tick all shown).' }
+    else {
+        $g = @($t | Group-Object { [string]$_.Cells['Status'].Value } | ForEach-Object { "$($_.Count) $($_.Name.ToLower())" })
+        $lines += "$($t.Count) app(s) ticked: $($g -join ', ')."
+        $nd = @($t | Where-Object { $_.Cells['Status'].Value -eq 'Not downloaded' })
+        if ($nd.Count) { $lines += "Not downloaded yet: $(@($nd | ForEach-Object { $_.Cells['Product'].Value }) -join ', ')." }
+        if ($opt -eq 2) {
+            $c = @($t | Group-Object { $(if ($_.Cells['Collection'].Value) { "$($_.Cells['Collection'].Value) ($($_.Cells['Purpose'].Value))" } else { '(no collection!)' }) } | ForEach-Object { "• $($_.Name): $($_.Count)" })
+            $lines += "Deploys to:`n$($c -join "`n")"
+        } else { $lines += 'Packages only: nothing is deployed.' }
+    }
+    if ($script:PreFlightNote) { $lines += $script:PreFlightNote }
+    $lblPlan.Text = $lines -join "`n`n"
+}
+
+# Pre-flight: everything that can be checked before anything changes in SCCM.
+function Get-PreFlight {
+    $grid.EndEdit() | Out-Null
+    $c = Get-Cfg; $opt = Get-Option
+    $out = New-Object System.Collections.Generic.List[object]
+    $add = { param($l, $what, $detail) $out.Add([pscustomobject]@{ Level = $l; Check = $what; Detail = $detail }) }
+    if ($c.Server -and $c.SiteCode) { & $add 'Ok' 'SCCM server and site' "$($c.Server), site $($c.SiteCode)" } else { & $add 'Bad' 'SCCM server and site' 'Fill them in under Connection...' }
+    if ($c.UseCurrentAccount) { & $add 'Ok' 'Account' "$env:USERDOMAIN\$env:USERNAME (current account)" }
+    elseif (Get-SccmCredential) { & $add 'Ok' 'Account' "$((Get-SccmCredential).UserName) (saved)" }
+    else { & $add 'Bad' 'Account' 'No saved credential: Connection... > Set credential...' }
+    if ($script:Lists) { & $add 'Ok' 'Connection' $lblConn.Text } else { & $add 'Warn' 'Connection' 'Not tested yet: Connection... > Test connection (collections and DP group are checked after that)' }
+    if ($opt -ne 3) {
+        if ($c.Share -notmatch '^\\\\[^\\]+\\[^\\]+') { & $add 'Bad' 'Source share' 'Needs a network path (\\server\share\...)' }
+        elseif (-not (Test-Path -LiteralPath $c.Share)) { & $add 'Bad' 'Source share' "$($c.Share) cannot be reached from this computer" }
+        else {
+            $probe = Join-Path $c.Share ".cpt-preflight-$PID.tmp"
+            try { [IO.File]::WriteAllText($probe, 'test'); Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue; & $add 'Ok' 'Source share' "$($c.Share) (writable)" }
+            catch { & $add 'Bad' 'Source share' "$($c.Share) is not writable: $($_.Exception.Message)" }
+        }
+        if (-not $c.DPGroup) { & $add 'Bad' 'Distribution point group' 'Choose one under Connection...' }
+        elseif ($script:Lists -and @($script:Lists.DPGroups) -notcontains $c.DPGroup) { & $add 'Bad' 'Distribution point group' "'$($c.DPGroup)' is not in SCCM" }
+        else { & $add 'Ok' 'Distribution point group' $c.DPGroup }
+        if (Test-Path -LiteralPath $c.DownloadsFolder) { & $add 'Ok' 'Downloads folder' $c.DownloadsFolder } else { & $add 'Bad' 'Downloads folder' "$($c.DownloadsFolder) does not exist on this computer" }
+        $rows = @($grid.Rows | Where-Object { $_.Cells['Publish'].Value -eq $true })
+        if (-not $rows.Count) { & $add 'Bad' 'Apps' 'Nothing is ticked' }
+        foreach ($r in $rows) {
+            $name = [string]$r.Cells['Product'].Value
+            $pkg = Get-LocalPackage $c.DownloadsFolder ([string]$r.Tag)
+            if (-not $pkg) { & $add 'Bad' $name 'Not downloaded: run the download first'; continue }
+            $sig = ''
+            if ((Test-Path -LiteralPath $pkg.Path -PathType Leaf) -and $pkg.Path -match '\.(msi|exe|msix)$') {
+                try {
+                    $s = Get-AuthenticodeSignature -LiteralPath $pkg.Path
+                    $who = if ($s.SignerCertificate) { ($s.SignerCertificate.Subject -replace '^CN="?([^",]+).*', '$1') } else { '' }
+                    $sig = switch ([string]$s.Status) { 'Valid' { "signed by $who" } 'NotSigned' { 'NOT SIGNED' } default { "signature $($s.Status)" } }
+                    $lvl = switch ([string]$s.Status) { 'Valid' { 'Ok' } 'NotSigned' { 'Warn' } default { 'Bad' } }
+                } catch { $lvl = 'Warn'; $sig = 'signature not checked' }
+            } else { $lvl = 'Ok' }
+            $detail = "$($pkg.Version), $($pkg.FileName)$(if ($sig) { ", $sig" })"
+            if ($opt -eq 2) {
+                $col = [string]$r.Cells['Collection'].Value
+                if (-not $col) { $lvl = 'Bad'; $detail += '; no Target collection' }
+                elseif ($script:Lists -and $col -ne '(same as existing app)' -and @($script:Lists.Collections) -notcontains $col) { $lvl = 'Bad'; $detail += "; collection '$col' is not in SCCM" }
+                else { $detail += " -> $col ($($r.Cells['Purpose'].Value))" }
+            }
+            & $add $lvl $name $detail
+        }
+        if ($opt -eq 2 -and @($rows | Where-Object { $_.Cells['Purpose'].Value -eq 'Required' }).Count) {
+            if (-not $dtDeadline.Asap.Checked -and -not $dtAvail.Asap.Checked -and $dtDeadline.Value -le $dtAvail.Value) { & $add 'Bad' 'Deadline' 'The deadline must be after the available time' }
+            else { & $add 'Ok' 'Deadline' "available $($dtAvail.Text), deadline $($dtDeadline.Text)" }
+        }
+    }
+    $out.ToArray()
+}
+function Show-PreFlight {
+    $res = @(Get-PreFlight)
+    $bad = @($res | Where-Object Level -eq 'Bad').Count; $warn = @($res | Where-Object Level -eq 'Warn').Count
+    $script:PreFlightNote = "Pre-flight $(Get-Date -Format 'HH:mm'): $(@($res).Count - $bad - $warn) OK, $warn warning(s), $bad problem(s)."
+    Update-Plan
+    $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'Pre-flight check'; ClientSize = New-Object Drawing.Size(760, 420); StartPosition = 'CenterParent'; Font = $form.Font; MinimizeBox = $false; ShowInTaskbar = $false }
+    $hd = New-Object Windows.Forms.Label -Property @{ Dock = 'Top'; Height = 34; Padding = '10,8,0,0'; Font = $fontB; Text = $(if ($bad) { "$bad problem(s) to fix before you run." } elseif ($warn) { "Ready, with $warn warning(s)." } else { 'All checks passed: ready to run.' }) }
+    $hd.ForeColor = if ($bad) { [Drawing.Color]::FromArgb(196, 43, 28) } elseif ($warn) { [Drawing.Color]::FromArgb(154, 103, 0) } else { [Drawing.Color]::FromArgb(15, 123, 63) }
+    $lv = New-Object Windows.Forms.ListView -Property @{ Dock = 'Fill'; View = 'Details'; FullRowSelect = $true; HeaderStyle = 'Nonclickable' }
+    [void]$lv.Columns.Add('', 70); [void]$lv.Columns.Add('Check', 180); [void]$lv.Columns.Add('Detail', 480)
+    foreach ($r in $res) {
+        $it = New-Object Windows.Forms.ListViewItem($(switch ($r.Level) { 'Ok' { 'OK' } 'Warn' { 'Warning' } default { 'Problem' } }))
+        [void]$it.SubItems.Add($r.Check); [void]$it.SubItems.Add([string]$r.Detail); $it.UseItemStyleForSubItems = $false
+        $it.ForeColor = switch ($r.Level) { 'Ok' { [Drawing.Color]::FromArgb(15, 123, 63) } 'Warn' { [Drawing.Color]::FromArgb(154, 103, 0) } default { [Drawing.Color]::FromArgb(196, 43, 28) } }
+        $it.Font = $fontB
+        [void]$lv.Items.Add($it)
+    }
+    $bt = New-Object Windows.Forms.Panel -Property @{ Dock = 'Bottom'; Height = 46 }
+    $cl = New-Object Windows.Forms.Button -Property @{ Text = 'Close'; Size = '90,30'; Anchor = $BRx; DialogResult = 'Cancel' }
+    $bt.Controls.Add($cl); $cl.Location = New-Object Drawing.Point(($dlg.ClientSize.Width - 102), 8)
+    $dlg.Controls.AddRange(@($lv, $hd, $bt)); $dlg.CancelButton = $cl
+    if ($script:PreFlightProbe) { & $script:PreFlightProbe $dlg $res } else { [void]$dlg.ShowDialog((Get-OwnerForm)) }
+    $dlg.Dispose()
+}
+$btnPre.Add_Click({ Show-PreFlight })
+
+# ---- bottom: progress and log
+$lblOverall.Location = '12,734'; $lblOverall.Size = '380,18'; $lblOverall.Anchor = $BLx
+$barOverall.Location = '12,752'; $barOverall.Size = '380,10'; $barOverall.Anchor = $BLx
+$lblCurrent.Location = '404,734'; $lblCurrent.Size = '648,18'; $lblCurrent.Anchor = $BLRx
+$barCurrent.Location = '404,752'; $barCurrent.Size = '648,10'; $barCurrent.Anchor = $BLRx
+$txtLog.Location = '12,768'; $txtLog.Size = '1040,76'; $txtLog.Anchor = $BLRx; $txtLog.BorderStyle = 'FixedSingle'
+
+Set-BrandButton $btnRun
+# While something runs: no Test and no connection changes (the connection box used to be disabled as a whole).
+$script:OrigSetBusy = ${function:Set-Busy}
+function Set-Busy([bool]$busy) { & $script:OrigSetBusy $busy; $btnTest.Enabled = -not $busy; $btnConn.Enabled = -not $busy; $cmbProfileTop.Enabled = -not $busy }
+$form.BackColor = [Drawing.Color]::White
+Update-ProfileList
+Update-ConnChip
+Update-AllStatus
+
 foreach ($n in $script:PathNotes) { Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [WARN] {1}' -f (Get-Date), $n) }
-Set-BrandButton $btnPublish
 if ($HostPage) {
     # One console: this screen is the "Publish to SCCM" tab of the main window.
     # Never smaller than the layout size (shrinking anchored controls to nothing would break them): the tab scrolls instead.
