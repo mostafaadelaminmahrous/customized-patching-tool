@@ -20,10 +20,10 @@ function Save-Shot($ctl, [string]$name) {
     $p = Join-Path $out $name; $bmp.Save($p, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
     Say "screenshot $p"
 }
-# Visible children of a container that overlap each other.
+# Visible children of a container that overlap each other (segmented buttons share a 1 px border).
 function Get-Overlaps($parent) {
     $c = @($parent.Controls | Where-Object Visible)
-    for ($i = 0; $i -lt $c.Count; $i++) { for ($j = $i + 1; $j -lt $c.Count; $j++) { if ($c[$i].Bounds.IntersectsWith($c[$j].Bounds)) { "$($c[$i].GetType().Name) '$($c[$i].Text)' / $($c[$j].GetType().Name) '$($c[$j].Text)'" } } }
+    for ($i = 0; $i -lt $c.Count; $i++) { for ($j = $i + 1; $j -lt $c.Count; $j++) { $x = [Drawing.Rectangle]::Intersect($c[$i].Bounds, $c[$j].Bounds); if ($x.Width -gt 1 -and $x.Height -gt 1) { "$($c[$i].GetType().Name) '$($c[$i].Text)' / $($c[$j].GetType().Name) '$($c[$j].Text)'" } } }
 }
 # Buttons whose text does not fit.
 function Get-Clipped($parent) {

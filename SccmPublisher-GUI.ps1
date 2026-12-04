@@ -888,9 +888,11 @@ $btnConnClose = Add-Control $pnlConn Button @{ Text = 'Close'; Location = '450,4
 $btnConnClose.Add_Click({ $f = $this.FindForm(); if ($f) { $f.Close() } })
 $grpConn.Visible = $false
 function Show-ConnectionDialog {
-    $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'SCCM connection'; ClientSize = New-Object Drawing.Size(600, 490); StartPosition = 'CenterParent'; Font = $form.Font
+    $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'SCCM connection'; ClientSize = $pnlConn.Size; StartPosition = 'CenterParent'; Font = $form.Font
         FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false }
     $dlg.Controls.Add($pnlConn); $pnlConn.Location = '0,0'
+    # Take the panel back before the window is disposed (Close on a modeless window disposes its controls).
+    $dlg.Add_FormClosed({ $this.Controls.Remove($pnlConn) })
     $lblConnDlg.Text = $lblConn.Text; $lblConnDlg.ForeColor = $lblConn.ForeColor
     $dlg.CancelButton = $btnConnClose
     try {
@@ -1204,7 +1206,7 @@ function Get-PreFlight {
         if (-not $c.DPGroup) { & $add 'Bad' 'Distribution point group' 'Choose one under Connection...' }
         elseif ($script:Lists -and @($script:Lists.DPGroups) -notcontains $c.DPGroup) { & $add 'Bad' 'Distribution point group' "'$($c.DPGroup)' is not in SCCM" }
         else { & $add 'Ok' 'Distribution point group' $c.DPGroup }
-        if (Test-Path -LiteralPath $c.DownloadsFolder) { & $add 'Ok' 'Downloads folder' $c.DownloadsFolder } else { & $add 'Bad' 'Downloads folder' "$($c.DownloadsFolder) does not exist on this computer" }
+        if ($c.DownloadsFolder -and (Test-Path -LiteralPath $c.DownloadsFolder)) { & $add 'Ok' 'Downloads folder' $c.DownloadsFolder } else { & $add 'Bad' 'Downloads folder' "$($c.DownloadsFolder) does not exist on this computer" }
         $rows = @($grid.Rows | Where-Object { $_.Cells['Publish'].Value -eq $true })
         if (-not $rows.Count) { & $add 'Bad' 'Apps' 'Nothing is ticked' }
         foreach ($r in $rows) {
