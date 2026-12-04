@@ -13,7 +13,7 @@ function Get-LayoutIssues($Root, [string]$Where = '') {
             $txt = [string]$c.Text
             if ($txt -and ($c -is [Windows.Forms.Label] -or $c -is [Windows.Forms.ButtonBase])) {
                 $flags = [Windows.Forms.TextFormatFlags]::WordBreak -bor [Windows.Forms.TextFormatFlags]::TextBoxControl
-                if ($c -is [Windows.Forms.Label] -and -not $c.AutoSize) {
+                if ($c -is [Windows.Forms.Label] -and -not $c.AutoSize -and -not $c.AutoEllipsis) {   # AutoEllipsis: one line on purpose, ends with ... and shows the rest on hover
                     $need = [Windows.Forms.TextRenderer]::MeasureText($txt, $c.Font, (New-Object Drawing.Size(($c.ClientSize.Width - $c.Padding.Horizontal), 100000)), $flags)
                     if ($need.Height -gt $c.ClientSize.Height + 2) { $issues.Add("CUT   $name needs height $($need.Height), has $($c.ClientSize.Height)") }
                 } elseif ($c -is [Windows.Forms.ButtonBase] -and -not $c.AutoSize) {

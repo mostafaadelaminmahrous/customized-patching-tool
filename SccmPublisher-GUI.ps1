@@ -319,7 +319,7 @@ $btnSync.Add_Click({ if ($script:SyncHook) { & $script:SyncHook }; Sync-FromDown
 $btnLog = Add-Control $form Button @{ Text = 'Open log'; Location = '960,586'; Size = '92,32'; Anchor = $R; Enabled = $false }
 $lblOverall = Add-Control $form Label @{ Text = ''; Location = '12,626'; Size = '1040,18'; Anchor = $LR }
 $barOverall = Add-Control $form ProgressBar @{ Location = '12,644'; Size = '1040,18'; Anchor = $LR }
-$lblCurrent = Add-Control $form Label @{ Text = 'Ready'; Location = '12,666'; Size = '1040,18'; Anchor = $LR }
+$lblCurrent = Add-Control $form Label @{ Text = 'Ready'; Location = '12,666'; Size = '1040,18'; Anchor = $LR; AutoEllipsis = $true }   # one line; a long status ends with ... (full text on hover)
 $barCurrent = Add-Control $form ProgressBar @{ Location = '12,684'; Size = '1040,18'; Anchor = $LR; Maximum = 1000; MarqueeAnimationSpeed = 30 }
 $txtLog = Add-Control $form RichTextBox @{
     Location = '12,710'; Size = '1040,130'; ReadOnly = $true; BackColor = 'White'; Font = New-Object Drawing.Font('Consolas', 9)
