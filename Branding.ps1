@@ -123,7 +123,13 @@ function Set-ModernControl([Windows.Forms.Control]$c) {
     }
     if ($c -is [Windows.Forms.Button] -and $c.FlatStyle -ne 'Flat') {
         $c.FlatStyle = 'Flat'; $c.UseVisualStyleBackColor = $false
-        if ($c.Font.Bold) { $c.BackColor = $acc; $c.ForeColor = [Drawing.Color]::White; $c.FlatAppearance.BorderColor = $acc; $c.FlatAppearance.MouseOverBackColor = [Drawing.ControlPaint]::Light($acc, 0.25) }
+        if ($c.Font.Bold) {
+            $c.FlatAppearance.BorderColor = $acc; $c.FlatAppearance.MouseOverBackColor = [Drawing.ControlPaint]::Light($acc, 0.25)
+            # Main button: brand color; grey while it cannot be used (dark text on the brand color is unreadable).
+            $paint = { param($b) $a = Get-ThemeAccent; if ($b.Enabled) { $b.BackColor = $a; $b.ForeColor = [Drawing.Color]::White; $b.FlatAppearance.BorderColor = $a } else { $b.BackColor = [Drawing.Color]::FromArgb(233, 236, 239); $b.FlatAppearance.BorderColor = $script:ThemeLine } }
+            & $paint $c
+            $c.Add_EnabledChanged({ param($b) try { $a = Get-ThemeAccent; if ($b.Enabled) { $b.BackColor = $a; $b.ForeColor = [Drawing.Color]::White; $b.FlatAppearance.BorderColor = $a } else { $b.BackColor = [Drawing.Color]::FromArgb(233, 236, 239); $b.FlatAppearance.BorderColor = $script:ThemeLine } } catch { } })
+        }
         else { $c.BackColor = [Drawing.Color]::White; if ($c.ForeColor.ToArgb() -eq [Drawing.SystemColors]::ControlText.ToArgb()) { $c.ForeColor = $script:ThemeText }; $c.FlatAppearance.BorderColor = $script:ThemeLine; $c.FlatAppearance.MouseOverBackColor = $script:ThemeHover }
         $c.FlatAppearance.MouseDownBackColor = $script:ThemeSoft
     } elseif ($c -is [Windows.Forms.CheckBox] -or $c -is [Windows.Forms.RadioButton]) {
@@ -157,11 +163,9 @@ function Set-ModernControl([Windows.Forms.Control]$c) {
                 $e.Graphics.FillRectangle($(if ($sel) { [Drawing.Brushes]::White } else { New-Object Drawing.SolidBrush($script:ThemeHead) }), $r)
                 $a = Get-ThemeAccent
                 if ($sel) { $e.Graphics.FillRectangle((New-Object Drawing.SolidBrush($a)), $r.X, $r.Bottom - 3, $r.Width, 3) }
-                $f = if ($sel) { New-Object Drawing.Font($s.Font, [Drawing.FontStyle]::Bold) } else { $s.Font }
-                [Windows.Forms.TextRenderer]::DrawText($e.Graphics, $s.TabPages[$e.Index].Text, $f, $r, $(if ($sel) { $a } else { $script:ThemeSub }), ([Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [Windows.Forms.TextFormatFlags]::VerticalCenter -bor [Windows.Forms.TextFormatFlags]::EndEllipsis))
+                [Windows.Forms.TextRenderer]::DrawText($e.Graphics, $s.TabPages[$e.Index].Text, $s.Font, $r, $(if ($sel) { $a } else { $script:ThemeSub }), ([Windows.Forms.TextFormatFlags]::HorizontalCenter -bor [Windows.Forms.TextFormatFlags]::VerticalCenter -bor [Windows.Forms.TextFormatFlags]::EndEllipsis))
             } catch { } })
-        # Bold text of the selected tab: keep each tab wide enough.
-        $c.SizeMode = 'Normal'; $c.Padding = New-Object Drawing.Point([Math]::Max($c.Padding.X, 10), [Math]::Max($c.Padding.Y, 4))
+        $c.Padding = New-Object Drawing.Point([Math]::Max($c.Padding.X, 10), [Math]::Max($c.Padding.Y, 4))
     }
     if (-not ($c -is [Windows.Forms.DataGridView] -or $c -is [Windows.Forms.ListView] -or $c -is [Windows.Forms.ComboBox] -or $c -is [Windows.Forms.NumericUpDown] -or $c -is [Windows.Forms.TextBoxBase])) {
         foreach ($k in @($c.Controls)) { Set-ModernControl $k }
