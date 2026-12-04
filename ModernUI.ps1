@@ -840,6 +840,7 @@ $script:CveRows = @(); $script:CveItems = @()
 function Get-CveNumbers([string]$Text) { @([regex]::Matches([string]$Text, '(?i)CVE-\d{4}-\d{4,7}') | ForEach-Object { $_.Value.ToUpper() } | Select-Object -Unique) }
 $script:CveRankUi = @{ Critical = 4; High = 3; Important = 3; Medium = 2; Moderate = 2; Low = 1 }
 function Find-CveApp($Info) {
+    if ($Info.AppStd -and $ProductInfo.Contains([string]$Info.AppStd)) { return [pscustomobject]@{ Std = [string]$Info.AppStd; Item = $null; Name = $ProductInfo[[string]$Info.AppStd] } }
     $p = (" $($Info.Product) $($Info.FixedProduct) ").ToLower() -replace '_', ' '; $v = ([string]$Info.Vendor).ToLower()
     $std = if ($p -match 'chrome') { 'Chrome' } elseif ($p -match 'firefox') { 'Firefox' } elseif ($p -match '\bedge\b') { 'Edge' } elseif ($p -match '7-?zip') { '7Zip' }
         elseif ($p -match 'winscp') { 'WinSCP' } elseif ($p -match 'winrar') { 'WinRAR' } elseif ($p -match 'notepad\+\+') { 'NotepadPP' }
@@ -858,8 +859,8 @@ function Show-CveResult($Result, $Items) {
     $script:CveRows = @(foreach ($i in @($Result)) {
         $app = if (-not $i.Kbs) { Find-CveApp $i } else { $null }
         $fix = if ($i.Kbs) { "$((@($i.Kbs) | Select-Object -First 3) -join ', ')$(if (@($i.Kbs).Count -gt 3) { " +$(@($i.Kbs).Count - 3) more" })" }
-               elseif ($i.FixedVersion) { "Version $($i.FixedVersion) or later" } elseif ($i.KevAction) { $i.KevAction } elseif ($i.AiFix) { "$($i.AiFix) (AI: check it)" }
-               elseif ($i.WebKbs) { "Web search mentions $((@($i.WebKbs) | Select-Object -First 3) -join ', ')" } elseif ($i.Links) { 'See the vendor advisory' } else { '-' }
+               elseif ($i.FixedVersion) { "Version $($i.FixedVersion) or later" } elseif ($app) { 'Latest version (official site)' } elseif ($i.KevAction) { $i.KevAction } elseif ($i.AiFix) { "$($i.AiFix) (AI: check it)" }
+               elseif ($i.Links) { 'See the vendor advisory' } else { '-' }
         $o = [pscustomobject]@{ Cve = $i.Cve; Product = $(if ($i.Product) { $i.Product } elseif ($i.Vendor) { $i.Vendor } else { '-' }); Title = ([string]$i.Title -replace '\s+', ' ').Trim(); Fix = $fix
             Rank = [int]$script:CveRankUi[[string]$i.Severity] + $(if ($i.Exploited) { 10 } else { 0 }); Info = $i; App = $app
             Downloads = @($script:CveItems | Where-Object { $_.Cves -match [regex]::Escape($i.Cve) }).Count }
@@ -880,7 +881,52 @@ function Show-CveResult($Result, $Items) {
     $El.CveInfo.Text = if (-not $script:CveRows) { '' } else { "$($script:CveRows.Count) CVE(s): $(@($script:CveRows | Where-Object { $_.Info.Kbs }).Count) fixed by Microsoft updates ($(@($script:CveItems).Count) download(s)), $apps by an application this tool downloads, $(@($script:CveRows | Where-Object { $_.Info.Exploited }).Count) exploited in the wild." }
     $El.CveWin.IsEnabled = [bool]@($script:CveItems).Count
     $El.CveApps.IsEnabled = [bool]$apps
+    if ($script:CveRows) { $El.CveGrid.SelectedIndex = 0 }
+    Show-CveDetail
 }
+# The panel on the right: the explanation of the selected CVE and its fix in one click.
+function Show-CveDetail {
+    $r = $El.CveGrid.SelectedItem
+    if (-not $r) { $El.CveDetailCard.Visibility = 'Collapsed'; return }
+    $El.CveDetailCard.Visibility = 'Visible'
+    $El.CveDetailHead.Text = "$($r.Cve) - $($r.Product)"
+    $El.CveDetail.Text = if ($r.Info.Explain) { [string]$r.Info.Explain } else { "$($r.Title)`n`nFix: $($r.Fix)" }
+    $El.CveDetailActions.Visibility = if ($r.App) { 'Visible' } else { 'Collapsed' }
+    if ($r.App) { $El.CveDlApp.Content = "Download latest $($r.App.Name)"; $El.CveSccm.Content = 'Download + create package in SCCM' }
+}
+$El.CveGrid.Add_SelectionChanged({ Show-CveDetail })
+# Download the latest version of the selected CVE's application (official site, same as Third-party apps); with $Sccm,
+# Publish to SCCM opens afterwards with only that application ticked and option 1 (create package), ready to confirm.
+$script:CvePendingApp = $null
+function Start-CveAppDownload([bool]$Sccm) {
+    $r = $El.CveGrid.SelectedItem
+    if (-not $r -or -not $r.App) { Show-Toast 'No application for this CVE' 'Select a CVE whose product this tool downloads.' 'warn'; return }
+    if ($script:sync -and -not $script:sync.Done) { Show-Toast 'A run is already going' 'Wait until it finishes or cancel it.' 'warn'; return }
+    foreach ($x in @(@($script:StdRows) + @($script:Added))) { $x.Pick = $false }
+    if ($r.App.Std) { $id = $r.App.Std; foreach ($x in $script:StdRows) { if ($x.Id -eq $id) { $x.Pick = $true } } }
+    else { Add-CatalogApp $r.App.Item; $id = "cat:$($r.App.Item.WingetId)"; foreach ($x in $script:Added) { if ($x.Id -eq $id) { $x.Pick = $true } } }
+    if (-not @(@($script:StdRows) + @($script:Added) | Where-Object { $_.Pick -and $_.Id -eq $id }).Count) { return }
+    $El.TabStd.IsChecked = [bool]$r.App.Std; $El.TabAdded.IsChecked = -not $r.App.Std
+    Show-Page 'NavApps'; Update-AppsTabs; $El.AppsGrid.Items.Refresh(); Update-AppsSelection
+    $script:CvePendingApp = if ($Sccm) { [pscustomobject]@{ Id = $id; Name = $r.App.Name; Cve = $r.Cve } } else { $null }
+    if ($Sccm) { $script:AfterRun = { Send-CveAppToSccm } }
+    Start-Run $false
+    if (-not $script:sync -or $script:sync.Done -or $script:RunKind -ne 'Products') { $script:CvePendingApp = $null; $script:AfterRun = $null }   # the download did not start
+}
+function Send-CveAppToSccm {
+    $p = $script:CvePendingApp; $script:CvePendingApp = $null
+    if (-not $p) { return }
+    $res = @(@($script:sync.Summary) | Where-Object Product -eq $p.Id)[0]
+    if ($res -and $res.Result -eq 'FAILED') { Show-Toast "$($p.Name) was not downloaded" 'Double-click the red row on Third-party apps to see why. No package was created.' 'bad'; return }
+    Show-Page 'NavPublish'
+    if (-not $script:SccmModule) { return }
+    $found = & $script:SccmModule { param($k) $hit = $false; foreach ($row in $grid.Rows) { $on = ([string]$row.Tag -eq $k); $row.Cells['Publish'].Value = $on; if ($on) { $hit = $true } }; $script:OptButtons[0].Checked = $true; $grid.Refresh(); $hit } $p.Id
+    if (-not $found) { Show-Toast "$($p.Name) is not in the Publish to SCCM list" 'Click Sync, tick it and Run with option 1.' 'warn'; return }
+    Show-Toast "$($p.Name) downloaded for $($p.Cve)" 'It is ticked on Publish to SCCM with option 1 (create package). Confirm to create the package; deploy it with option 3 when ready.' 'good'
+    Invoke-Sccm { Start-Publish $false }
+}
+$El.CveDlApp.Add_Click({ Start-CveAppDownload $false })
+$El.CveSccm.Add_Click({ Start-CveAppDownload $true })
 function Update-CveCount { $n = @(Get-CveNumbers $El.CveInput.Text).Count; $El.CveCount.Text = if ($n) { "$n CVE number(s) found in the text" } else { '' } }
 $El.CveInput.Add_TextChanged({ Update-CveCount })
 $El.CveClear.Add_Click({ $El.CveInput.Text = ''; Show-CveResult @() @() })
@@ -931,9 +977,12 @@ $El.CveOpen.Add_Click({
 $El.CveGrid.Add_MouseDoubleClick({ $r = $El.CveGrid.SelectedItem; if ($r) {
     $i = $r.Info
     $t = "$($i.Cve)  $(if ($i.Severity) { "($($i.Severity)$(if ($i.Score) { ", CVSS $($i.Score)" }))" })`n`n$($r.Title)`n`nProduct: $($r.Product)`nFix: $(if ($i.Kbs) { (@($i.Kbs) -join ', ') } else { $r.Fix })"
-    if ($i.Kbs) { $t += "`n`n" + ((@($i.Kbs) | Select-Object -First 12 | ForEach-Object { "$_ : $((@($i.KbProducts[$_]) | Select-Object -First 3) -join '; ')" }) -join "`n") }
-    if ($i.Exploited) { $t += "`n`nEXPLOITED in the wild$(if ($i.KevDue) { " (CISA: fix by $($i.KevDue))" })" }
-    if ($i.Links) { $t += "`n`nAdvisory: $(@($i.Links)[0])" }
+    if ($i.Explain) { $t = "$($i.Cve)`n`n$($i.Explain)" }
+    else {
+        if ($i.Kbs) { $t += "`n`n" + ((@($i.Kbs) | Select-Object -First 12 | ForEach-Object { "$_ : $((@($i.KbProducts[$_]) | Select-Object -First 3) -join '; ')" }) -join "`n") }
+        if ($i.Exploited) { $t += "`n`nEXPLOITED in the wild$(if ($i.KevDue) { " (CISA: fix by $($i.KevDue))" })" }
+        if ($i.Links) { $t += "`n`nAdvisory: $(@($i.Links)[0])" }
+    }
     if ($i.Trail) { $t += "`n`nWhere the tool looked (in this order):`n$((@($i.Trail) | ForEach-Object { "$(if ($_.Ok) { 'OK ' } else { '-- ' }) $($_.Source): $($_.Detail)" }) -join "`n")" }
     if ($i.Errors) { $t += "`n`nLookups that failed:`n$(@($i.Errors) -join "`n")" }
     Show-Message $t 'CVE lookup' } })

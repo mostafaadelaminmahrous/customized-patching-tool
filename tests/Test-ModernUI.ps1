@@ -93,6 +93,10 @@ $script:ModernProbe = {
     $chrome = @($script:CveRows | Where-Object Cve -eq 'CVE-2026-5555')[0]
     Check 'cve: Chrome CVE maps to the Chrome download' ($chrome.App.Std -eq 'Chrome' -and $chrome.Fix -eq 'Version 140.0.7339.80 or later') "$($chrome.App.Std) / $($chrome.Fix)"
     Check 'cve: unknown CVE says not found' (@($script:CveRows | Where-Object Cve -eq 'CVE-2026-7777')[0].Pill -eq 'Not found')
+    Check 'cve: the explanation panel shows the selected CVE' ($El.CveDetailCard.Visibility -eq 'Visible' -and $El.CveDetailHead.Text -like 'CVE-2026-1001*' -and $El.CveDetailActions.Visibility -eq 'Collapsed') "$($El.CveDetailCard.Visibility) $($El.CveDetailHead.Text)"
+    $El.CveGrid.SelectedItem = $chrome
+    Check 'cve: a Chrome CVE offers Download latest and Create package in SCCM' ($El.CveDetailActions.Visibility -eq 'Visible' -and $El.CveSccm.IsEnabled -and "$($El.CveDlApp.Content)" -like 'Download latest*') "$($El.CveDetailActions.Visibility) $($El.CveDlApp.Content)"
+    $El.CveGrid.SelectedIndex = 0
     Save-ModernShot 'modern-cve.png' | Out-Null
     foreach ($x in $script:StdRows) { if ($x.Id -eq 'Chrome') { $x.Pick = $false } }
     $El.CveApps.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
@@ -171,7 +175,14 @@ else { Check 'window ran without errors' $true }
         references = @([pscustomobject]@{ url = 'https://chromereleases.googleblog.com/x'; tags = @('Vendor Advisory') }); configurations = @([pscustomobject]@{ nodes = @([pscustomobject]@{ cpeMatch = @([pscustomobject]@{ vulnerable = $true; criteria = 'cpe:2.3:a:google:chrome:*:*:*:*:*:*:*:*'; versionEndExcluding = '140.0.7339.80' }) }) }) } }
     function Get-KevIndex { @{ 'CVE-2026-5555' = [pscustomobject]@{ cveID = 'CVE-2026-5555'; dueDate = '2026-12-24'; requiredAction = 'Apply updates per vendor instructions.'; vendorProject = 'Google'; product = 'Chromium' } } }
     # The web search engines come first (their pages are replaced by a sample), then Microsoft, NVD, CISA, then AI.
-    function Invoke-FreeGet { param($Uri, $Hours, [switch]$Raw) if ($Uri -match 'bing') { throw 'www.bing.com could not be reached (test)' }; '<html><a class="result__a" href="https://example-vendor.com/security/advisory-1">Vendor advisory for the CVE, fixed in version 9.1.2</a> see KB5070009</html>' }
+    # A Chrome CVE (CVE-2026-141680): the results point to the Chrome Releases blog, whose feed lists the CVE and the fixed version.
+    $script:ChromePost = '<div>The Stable channel has been updated to 158.0.8127.107/.108 for Windows and Mac and 158.0.8127.107 to Linux which will roll out over the coming days.</div><div>[N/A][<a href="https://issues.chromium.org/issues/586171393">586171393</a>] High CVE-2026-141680: Incorrect authorization in SiteIsolation. Reported by Google on 2026-11-15</div><div>[N/A][<a href="https://issues.chromium.org/issues/551017142">551017142</a>] High CVE-2026-141763: Uninitialized resource in WebGL. Reported by Google on 2026-08-22</div>'
+    function Invoke-FreeGet { param($Uri, $Hours, [switch]$Raw)
+        if ($Uri -match 'bing') { throw 'www.bing.com could not be reached (test)' }
+        if ($Uri -match 'chromereleases') { if ($Uri -match '14168|141763') { return [pscustomobject]@{ feed = [pscustomobject]@{ entry = @([pscustomobject]@{ title = [pscustomobject]@{ '$t' = 'Stable Channel Update for Desktop' }; published = [pscustomobject]@{ '$t' = '2026-12-01T10:00:00.000-08:00' }; content = [pscustomobject]@{ '$t' = $script:ChromePost }; link = @([pscustomobject]@{ rel = 'alternate'; href = 'https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop.html' }) }) } } }; return [pscustomobject]@{ feed = [pscustomobject]@{} } }
+        if ($Uri -match 'cveawg|osv\.dev') { throw "not found at $(([Uri]$Uri).Host)" }
+        if ($Uri -match 'CVE-2026-141680') { return '<html><a class="result__a" href="https://chromereleases.googleblog.com/2026/12/stable-channel-update-for-desktop.html">Chrome Releases: Stable Channel Update for Desktop</a> <p>High CVE-2026-141680: Incorrect authorization in SiteIsolation (Google Chrome). See KB5070009.</p></html>' }
+        '<html><a class="result__a" href="https://example-vendor.com/security/advisory-1">Vendor advisory for the CVE, fixed in version 9.1.2</a> see KB5070009</html>' }
     function Find-VulnFixChain { param($Vuln, $Settings) $script:AiAsked = $Settings.FreeSources; [pscustomobject]@{ Type = 'App upgrade'; Action = 'Upgrade ExampleApp to 9.1.2 or later.'; Kbs = @(); Source = 'Gemini (free AI)'; Sources = @([pscustomobject]@{ Ok = $true; Source = '2. Gemini'; Detail = 'answered' }) } }
     $script:AiAsked = 'not asked'
     $ms = Find-CveInfo 'cve-2026-1001'
@@ -182,7 +193,12 @@ else { Check 'window ran without errors' $true }
     function Get-NvdCve { param($Cve) if ($Cve -eq 'CVE-2026-8888') { $null } else { Get-NvdCve2 $Cve } }
     $un = Find-CveInfo 'CVE-2026-8888'
     Check 'cve core: nothing found by web/Microsoft/NVD/CISA, so the free AI then the API are asked' ($un.AiFix -eq 'Upgrade ExampleApp to 9.1.2 or later.' -and $script:AiAsked -eq $false -and $un.WebLinks -contains 'https://example-vendor.com/security/advisory-1') "$($un.AiFix) / $script:AiAsked / $(@($un.WebLinks) -join ',')"
-    Check 'cve core: KBs the web search mentions are kept' (@($un.WebKbs) -contains 'KB5070009') (@($un.WebKbs) -join ',')
+    Check 'cve core: KBs a web page mentions are NOT proposed (only Microsoft confirms KBs)' (@($un.WebKbs).Count -eq 0 -and @($un.Kbs).Count -eq 0) (@($un.WebKbs) -join ',')
+    $gc = Find-CveInfo 'CVE-2026-141680'
+    Check 'cve core: a Chrome CVE is identified as Google Chrome from the results and Chrome Releases' ($gc.Product -eq 'Google Chrome' -and $gc.AppStd -eq 'Chrome' -and $gc.FixedVersion -eq '158.0.8127.107' -and $gc.Severity -eq 'High' -and $gc.Source -eq 'Google Chrome Releases' -and @($gc.Kbs).Count -eq 0) "$($gc.Product) / $($gc.AppStd) / $($gc.FixedVersion) / $($gc.Severity) / $($gc.Source) / kbs=$(@($gc.Kbs) -join ',') / $((@($gc.Trail) | ForEach-Object { "$($_.Source): $($_.Detail)" }) -join ' ; ')"
+    Check 'cve core: the Chrome CVE has an explanation (what it is, what it affects, how to fix)' ($gc.Explain -match 'WHAT IT IS' -and $gc.Explain -match 'WHAT IT AFFECTS' -and $gc.Explain -match 'HOW TO FIX IT' -and $gc.Explain -match '158\.0\.8127\.107' -and $gc.Explain -match 'Create package in SCCM' -and $gc.Explain -match 'SiteIsolation') $gc.Explain
+    Check 'cve core: the Chrome Releases link comes first' (@($gc.Links)[0] -like 'https://chromereleases.googleblog.com/*') (@($gc.Links) -join ' ')
+    Check 'cve core: one stray word is not enough to name a product' ($null -eq (Find-CveProductHint 'this page works best in Chrome') -and (Find-CveProductHint 'chromereleases.googleblog.com').Std -eq 'Chrome')
     Check 'cve core: Microsoft CVE gives KBs, severity, exploited' ($ms.Source -eq 'Microsoft' -and (@($ms.Kbs) -join ',') -eq 'KB5070001,KB5070002' -and $ms.Severity -eq 'Critical' -and $ms.Exploited -and $ms.Score -eq '9.8') "$($ms.Source) $(@($ms.Kbs) -join ',') $($ms.Severity) $($ms.Exploited) $($ms.Score)"
     $ch = Find-CveInfo 'CVE-2026-5555'
     Check 'cve core: other vendor gives fixed version, CISA exploited' ($ch.Source -eq 'NVD' -and $ch.FixedVersion -eq '140.0.7339.80' -and $ch.Product -eq 'chrome' -and $ch.Severity -eq 'High' -and $ch.Exploited -and $ch.KevDue -eq '2026-12-24') "$($ch.Source) $($ch.FixedVersion) $($ch.Product) $($ch.Severity) $($ch.Exploited) $(@($ch.Errors) -join ' | ')"
@@ -206,6 +222,21 @@ try {
     Check 'cve live: CVE-2024-38063 gets its Microsoft KBs' ($r1 -and @($r1.Kbs).Count -gt 0) "$(if ($r1) { "$($r1.Source) kbs=$(@($r1.Kbs).Count) trail=$((@($r1.Trail) | ForEach-Object { "$($_.Source): $($_.Detail)" }) -join ' ; ') errors=$(@($r1.Errors) -join ' | ')" } else { "no result; status=$($sync.Status)" })"
     Say "      trail: $(if ($r1) { (@($r1.Trail) | ForEach-Object { "$($_.Source)=$($_.Ok) ($($_.Detail))" }) -join ' > ' })"
     Check 'cve live: progress counts every source (search engines, Microsoft, NVD, CISA, AI)' ($sync.Steps -ge 7 -and $sync.Step -eq $sync.Steps) "$($sync.Step) of $($sync.Steps)"
+    $ps.Dispose(); $rs.Close()
+    # The user's two Google Chrome CVEs (December 2026 Stable update): product, fixed version, no Microsoft KB.
+    $sync3 = & { . (Join-Path $root 'PatchingCore.ps1'); New-PatchSync }
+    $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open(); $ps = [powershell]::Create(); $ps.Runspace = $rs
+    [void]$ps.AddScript({ param($CorePath, $Sync, $Cves) . $CorePath; . (Join-Path (Split-Path $CorePath) 'SccmExtras.ps1'); Start-CveLookupRun -Sync $Sync -Cves $Cves -TargetFolder '' -LogFolder '' -Catalog $true })
+    [void]$ps.AddArgument((Join-Path $root 'PatchingCore.ps1')); [void]$ps.AddArgument($sync3); [void]$ps.AddArgument(@('CVE-2026-141680', 'CVE-2026-141763'))
+    $h = $ps.BeginInvoke(); $t0 = Get-Date
+    while (-not $h.IsCompleted -and ((Get-Date) - $t0).TotalSeconds -lt 300) { Start-Sleep -Milliseconds 500 }
+    foreach ($g in @($sync3.CveResult)) {
+        Say "      $($g.Cve): product=$($g.Product) app=$($g.AppStd) fixed=$($g.FixedVersion) sev=$($g.Severity) source=$($g.Source) kbs=$(@($g.Kbs) -join ',')"
+        Say "      trail: $((@($g.Trail) | ForEach-Object { "$($_.Source)=$($_.Ok) ($($_.Detail))" }) -join ' > ')"
+        Say "      explain: $(([string]$g.Explain) -replace '\r?\n', ' | ')"
+        Check "cve live: $($g.Cve) is Google Chrome, with the Chrome download and no Microsoft KB" ($g.AppStd -eq 'Chrome' -and $g.Product -match 'Chrome' -and @($g.Kbs).Count -eq 0) "$($g.Product) / $($g.AppStd) / $(@($g.Kbs) -join ',')"
+    }
+    Check 'cve live: both Chrome CVEs were looked up' (@($sync3.CveResult).Count -eq 2 -and $sync3.Done) "$(@($sync3.CveResult).Count) $($sync3.Status)"
     $ps.Dispose(); $rs.Close()
     # Stop the search: a stopped run ends as Cancelled, quickly.
     $sync2 = & { . (Join-Path $root 'PatchingCore.ps1'); New-PatchSync }; $sync2.Cancel = $true

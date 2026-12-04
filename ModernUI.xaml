@@ -507,7 +507,7 @@
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <StackPanel>
           <TextBlock Text="CVE lookup" Style="{StaticResource H1}"/>
-          <TextBlock Text="Type or paste CVE numbers. The tool searches the web first (DuckDuckGo, Bing, Mojeek, your SearXNG), then asks Microsoft (MSRC), NVD and CISA, and only when none of them knows the fix, the free AI and then your AI API (AI settings). Then you download the fix or send it to SCCM. Double-click a row to see where it looked." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+          <TextBlock Text="Type or paste CVE numbers. The tool searches the web (DuckDuckGo, Bing, Mojeek, your SearXNG) to see which product it is, then asks Microsoft (MSRC, the only source of KB numbers), the official CVE record (CVE.org), the vendor (Google Chrome Releases), NVD, OSV and CISA, and only when none of them knows the fix, the free AI and then your AI API. Select a CVE to read what it is, what it affects and how to fix it; for an application, download the latest version and create the SCCM package from here." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
         </StackPanel>
         <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,12" Padding="12">
           <DockPanel>
@@ -531,7 +531,9 @@
             </StackPanel>
           </DockPanel>
         </Border>
-        <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0">
+        <Grid Grid.Row="2">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <Border Style="{StaticResource Card}" Padding="0">
           <Grid>
             <DataGrid x:Name="CveGrid">
               <DataGrid.Columns>
@@ -545,10 +547,24 @@
             </DataGrid>
             <StackPanel x:Name="CveEmpty" HorizontalAlignment="Center" Margin="0,60,0,0" MaxWidth="600">
               <TextBlock Text="Which update fixes a CVE?" Style="{StaticResource H2}" HorizontalAlignment="Center"/>
-              <TextBlock x:Name="CveEmptyText" Text="Microsoft CVEs: the KB numbers per Windows / Office / SQL version, and their downloads. Other vendors (Chrome, Java, 7-Zip ...): the first fixed version and the vendor's advisory; when the application is in this tool, it is added to Third-party apps for download." Style="{StaticResource Sub}" TextAlignment="Center" Margin="0,6,0,0"/>
+              <TextBlock x:Name="CveEmptyText" Text="Microsoft CVEs: the KB numbers per Windows / Office / SQL version, and their downloads. Other vendors (Chrome, Java, 7-Zip ...): the product, the first fixed version and the vendor's advisory; the tool downloads the latest version from the official site and creates the SCCM package." Style="{StaticResource Sub}" TextAlignment="Center" Margin="0,6,0,0"/>
             </StackPanel>
           </Grid>
         </Border>
+        <!-- The selected CVE: what it is, what it affects, how to fix it, and the fix in one click -->
+        <Border x:Name="CveDetailCard" Grid.Column="1" Style="{StaticResource Card}" Margin="12,0,0,0" Padding="14,12" Width="380" Visibility="Collapsed">
+          <DockPanel>
+            <TextBlock x:Name="CveDetailHead" DockPanel.Dock="Top" Style="{StaticResource H2}" TextWrapping="Wrap"/>
+            <StackPanel x:Name="CveDetailActions" DockPanel.Dock="Bottom" Margin="0,10,0,0">
+              <Button x:Name="CveDlApp" Content="Download latest version" HorizontalAlignment="Stretch" ToolTip="Downloads the latest version from the vendor's official site (Third-party apps). The latest version contains the fix."/>
+              <Button x:Name="CveSccm" Content="Download + create package in SCCM" Style="{StaticResource Primary}" HorizontalAlignment="Stretch" Margin="0,6,0,0" ToolTip="Downloads the latest version, then opens Publish to SCCM with only this application ticked and option 1 (create package): you confirm, and the package is created."/>
+            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
+              <TextBox x:Name="CveDetail" IsReadOnly="True" BorderThickness="0" Background="Transparent" TextWrapping="Wrap" FontSize="12.5" Foreground="{DynamicResource Text}"/>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+        </Grid>
         <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,12,0,0" Padding="14,10">
           <DockPanel>
             <TextBlock x:Name="CveInfo" DockPanel.Dock="Top" Style="{StaticResource Sub}" TextWrapping="Wrap" Margin="0,0,0,8"/>
