@@ -46,15 +46,6 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1
 
-      - name: TEMP print screenshots (base64)
-        if: always()
-        shell: pwsh
-        run: |
-          foreach ($n in 'publish-main.png','publish-connection.png','publish-preflight.png','clienthealth-agents.png','clienthealth-ports.png','modern-health.png','agent-portchecker-window.png') {
-            $p = Join-Path 'tests/results' $n
-            if (Test-Path $p) { Write-Output "=====BEGIN $n"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Output "B64:$_" }; Write-Output "=====END $n" }
-          }
-
       - name: Upload results and screenshots
         if: always()
         uses: actions/upload-artifact@v4

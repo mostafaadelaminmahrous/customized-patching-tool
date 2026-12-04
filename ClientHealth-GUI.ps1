@@ -182,7 +182,7 @@ $agNumInv = Add-Ch $agLeft NumericUpDown @{ Location = '180,198'; Size = '70,23'
 $agLblRunAs = Add-Ch $agLeft Label @{ Text = "Account: $env:USERDOMAIN\$env:USERNAME"; Location = '2,238'; Size = '200,20'; AutoEllipsis = $true; ForeColor = $script:Grey }
 $agBtnRunAs = Add-Ch $agLeft Button @{ Text = 'Run as...'; Location = '206,233'; Size = '90,28' }
 $chTip.SetToolTip($agBtnRunAs, 'Use another account (with SCCM read rights) to read from SCCM. Kept in memory only, never saved. Also used by the live check.')
-Add-Ch $agLeft Label @{ Text = "Reads from SCCM itself, for every device: agent installed, active or inactive, agent health check (ccmeval) result, last contact, last policy, hardware inventory, online now, agent version and management point. Needs SCCM read rights (WMI to the site server). Then send the machines with problems to the live check or the port check."; Location = '2,272'; Size = '294,110'; ForeColor = $script:Grey } | Out-Null
+Add-Ch $agLeft Label @{ Text = "Reads every device from SCCM: agent installed, active, health check (ccmeval), last contact, policy, inventory, online, version. Needs SCCM read rights. Send problem machines to the live check or the port check."; Location = '2,272'; Size = '294,110'; ForeColor = $script:Grey } | Out-Null
 $agBtnRun = Add-Ch $agLeft Button @{ Text = 'Read agent health from SCCM'; Location = '4,390'; Size = '292,34'; Font = $chBold }
 
 $agLblSum = Add-Ch $ap Label @{ Text = 'Click "Read agent health from SCCM" to see every agent of the site.'; Location = '320,12'; Size = '590,22'; Anchor = $LR; Font = $chBold; ForeColor = $script:Grey; AutoEllipsis = $true }

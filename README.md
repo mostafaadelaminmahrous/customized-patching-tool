@@ -123,13 +123,21 @@ Click **Publish to SCCM...** in the main window (or `Start-SccmPublisher.cmd`).
 
 ## Modern window (new look)
 
-Start `CustomizedPatchingTool-Modern.cmd` for the modern window: a sidebar on the left and one page per task.
+The modern window is the main window: `CustomizedPatchingTool.exe`, `CustomizedPatchingTool.cmd` and the Start menu shortcut open it (so does `CustomizedPatchingTool-Modern.cmd`). The classic window opens from Settings > "Open the classic window", with `PatchingTool-GUI.ps1 -Classic`, or by itself when WPF is missing.
+The window has a sidebar on the left and one page per task.
 
 - **Dashboard**: what needs attention (new versions, failed downloads, waiting or held pilots), counts from the last 30 days of reports, the schedule and recent activity. "Check for updates" checks the ticked applications and then the Windows updates.
 - **Windows updates** and **Third-party apps**: the same downloads as the classic window, with filters (severity, exploited now, search), tick boxes and a progress panel at the bottom.
 - **Publish to SCCM**: the SCCM screen itself, inside the window.
 - **Version scan, Deployment status, Pilot rollouts, Collection members, Tenable remediation, SCCM Run Scripts, Schedule and alerts**: a page each, with the steps and a button that opens the tool's window for it.
+- **SCCM agent health > Agent health**: reads every agent's health from SCCM itself (no agent, inactive, health check failed, stale policy or inventory, old version, blocked) with a suggested fix, filters and CSV/HTML export; a live check of selected machines; send the problem machines to the port check.
+- **SCCM agent health > Port check**: from one or more SCCM servers (IP or name, one per line) to a list of agents: the ports SCCM needs (445, 135, RPC 49152-65535, 2701, 3389, 5985...). Closed ports turn red, with a ticket text and an HTML report for the security team.
 - **Settings**: folders, light or dark look (or same as Windows), company name, brand color and logo. "Open the classic window" switches back.
+
+**The three tools**
+1. `SccmPortChecker.cmd`: run on a client. Enter one or more SCCM servers; it tests every port from the client to SCCM and writes the report for the security team.
+2. `SccmToAgentPortChecker.cmd`: the SCCM to agent port check as its own small window. A list of SCCM servers, a list of agents (paste or import), then Check ports.
+3. The main tool (above), installed with the MSI, with all sections including both checks.
 
 Both windows use the same settings files, so you can switch at any time (one of them open at a time). The look is saved in `modern-ui.json`. The footer "Developed by Mostafa Adel Amin" is always shown.
 

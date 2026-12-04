@@ -53,17 +53,17 @@ try {
     Check 'options 1, 2, 3 keep their numbers' ((@($script:OptButtons | ForEach-Object Text) -join '|') -eq '1 · Create packages only|2 · Create + deploy to collection|3 · Deploy existing package')
 
     # Status column from Downloaded vs In SCCM.
-    $r = @($grid.Rows)
+    $tr = @($grid.Rows)   # (not $r: the screen has its own $R and $r)
     $grid.Rows | ForEach-Object { $_.Cells['Publish'].Value = $false }
-    $r[0].Cells['AppName'].Value = 'TestApp'; $r[0].Cells['Downloaded'].Value = '7.13'; $r[0].Cells['InSccm'].Value = 'TestApp 7.12'
-    $r[1].Cells['AppName'].Value = 'TestApp2'; $r[1].Cells['Downloaded'].Value = '21.0.9'; $r[1].Cells['InSccm'].Value = 'TestApp2 21.0.9'
-    $r[2].Cells['Downloaded'].Value = '8.8.8'; $r[2].Cells['InSccm'].Value = '(none)'
-    $r[3].Cells['Downloaded'].Value = '-'
-    Check 'status: update available' ($r[0].Cells['Status'].Value -eq 'Update available') "$($r[0].Cells['Status'].Value)"
-    Check 'status: up to date' ($r[1].Cells['Status'].Value -eq 'Up to date') "$($r[1].Cells['Status'].Value)"
-    Check 'status: new in SCCM' ($r[2].Cells['Status'].Value -eq 'New in SCCM')
-    Check 'status: not downloaded' ($r[3].Cells['Status'].Value -eq 'Not downloaded')
-    $r[0].Cells['Publish'].Value = $true; $r[2].Cells['Publish'].Value = $true
+    $tr[0].Cells['AppName'].Value = 'TestApp'; $tr[0].Cells['Downloaded'].Value = '7.13'; $tr[0].Cells['InSccm'].Value = 'TestApp 7.12'
+    $tr[1].Cells['AppName'].Value = 'TestApp2'; $tr[1].Cells['Downloaded'].Value = '21.0.9'; $tr[1].Cells['InSccm'].Value = 'TestApp2 21.0.9'
+    $tr[2].Cells['Downloaded'].Value = '8.8.8'; $tr[2].Cells['InSccm'].Value = '(none)'
+    $tr[3].Cells['Downloaded'].Value = '-'
+    Check 'status: update available' ($tr[0].Cells['Status'].Value -eq 'Update available') "$($tr[0].Cells['Status'].Value)"
+    Check 'status: up to date' ($tr[1].Cells['Status'].Value -eq 'Up to date') "$($tr[1].Cells['Status'].Value)"
+    Check 'status: new in SCCM' ($tr[2].Cells['Status'].Value -eq 'New in SCCM')
+    Check 'status: not downloaded' ($tr[3].Cells['Status'].Value -eq 'Not downloaded')
+    $tr[0].Cells['Publish'].Value = $true; $tr[2].Cells['Publish'].Value = $true
     Check 'Run text follows the ticks (option 1)' ($btnRun.Text -match 'Run 1 .* 2 package') $btnRun.Text
     $script:OptButtons[1].Checked = $true; [Windows.Forms.Application]::DoEvents()
     Check 'Run text follows the option (2)' ($btnRun.Text -match 'Run 2') $btnRun.Text
@@ -80,8 +80,8 @@ try {
 
     # Row details window.
     $script:RowDialogProbe = { param($dlg, $boxes) $boxes['AppName'].Text = 'Renamed App'; $boxes['Supersede'].Checked = $false; 'OK' }
-    Show-RowDetails $r[4]
-    Check 'row details: values written back' ($r[4].Cells['AppName'].Value -eq 'Renamed App' -and $r[4].Cells['Supersede'].Value -eq $false)
+    Show-RowDetails $tr[4]
+    Check 'row details: values written back' ($tr[4].Cells['AppName'].Value -eq 'Renamed App' -and $tr[4].Cells['Supersede'].Value -eq $false)
     $script:RowDialogProbe = $null
 
     # Connection window.
@@ -105,7 +105,7 @@ try {
         $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object Drawing.Point(-3000, 0); $dlg.Show(); [Windows.Forms.Application]::DoEvents()
         Check 'pre-flight: server missing is a problem' (@($res | Where-Object { $_.Check -eq 'SCCM server and site' -and $_.Level -eq 'Bad' }).Count -eq 1)
         Check 'pre-flight: not connected is a warning' (@($res | Where-Object { $_.Check -eq 'Connection' -and $_.Level -eq 'Warn' }).Count -eq 1)
-        Check 'pre-flight: a line per ticked app' (@($res | Where-Object { $_.Check -eq [string]$r[0].Cells['Product'].Value }).Count -eq 1) (($res | ForEach-Object Check) -join ', ')
+        Check 'pre-flight: a line per ticked app' (@($res | Where-Object { $_.Check -eq [string]$tr[0].Cells['Product'].Value }).Count -eq 1) (($res | ForEach-Object Check) -join ', ')
         Save-Shot $dlg 'publish-preflight.png'
         $dlg.Close()
     }
