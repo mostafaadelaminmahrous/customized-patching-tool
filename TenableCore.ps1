@@ -2412,7 +2412,7 @@ function Find-CveInfo([string]$Cve, $Settings = $null, [scriptblock]$Step = $nul
     }
     if (-not $o.Source -and ($o.WebKbs -or $o.WebLinks)) { $o.Source = 'Web search' }
     if (-not $o.Links -and $o.WebLinks) { $o.Links = @($o.WebLinks) }
-    $o.Trail = @($trail)
+    $o.Trail = $trail.ToArray()
     if (-not $o.Source -and -not $errs.Count) { $o.Source = 'Not found' }
     $o.Errors = @($errs)
     $o
