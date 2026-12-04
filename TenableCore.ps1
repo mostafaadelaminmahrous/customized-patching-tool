@@ -1578,12 +1578,13 @@ function Search-CveWeb([string]$Cve, $Settings = $null, [scriptblock]$Step = $nu
                 if ($href -notmatch '^https?://' -or $href -match [regex]::Escape($engineHost) -or $href -match '(?i)bing\.com|microsofttranslator|duckduckgo|mojeek|go\.microsoft\.com/fwlink|javascript:') { continue }
                 $text = ([Net.WebUtility]::HtmlDecode(($m.Groups[2].Value -replace '<[^>]+>', ''))).Trim()
                 if ($text.Length -lt 8) { continue }
-                if (-not $res.Links.Contains($href)) { [void]$res.Links.Add($href); [void]$about.Append(" $href $text"); $n++ }
+                if (-not $res.Links.Contains($href)) { [void]$res.Links.Add($href); $n++ }
                 if ($n -ge 10) { break }
             }
             $plain = [Net.WebUtility]::HtmlDecode(($html -replace '<script.*?</script>', ' ' -replace '<[^>]+>', ' '))
             # KB numbers on a results page are NOT used: pages about other CVEs mention random KBs. Only Microsoft (MSRC) gives KBs.
-            # The sentences around the CVE number (result snippets) tell which product it is.
+            # Only the sentences that name this exact CVE (result titles and snippets) tell which product it is: engines also
+            # return pages about other CVEs (an Oracle or Android bulletin), and those must not decide the product.
             foreach ($sn in [regex]::Matches($plain, "[^.\r\n]{0,240}$([regex]::Escape($Cve))[^.\r\n]{0,240}", 'IgnoreCase')) { [void]$about.Append(" $($sn.Value)") }
             foreach ($v in [regex]::Matches($plain, '(?i)(?:fixed in|upgrade to|update to|patched in)\s+(?:version\s+)?v?(\d+(?:\.\d+){1,3})')) { if (-not $vers.Contains($v.Groups[1].Value)) { $vers.Add($v.Groups[1].Value) } }
             if (-not $n -and $html -match '(?i)captcha|unusual traffic|anomaly') { throw 'asked for a check (too many searches); try again later' }
@@ -2516,7 +2517,7 @@ function Find-CveInfo([string]$Cve, $Settings = $null, [scriptblock]$Step = $nul
         $o.Product = (@($fam | Select-Object -First 3) -join ', ') + $(if ($fam.Count -gt 3) { " and $($fam.Count - 3) more" })
     } elseif ($msTitle -and -not $o.AlsoEdge) { $o.Source = 'Microsoft'; $o.Vendor = 'Microsoft'; $o.Title = $msTitle; & $addLinks "https://msrc.microsoft.com/update-guide/vulnerability/$Cve" }
     & $say ([bool]$o.Kbs) 'Microsoft (MSRC)' $(if ($o.Kbs) { "$($o.Kbs.Count) update(s)" } elseif ($o.AlsoEdge) { 'a Chromium (Google Chrome) CVE; Microsoft Edge is affected too' } elseif ($msTitle) { 'a Microsoft CVE without a KB (cloud or app fix: see the link)' } else { 'not a Microsoft CVE' })
-    $other = -not $o.Kbs -and $o.Source -ne 'Microsoft'
+    $other = -not $o.Kbs -and $o.Source -ne 'Microsoft'; $notChrome = $false
     if ($other) {
         # 3. The official CVE record (the vendor writes it: product, affected versions, weakness)
         if ($Step) { & $Step $null 'CVE.org' 'reading the official CVE record' }
@@ -2526,6 +2527,7 @@ function Find-CveInfo([string]$Cve, $Settings = $null, [scriptblock]$Step = $nul
                 $o.Source = 'CVE.org'
                 if ($rec.Description) { $o.Title = $rec.Description }
                 $h2 = Find-CveProductHint "$($rec.Vendor) $($rec.Product) $($rec.Description) $(@($rec.Links) -join ' ')"
+                if ($rec.Product -and -not ($h2 -and $h2.Std -eq 'Chrome')) { $notChrome = $true }
                 if ($h2) { $hint = $h2 } elseif ($rec.Product) { $o.Vendor = $rec.Vendor; $o.Product = $(if ($rec.Vendor -and $rec.Product -notmatch [regex]::Escape($rec.Vendor)) { "$($rec.Vendor) $($rec.Product)" } else { $rec.Product }) }
                 if ($rec.Fixed) { $o.FixedVersion = $rec.Fixed }
                 $o.Affected = $rec.Affected; $o.Weakness = $rec.Cwe
@@ -2535,8 +2537,9 @@ function Find-CveInfo([string]$Cve, $Settings = $null, [scriptblock]$Step = $nul
             & $say ([bool]$rec) 'CVE.org' $(if (-not $rec) { 'no record yet' } elseif ($o.FixedVersion) { "$($rec.Vendor) $($rec.Product): fixed in $($o.FixedVersion)" } else { "$($rec.Vendor) $($rec.Product)".Trim() })
         } catch { $m = $_.Exception.Message; if ($m -match 'not found') { & $say $false 'CVE.org' 'not published yet' } else { $errs.Add("CVE.org: $m"); & $say $false 'CVE.org' $m } }
         & $setProduct $hint
-        # 4. The vendor's own release notes: Google Chrome (also when nothing says which product it is yet)
-        if (-not $hint -or $hint.Std -eq 'Chrome') {
+        # 4. The vendor's own release notes: Google Chrome, unless the official CVE record names another product
+        #    (Chrome fixes many CVEs a week, and the feed answers in a second; the web guess alone does not decide).
+        if (-not $notChrome) {
             if ($Step) { & $Step $null 'Vendor: Google Chrome Releases' 'is it in a Chrome security fix?' }
             try {
                 $cr = Get-ChromeReleaseFix $Cve
