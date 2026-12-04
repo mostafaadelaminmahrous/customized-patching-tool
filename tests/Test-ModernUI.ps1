@@ -1,4 +1,4 @@
-# Test-ModernUI.ps1 - checks the modern window (ModernUI.ps1 + ModernUI.xaml) without SCCM and without downloading.
+﻿# Test-ModernUI.ps1 - checks the modern window (ModernUI.ps1 + ModernUI.xaml) without SCCM and without downloading.
 # Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ModernUI.ps1
 # The window opens off screen with sample data, every page is saved as tests\results\modern-*.png, then it closes.
 # The tool's own settings are not changed (the window writes to the results folder in test mode).
@@ -35,7 +35,7 @@ $sampleWin = @(
     [pscustomobject]@{ KB = ''; Title = 'Microsoft Defender antivirus definitions'; Name = 'Defender'; Severity = ''; Exploited = $false; Cves = ''; SeverityText = 'Definitions'; Size = 120MB; Downloaded = $false; Result = $null }
 )
 $script:ModernProbe = {
-    Check 'window: 14 pages in the sidebar' (@($script:Pages.Keys).Count -eq 14)
+    Check 'window: 17 pages in the sidebar' (@($script:Pages.Keys).Count -eq 17) "$(@($script:Pages.Keys).Count)"
     Check 'window: footer credit is fixed' ($El.FooterCredit.Text -eq 'Developed by Mostafa Adel Amin')
     Check 'window: every named element was found' (-not @($El.Keys | Where-Object { -not $El[$_] })) (@($El.Keys | Where-Object { -not $El[$_] }) -join ', ')
     Check 'window: standard applications listed' (@($script:StdRows).Count -eq @($ProductInfo.Keys).Count -and @($script:StdRows).Count -gt 5)
@@ -75,6 +75,31 @@ $script:ModernProbe = {
         Check 'apps: added application appears ticked on Added by you' (@($El.AppsGrid.ItemsSource).Count -eq 1 -and $script:Added[0].Pick -and $El.TabAdded.Content -eq 'Added by you (1)')
     }
     $El.TabStd.IsChecked = $true
+
+    # CVE lookup with sample answers (the lookup itself is tested offline below)
+    Show-Page 'NavCve'
+    $El.CveInput.Text = 'Please fix CVE-2026-1001 and cve-2026-5555, CVE-2026-1001 again'
+    Check 'cve: numbers found in pasted text, no duplicates' ($El.CveCount.Text -eq '2 CVE number(s) found in the text') $El.CveCount.Text
+    $kbp = @{ KB5070001 = @('Windows Server 2022') }
+    $res = @(
+        [pscustomobject]@{ Cve = 'CVE-2026-1001'; Vendor = 'Microsoft'; Product = 'Windows Server 2022'; Title = 'Windows TCP/IP Remote Code Execution Vulnerability'; Severity = 'Critical'; Score = '9.8'; Exploited = $true; KevDue = '2026-12-20'; KevAction = ''; Kbs = @('KB5070001'); KbProducts = $kbp; FixedVersion = ''; FixedProduct = ''; Links = @('https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-1001'); Source = 'Microsoft'; Errors = @() }
+        [pscustomobject]@{ Cve = 'CVE-2026-5555'; Vendor = 'google'; Product = 'chrome'; Title = 'Heap overflow in WebP in Google Chrome'; Severity = 'High'; Score = '8.8'; Exploited = $false; KevDue = ''; KevAction = ''; Kbs = @(); KbProducts = @{}; FixedVersion = '140.0.7339.80'; FixedProduct = 'chrome'; Links = @('https://chromereleases.googleblog.com/'); Source = 'NVD'; Errors = @() }
+        [pscustomobject]@{ Cve = 'CVE-2026-7777'; Vendor = ''; Product = ''; Title = ''; Severity = ''; Score = ''; Exploited = $false; KevDue = ''; KevAction = ''; Kbs = @(); KbProducts = @{}; FixedVersion = ''; FixedProduct = ''; Links = @(); Source = 'Not found'; Errors = @() }
+    )
+    $items = @([pscustomobject]@{ Group = 'Windows Server 2022'; Name = 'Windows Server 2022'; KB = 'KB5070001'; Title = '2026-11 Cumulative Update for Microsoft server operating system version 21H2 for x64-based Systems (KB5070001)'; Version = 'KB5070001'; Date = Get-Date; Size = 400MB; CatalogId = '00000000-0000-0000-0000-000000000001'; Urls = $null; Sha512 = $null; Kind = 'catalog'; Severity = 'Critical'; Cves = 'CVE-2026-1001'; CveCount = 1; Exploited = $true; SeverityText = 'Critical (1 CVE looked up)'; Downloaded = $false })
+    Show-CveResult $res $items
+    Check 'cve: 3 rows, exploited first with a red pill' (@($El.CveGrid.ItemsSource).Count -eq 3 -and $script:CveRows[0].Cve -eq 'CVE-2026-1001' -and $script:CveRows[0].SevKind -eq 'bad') "$(@($El.CveGrid.ItemsSource).Count) $($script:CveRows[0].Cve) $($script:CveRows[0].SevKind)"
+    Check 'cve: Microsoft row shows the KB and its download' ($script:CveRows[0].Fix -eq 'KB5070001' -and $script:CveRows[0].Pill -eq '1 Microsoft download(s)') "$($script:CveRows[0].Fix) / $($script:CveRows[0].Pill)"
+    $chrome = @($script:CveRows | Where-Object Cve -eq 'CVE-2026-5555')[0]
+    Check 'cve: Chrome CVE maps to the Chrome download' ($chrome.App.Std -eq 'Chrome' -and $chrome.Fix -eq 'Version 140.0.7339.80 or later') "$($chrome.App.Std) / $($chrome.Fix)"
+    Check 'cve: unknown CVE says not found' (@($script:CveRows | Where-Object Cve -eq 'CVE-2026-7777')[0].Pill -eq 'Not found')
+    Save-ModernShot 'modern-cve.png' | Out-Null
+    foreach ($x in $script:StdRows) { if ($x.Id -eq 'Chrome') { $x.Pick = $false } }
+    $El.CveApps.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+    Check 'cve: Add apps ticks Chrome on Third-party apps' ($script:CurrentNav -eq 'NavApps' -and @($script:StdRows | Where-Object { $_.Id -eq 'Chrome' -and $_.Pick }).Count -eq 1)
+    $El.CveWin.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+    Check 'cve: Microsoft downloads open on the Windows updates page' ($script:CurrentNav -eq 'NavWinUpd' -and @($El.WinGrid.ItemsSource).Count -eq 1 -and $script:WinRows[0].Key -eq 'KB5070001')
+    Show-WinUpdItems $sampleWin
 
     Show-Page 'NavDashboard'
     Check 'dashboard: attention lists new apps and Windows updates' (@($El.AttnGrid.ItemsSource).Count -ge 5) "$(@($El.AttnGrid.ItemsSource).Count)"
@@ -126,6 +151,23 @@ $script:ModernProbe = {
 . (Join-Path $root 'ModernUI.ps1') -Probe $out
 if ($script:ProbeError) { Check 'window ran without errors' $false "$($script:ProbeError) at $($script:ProbeError.InvocationInfo.PositionMessage)" }
 else { Check 'window ran without errors' $true }
+# CVE lookup core without internet: Microsoft, NVD and CISA answers are replaced by samples.
+& {
+    . (Join-Path $root 'PatchingCore.ps1'); . (Join-Path $root 'SccmExtras.ps1')
+    $script:Sync = New-PatchSync
+    function Invoke-RestMethod { param($Uri) if ($Uri -match 'CVE-2026-1001') { [pscustomobject]@{ value = @([pscustomobject]@{ ID = '2026-Nov' }) } } else { $e = New-Object Net.WebException('404'); throw $e } }
+    function Get-MsrcDoc { param($Id) [pscustomobject]@{ ProductTree = [pscustomobject]@{ FullProductName = @([pscustomobject]@{ ProductID = '1'; Value = 'Windows Server 2022' }, [pscustomobject]@{ ProductID = '2'; Value = 'Windows 11 Version 24H2 for x64-based Systems' }) }
+        Vulnerability = @([pscustomobject]@{ CVE = 'CVE-2026-1001'; Title = [pscustomobject]@{ Value = 'Windows TCP/IP RCE' }; CVSSScoreSets = @([pscustomobject]@{ BaseScore = 9.8 })
+            Threats = @([pscustomobject]@{ Type = 3; Description = [pscustomobject]@{ Value = 'Critical' } }, [pscustomobject]@{ Type = 1; Description = [pscustomobject]@{ Value = 'Publicly Disclosed:No;Exploited:Yes' } })
+            Remediations = @([pscustomobject]@{ Type = 2; Description = [pscustomobject]@{ Value = '5070001' }; ProductID = @('1') }, [pscustomobject]@{ Type = 2; Description = [pscustomobject]@{ Value = '5070002' }; ProductID = @('2') }) }) } }
+    function Get-NvdCve { param($Cve) [pscustomobject]@{ id = $Cve; descriptions = @([pscustomobject]@{ lang = 'en'; value = 'Heap overflow in Google Chrome' }); metrics = [pscustomobject]@{ cvssMetricV31 = @([pscustomobject]@{ cvssData = [pscustomobject]@{ baseScore = 8.8; baseSeverity = 'HIGH' } }) }
+        references = @([pscustomobject]@{ url = 'https://chromereleases.googleblog.com/x'; tags = @('Vendor Advisory') }); configurations = @([pscustomobject]@{ nodes = @([pscustomobject]@{ cpeMatch = @([pscustomobject]@{ vulnerable = $true; criteria = 'cpe:2.3:a:google:chrome:*:*:*:*:*:*:*:*'; versionEndExcluding = '140.0.7339.80' }) }) }) } }
+    function Get-KevIndex { @{ 'CVE-2026-5555' = [pscustomobject]@{ cveID = 'CVE-2026-5555'; dueDate = '2026-12-24'; requiredAction = 'Apply updates per vendor instructions.'; vendorProject = 'Google'; product = 'Chromium' } } }
+    $ms = Find-CveInfo 'cve-2026-1001'
+    Check 'cve core: Microsoft CVE gives KBs, severity, exploited' ($ms.Source -eq 'Microsoft' -and (@($ms.Kbs) -join ',') -eq 'KB5070001,KB5070002' -and $ms.Severity -eq 'Critical' -and $ms.Exploited -and $ms.Score -eq '9.8') "$($ms.Source) $(@($ms.Kbs) -join ',') $($ms.Severity) $($ms.Exploited) $($ms.Score)"
+    $ch = Find-CveInfo 'CVE-2026-5555'
+    Check 'cve core: other vendor gives fixed version, CISA exploited' ($ch.Source -eq 'NVD' -and $ch.FixedVersion -eq '140.0.7339.80' -and $ch.Product -eq 'chrome' -and $ch.Severity -eq 'High' -and $ch.Exploited -and $ch.KevDue -eq '2026-12-24') "$($ch.Source) $($ch.FixedVersion) $($ch.Product) $($ch.Severity) $($ch.Exploited)"
+}
 foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-publish.png', 'modern-vuln.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
     $f = Join-Path $out $p
     Check "screenshot $p" ((Test-Path $f) -and (Get-Item $f).Length -gt 10KB)

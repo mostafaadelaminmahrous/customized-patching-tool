@@ -1,4 +1,4 @@
-# TenableCore.ps1 - vulnerability remediation from Tenable reports for the Customized Patching Tool.
+﻿# TenableCore.ps1 - vulnerability remediation from Tenable reports for the Customized Patching Tool.
 # Dot-sourced by SccmExtras.ps1 (so it is loaded wherever SCCM work runs).
 #
 #   Stage 1 (offline): read a Tenable report (.csv or .nessus) WITHOUT the hosts/IPs, and find the fix for every
@@ -2256,4 +2256,132 @@ function New-VulnReport([string]$Path, $Settings = $null, $Risk = @{}) {
     [void]$h.Append("<h2>SLA rules</h2><div>Critical $($Settings.Sla.Critical) days, High $($Settings.Sla.High), Medium $($Settings.Sla.Medium), Low $($Settings.Sla.Low), counted from the first scan that found the vulnerability.</div></body></html>")
     Set-Content -LiteralPath $Path -Value $h.ToString() -Encoding UTF8
     [pscustomobject]@{ File = $Path; Open = @($vul).Count; Overdue = $overdue }
+}
+
+# ---------------------------------------------------------------- CVE lookup page (modern window)
+# What fixes one CVE, from free public sources (no key, no account; only the CVE number is sent):
+#   Microsoft (api.msrc.microsoft.com): title, severity, exploited, and the KBs per product;
+#   other vendors (NVD): description, CVSS, the first fixed version of the application and the vendor's advisory;
+#   CISA KEV: exploited in the wild, and the date CISA wants it fixed by.
+$script:CveRank = @{ Critical = 4; High = 3; Important = 3; Medium = 2; Moderate = 2; Low = 1 }
+function ConvertTo-CveList([string]$Text) { @([regex]::Matches([string]$Text, '(?i)CVE-\d{4}-\d{4,7}') | ForEach-Object { $_.Value.ToUpper() } | Select-Object -Unique) }
+function Find-CveInfo([string]$Cve) {
+    $Cve = $Cve.ToUpper()
+    $o = [pscustomobject]@{ Cve = $Cve; Vendor = ''; Product = ''; Title = ''; Severity = ''; Score = ''; Exploited = $false; KevDue = ''; KevAction = ''
+        Kbs = @(); KbProducts = @{}; FixedVersion = ''; FixedProduct = ''; Links = @(); Source = ''; Errors = @() }
+    $errs = New-Object System.Collections.Generic.List[string]
+    # 1. Microsoft
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch { }
+    $u = $null
+    try { $u = Invoke-RestMethod -Uri "https://api.msrc.microsoft.com/cvrf/v3.0/updates('$Cve')" -Headers @{ Accept = 'application/json' } -UseBasicParsing -TimeoutSec 60 }
+    catch { $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { }; if ($code -ne 404) { $errs.Add("Microsoft (api.msrc.microsoft.com): $($_.Exception.Message)") } }
+    foreach ($doc in @(@($u.value) | ForEach-Object { [string]$_.ID } | Where-Object { $_ } | Select-Object -Unique)) {
+        try { $d = Get-MsrcDoc $doc } catch { $errs.Add("Microsoft release $($doc): $($_.Exception.Message)"); continue }
+        $names = @{}; foreach ($p in @($d.ProductTree.FullProductName)) { $names[[string]$p.ProductID] = [string]$p.Value }
+        foreach ($v in @($d.Vulnerability | Where-Object { [string]$_.CVE -eq $Cve })) {
+            $o.Source = 'Microsoft'; $o.Vendor = 'Microsoft'
+            if (-not $o.Title) { $o.Title = [string]$v.Title.Value }
+            foreach ($t in @($v.Threats | Where-Object { $_.Type -eq 3 })) { $s = [string]$t.Description.Value; if ($script:CveRank[$s] -gt [int]$script:CveRank[$o.Severity]) { $o.Severity = $s } }
+            if (@($v.Threats | Where-Object { $_.Type -eq 1 -and [string]$_.Description.Value -match 'Exploited:Yes' }).Count) { $o.Exploited = $true }
+            $sc = @(@($v.CVSSScoreSets) | ForEach-Object { [double]$_.BaseScore } | Sort-Object -Descending)[0]; if ($sc) { $o.Score = '{0:0.0}' -f $sc }
+            foreach ($r in @($v.Remediations | Where-Object { $_.Type -eq 2 })) {
+                $kb = [string]$r.Description.Value
+                if ($kb -notmatch '^\d{6,8}$') { continue }
+                $kb = "KB$kb"
+                if (-not $o.KbProducts.ContainsKey($kb)) { $o.KbProducts[$kb] = New-Object System.Collections.Generic.List[string] }
+                foreach ($p in @(@($r.ProductID) | ForEach-Object { $names[[string]$_] } | Where-Object { $_ })) { if (-not $o.KbProducts[$kb].Contains($p)) { $o.KbProducts[$kb].Add($p) } }
+            }
+            $o.Links = @("https://msrc.microsoft.com/update-guide/vulnerability/$Cve")
+        }
+    }
+    if ($o.KbProducts.Count) {
+        # Windows first, then the rest; the products in short ("Windows Server 2022, Windows 11 ...").
+        $o.Kbs = @($o.KbProducts.Keys | Sort-Object { if (@($o.KbProducts[$_]) -match 'Windows Server') { 0 } elseif (@($o.KbProducts[$_]) -match 'Windows') { 1 } else { 2 } }, { $_ })
+        $fam = @($o.KbProducts.Values | ForEach-Object { $_ } | ForEach-Object { ($_ -replace '\s+(for|on)\s+.*$', '' -replace '\s+\(.*$', '').Trim() } | Select-Object -Unique)
+        $o.Product = (@($fam | Select-Object -First 3) -join ', ') + $(if ($fam.Count -gt 3) { " and $($fam.Count - 3) more" })
+    }
+    # 2. Other vendors (and the description when Microsoft does not know the CVE)
+    if ($o.Source -ne 'Microsoft') {
+        try {
+            $rec = Get-NvdCve $Cve
+            if ($rec) {
+                $o.Source = 'NVD'
+                $o.Title = [string](@($rec.descriptions | Where-Object { $_.lang -eq 'en' })[0].value)
+                foreach ($k in 'cvssMetricV40', 'cvssMetricV31', 'cvssMetricV30', 'cvssMetricV2') {
+                    $m = @($rec.metrics.$k)[0]
+                    if ($m) { $o.Score = '{0:0.0}' -f [double]$m.cvssData.baseScore; $o.Severity = ((@([string]$m.cvssData.baseSeverity, [string]$m.baseSeverity) | Where-Object { $_ })[0]); break }
+                }
+                if ($o.Severity) { $o.Severity = (Get-Culture).TextInfo.ToTitleCase($o.Severity.ToLower()) }
+                if ($rec.cisaExploitAdd) { $o.Exploited = $true }
+                $f = Read-NvdFix $rec
+                $o.Links = @($f.Links | Select-Object -First 6)
+                if ($f.Fixed) { $o.Vendor = $f.Fixed.Vendor; $o.FixedProduct = $f.Fixed.Product; $o.FixedVersion = $f.Fixed.Version; $o.Product = $f.Fixed.Product }
+                else {
+                    $cpe = @(@($rec.configurations) | ForEach-Object { $_.nodes } | ForEach-Object { $_.cpeMatch } | Where-Object { $_.vulnerable } | ForEach-Object { ([string]$_.criteria).Split(':') } | Select-Object -First 5)
+                    if ($cpe.Count -ge 5) { $o.Vendor = $cpe[3]; $o.Product = ($cpe[4] -replace '_', ' ') }
+                }
+            }
+        } catch { $errs.Add("NVD: $($_.Exception.Message)") }
+    }
+    # 3. CISA KEV
+    try {
+        $k = (Get-KevIndex)[$Cve]
+        if ($k) { $o.Exploited = $true; $o.KevDue = [string]$k.dueDate; $o.KevAction = [string]$k.requiredAction; if (-not $o.Product) { $o.Vendor = [string]$k.vendorProject; $o.Product = [string]$k.product } }
+    } catch { $errs.Add("CISA KEV: $($_.Exception.Message)") }
+    if (-not $o.Source -and -not $errs.Count) { $o.Source = 'Not found' }
+    $o.Errors = @($errs)
+    $o
+}
+
+# Whole lookup (background runspace of the modern window). $Sync.CveResult = one object per CVE,
+# $Sync.CveItems = the Microsoft Update Catalog entries of their KBs (x64, ready for the Windows updates page).
+function Start-CveLookupRun([hashtable]$Sync, [string[]]$Cves, [string]$TargetFolder, [string]$LogFolder, [bool]$Catalog = $true) {
+    $script:Sync = $Sync; $script:TargetFolder = $TargetFolder
+    $out = New-Object System.Collections.Generic.List[object]; $items = New-Object System.Collections.Generic.List[object]
+    try {
+        $logDir = if ($LogFolder) { $LogFolder } elseif ($TargetFolder) { Join-Path $TargetFolder 'Logs' } else { Join-Path $env:TEMP 'CustomizedPatchingTool' }
+        New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+        $script:LogFile = Join-Path $logDir ("CveLookup_{0:yyyy-MM-dd_HHmmss}.log" -f (Get-Date)); $Sync.LogFile = $script:LogFile
+        $Sync.Steps = @($Cves).Count + $(if ($Catalog) { 1 } else { 0 })
+        foreach ($c in @($Cves)) {
+            Assert-NotCancelled
+            Set-Status "$($c): asking Microsoft, NVD and CISA"
+            $i = Find-CveInfo $c
+            $out.Add($i)
+            $what = if ($i.Kbs) { "Microsoft: $(@($i.Kbs).Count) update(s) ($((@($i.Kbs) | Select-Object -First 4) -join ', ')$(if (@($i.Kbs).Count -gt 4) { ', ...' }))" } elseif ($i.FixedVersion) { "$($i.Product): fixed in version $($i.FixedVersion)" } elseif ($i.Source -eq 'Not found') { 'not found in Microsoft, NVD or CISA' } else { "$($i.Product) $(if ($i.Links) { '(see the vendor advisory)' })".Trim() }
+            Write-Log "$($c): $what$(if ($i.Exploited) { '; EXPLOITED in the wild' })" $(if ($i.Errors) { 'WARN' } elseif ($i.Source -eq 'Not found') { 'WARN' } else { 'OK' })
+            foreach ($e in $i.Errors) { Write-Log "$($c): $e" 'WARN' }
+            $Sync.Step++
+        }
+        if ($Catalog) {
+            $kbs = @($out | Where-Object { $_.Kbs } | ForEach-Object { $_.Kbs } | Select-Object -Unique | Select-Object -First 30)
+            $n = 0
+            foreach ($kb in $kbs) {
+                Assert-NotCancelled
+                $n++; Set-Status "$($kb): finding the download in the Microsoft Update Catalog ($n of $($kbs.Count))"
+                $cv = @($out | Where-Object { $_.Kbs -contains $kb })
+                try {
+                    $hits = @(Search-MsCatalog $kb | Where-Object { $_.KB -eq $kb -and -not (Test-CatalogNot $_.Title) -and $_.Title -notmatch '(?i)\bx86\b|32-bit|ARM64' } | Sort-Object Date -Descending | Select-Object -First 12)
+                    foreach ($h in $hits) {
+                        $prod = (($h.Products -split ',')[0]).Trim(); if (-not $prod) { $prod = 'Microsoft' }
+                        $sev = @($cv | ForEach-Object Severity | Sort-Object { [int]$script:CveRank[$_] } -Descending)[0]
+                        $items.Add([pscustomobject]@{ Group = $prod; Name = $prod; KB = $kb; Title = $h.Title; Version = $kb; Date = $h.Date; Size = $h.Size; CatalogId = $h.Id; Urls = $null; Sha512 = $null; Kind = 'catalog'
+                            Severity = [string]$sev; Cves = (@($cv | ForEach-Object Cve) -join ', '); CveCount = $cv.Count; Exploited = [bool]@($cv | Where-Object Exploited).Count
+                            SeverityText = "$sev ($($cv.Count) CVE$(if ($cv.Count -ne 1) { 's' }) looked up)"; Downloaded = $false })
+                    }
+                    if (-not $hits) { Write-Log "$($kb): no x64 download in the Microsoft Update Catalog (it may be an Office / Click-to-Run or cloud fix: see the Microsoft link)" 'WARN' }
+                } catch { Write-Log "$($kb): $($_.Exception.Message)" 'WARN' }
+            }
+            if ($TargetFolder) { foreach ($i in $items) { try { $i.Downloaded = [bool](Test-WindowsUpdateDownloaded $i) } catch { } } }
+            $Sync.Step++
+        }
+        $Sync.Status = if ($Sync.Cancel) { 'Cancelled' } elseif (@($out | Where-Object { $_.Errors }).Count) { 'Finished with errors' } else { 'Finished' }
+    } catch {
+        $Sync.Status = "Failed: $($_.Exception.Message)"
+        Write-Log $_.Exception.Message 'ERROR'
+    } finally {
+        $Sync.CveResult = @($out.ToArray()); $Sync.CveItems = @($items.ToArray())
+        $Sync.Done = $true
+    }
 }

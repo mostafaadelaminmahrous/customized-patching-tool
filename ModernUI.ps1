@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Customized Patching Tool, modern window (WPF). Start it with CustomizedPatchingTool-Modern.cmd.
     Same engine, settings and files as the classic window (PatchingTool-GUI.ps1):
@@ -289,7 +289,7 @@ $El.SetClassic.Add_Click({
 
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
-    NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'
+    NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'; NavCve = 'PageCve'
     NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavWinToSccm = 'PageTool'; NavSccmLog = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
@@ -805,12 +805,115 @@ function Show-AppResults($Summary) {
     $El.AppsGrid.Items.Refresh()
 }
 
+# ---------------------------------------------------------------- CVE lookup page
+# Microsoft CVEs: the KBs and their Update Catalog downloads (shown on the Windows updates page, where Download and
+# Send to SCCM work as usual). Other vendors: the first fixed version; the application is added to Third-party apps
+# when this tool can download it.
+$script:CveRows = @(); $script:CveItems = @()
+function Get-CveNumbers([string]$Text) { @([regex]::Matches([string]$Text, '(?i)CVE-\d{4}-\d{4,7}') | ForEach-Object { $_.Value.ToUpper() } | Select-Object -Unique) }
+$script:CveRankUi = @{ Critical = 4; High = 3; Important = 3; Medium = 2; Moderate = 2; Low = 1 }
+function Find-CveApp($Info) {
+    $p = (" $($Info.Product) $($Info.FixedProduct) ").ToLower() -replace '_', ' '; $v = ([string]$Info.Vendor).ToLower()
+    $std = if ($p -match 'chrome') { 'Chrome' } elseif ($p -match 'firefox') { 'Firefox' } elseif ($p -match '\bedge\b') { 'Edge' } elseif ($p -match '7-?zip') { '7Zip' }
+        elseif ($p -match 'winscp') { 'WinSCP' } elseif ($p -match 'winrar') { 'WinRAR' } elseif ($p -match 'notepad\+\+') { 'NotepadPP' }
+        elseif ($v -match 'adobe' -and $p -match 'acrobat|reader') { 'AcroReader' } elseif ($v -match 'oracle' -and $p -match '\bjdk\b') { 'JavaJDK' }
+        elseif ($v -match 'oracle' -and $p -match '\bjre\b|java se|\bjava\b') { 'JavaJRE' } elseif ($v -match 'vmware' -and $p -match '\btools\b') { 'VMwareTools' } else { $null }
+    if ($std -and $ProductInfo.Contains($std)) { return [pscustomobject]@{ Std = $std; Item = $null; Name = $ProductInfo[$std] } }
+    # The Windows app list (AppCatalog.csv): same name, or the name with the vendor in front.
+    $key = (([string]$Info.Product) -replace '[^a-zA-Z0-9]', '').ToLower()
+    if ($key.Length -lt 3) { return $null }
+    $hit = @($catalogRows | Where-Object { $n = ($_.Name -replace '[^a-zA-Z0-9]', '').ToLower(); $n -eq $key -or $n -eq (($v -replace '[^a-z0-9]', '') + $key) } | Select-Object -First 1)[0]
+    if (-not $hit) { $hit = @($catalogRows | Where-Object { ($_.Name -replace '[^a-zA-Z0-9]', '').ToLower() -like "$key*" -and $_.Publisher -match [regex]::Escape(($v -split '\s')[0]) } | Select-Object -First 1)[0] }
+    if ($hit) { [pscustomobject]@{ Std = $null; Item = $hit; Name = $hit.Name } } else { $null }
+}
+function Show-CveResult($Result, $Items) {
+    $script:CveItems = @($Items)
+    $script:CveRows = @(foreach ($i in @($Result)) {
+        $app = if (-not $i.Kbs) { Find-CveApp $i } else { $null }
+        $fix = if ($i.Kbs) { "$((@($i.Kbs) | Select-Object -First 3) -join ', ')$(if (@($i.Kbs).Count -gt 3) { " +$(@($i.Kbs).Count - 3) more" })" }
+               elseif ($i.FixedVersion) { "Version $($i.FixedVersion) or later" } elseif ($i.KevAction) { $i.KevAction } elseif ($i.Links) { 'See the vendor advisory' } else { '-' }
+        $o = [pscustomobject]@{ Cve = $i.Cve; Product = $(if ($i.Product) { $i.Product } elseif ($i.Vendor) { $i.Vendor } else { '-' }); Title = ([string]$i.Title -replace '\s+', ' ').Trim(); Fix = $fix
+            Rank = [int]$script:CveRankUi[[string]$i.Severity] + $(if ($i.Exploited) { 10 } else { 0 }); Info = $i; App = $app
+            Downloads = @($script:CveItems | Where-Object { $_.Cves -match [regex]::Escape($i.Cve) }).Count }
+        $sev = if ($i.Exploited) { 'Exploited' } elseif ($i.Severity) { [string]$i.Severity } else { '-' }
+        Set-Pill $o "$sev$(if ($i.Score -and -not $i.Exploited) { " $($i.Score)" })" $(if ($i.Exploited -or $sev -eq 'Critical') { 'bad' } elseif ($sev -in 'High', 'Important') { 'warn' } elseif ($sev -eq '-') { 'none' } else { 'info' }) -Sev
+        if ($i.Kbs -and $o.Downloads) { Set-Pill $o "$($o.Downloads) Microsoft download(s)" 'good' }
+        elseif ($i.Kbs) { Set-Pill $o 'Microsoft KB (see link)' 'info' }
+        elseif ($app) { Set-Pill $o "$($app.Name): can download" 'good' }
+        elseif ($i.Source -eq 'Not found') { Set-Pill $o 'Not found' 'none' }
+        elseif ($i.Errors -and -not $i.Source) { Set-Pill $o 'Lookup failed' 'bad' }
+        else { Set-Pill $o 'Vendor advisory only' 'warn' }
+        $o })
+    $script:CveRows = @($script:CveRows | Sort-Object Rank -Descending)
+    $El.CveGrid.ItemsSource = @($script:CveRows)
+    $El.CveEmpty.Visibility = if ($script:CveRows) { 'Collapsed' } else { 'Visible' }
+    $apps = @($script:CveRows | Where-Object App).Count
+    $El.CveInfo.Text = if (-not $script:CveRows) { '' } else { "$($script:CveRows.Count) CVE(s): $(@($script:CveRows | Where-Object { $_.Info.Kbs }).Count) fixed by Microsoft updates ($(@($script:CveItems).Count) download(s)), $apps by an application this tool downloads, $(@($script:CveRows | Where-Object { $_.Info.Exploited }).Count) exploited in the wild." }
+    $El.CveWin.IsEnabled = [bool]@($script:CveItems).Count
+    $El.CveApps.IsEnabled = [bool]$apps
+}
+function Update-CveCount { $n = @(Get-CveNumbers $El.CveInput.Text).Count; $El.CveCount.Text = if ($n) { "$n CVE number(s) found in the text" } else { '' } }
+$El.CveInput.Add_TextChanged({ Update-CveCount })
+$El.CveClear.Add_Click({ $El.CveInput.Text = ''; Show-CveResult @() @() })
+$El.CveFind.Add_Click({
+    $cves = @(Get-CveNumbers $El.CveInput.Text)
+    if (-not $cves) { Show-Toast 'No CVE number' 'Type or paste numbers like CVE-2024-38063.' 'warn'; return }
+    if ($cves.Count -gt 50) { Show-Toast 'Only the first 50 CVEs' 'NVD answers about 5 requests per 30 seconds without a key, so long lists are slow.' 'warn'; $cves = @($cves | Select-Object -First 50) }
+    Set-PrefValue 'CveLast' ($cves -join ', '); Save-Pref
+    Start-Engine 'Cve' "Looking up $($cves.Count) CVE(s)" ($cves.Count + 1) {
+        param($CorePath, $Sync, $Cves, $Target, $LogFolder, $Catalog)
+        . $CorePath
+        . (Join-Path (Split-Path $CorePath) 'SccmExtras.ps1')
+        Start-CveLookupRun -Sync $Sync -Cves $Cves -TargetFolder $Target -LogFolder $LogFolder -Catalog $Catalog
+    } @($CorePath, $null, $cves, $El.SetTarget.Text, $El.SetLog.Text, [bool]$El.CveCatalog.IsChecked)
+})
+$El.CveWin.Add_Click({
+    if (-not $script:CveItems) { return }
+    Show-WinUpdItems @($script:CveItems); $script:WinChecked = $true
+    Show-Page 'NavWinUpd'
+    Show-Toast "$(@($script:CveItems).Count) Microsoft download(s) for your CVEs" 'They are listed here: tick what you need, then Download or Send to SCCM.' 'info'
+})
+$El.CveApps.Add_Click({
+    $added = @()
+    foreach ($r in @($script:CveRows | Where-Object App)) {
+        if ($r.App.Std) { foreach ($x in $script:StdRows) { if ($x.Id -eq $r.App.Std) { $x.Pick = $true } }; $added += $r.App.Name }
+        else { $before = $script:Added.Count; Add-CatalogApp $r.App.Item; if ($script:Added.Count -gt $before -or ($script:Added | Where-Object WingetId -eq $r.App.Item.WingetId)) { $added += $r.App.Name } }
+    }
+    $added = @($added | Select-Object -Unique)
+    if (-not $added) { return }
+    $El.TabStd.IsChecked = -not @($script:CveRows | Where-Object { $_.App -and -not $_.App.Std }).Count
+    $El.TabAdded.IsChecked = -not $El.TabStd.IsChecked
+    Show-Page 'NavApps'; Update-AppsTabs; $El.AppsGrid.Items.Refresh(); Update-AppsSelection
+    Show-Toast "$($added.Count) application(s) ticked" "$($added -join ', '). Click Download (the latest version contains the fix), then Send to SCCM." 'good'
+})
+$El.CveOpen.Add_Click({
+    $r = $El.CveGrid.SelectedItem
+    if (-not $r) { Show-Toast 'Select a CVE first' '' 'warn'; return }
+    $u = @($r.Info.Links)[0]; if (-not $u) { $u = "https://nvd.nist.gov/vuln/detail/$($r.Cve)" }
+    Start-Process $u
+})
+$El.CveGrid.Add_MouseDoubleClick({ $r = $El.CveGrid.SelectedItem; if ($r) {
+    $i = $r.Info
+    $t = "$($i.Cve)  $(if ($i.Severity) { "($($i.Severity)$(if ($i.Score) { ", CVSS $($i.Score)" }))" })`n`n$($r.Title)`n`nProduct: $($r.Product)`nFix: $(if ($i.Kbs) { (@($i.Kbs) -join ', ') } else { $r.Fix })"
+    if ($i.Kbs) { $t += "`n`n" + ((@($i.Kbs) | Select-Object -First 12 | ForEach-Object { "$_ : $((@($i.KbProducts[$_]) | Select-Object -First 3) -join '; ')" }) -join "`n") }
+    if ($i.Exploited) { $t += "`n`nEXPLOITED in the wild$(if ($i.KevDue) { " (CISA: fix by $($i.KevDue))" })" }
+    if ($i.Links) { $t += "`n`nAdvisory: $(@($i.Links)[0])" }
+    if ($i.Errors) { $t += "`n`nLookups that failed:`n$(@($i.Errors) -join "`n")" }
+    Show-Message $t 'CVE lookup' } })
+$El.CveCopy.Add_Click({
+    if (-not $script:CveRows) { return }
+    $txt = "CVE`tSeverity`tExploited`tProduct`tFix`tWhat it is`n" + (($script:CveRows | ForEach-Object { "$($_.Cve)`t$($_.Info.Severity) $($_.Info.Score)`t$(if ($_.Info.Exploited) { 'Yes' })`t$($_.Product)`t$(if ($_.Info.Kbs) { @($_.Info.Kbs) -join ', ' } else { $_.Fix })`t$($_.Title)" }) -join "`n")
+    try { [Windows.Clipboard]::SetText($txt); Show-Toast 'Copied' 'Paste it into Excel or an e-mail.' 'good' } catch { Show-Toast 'The clipboard is busy' 'Try again in a moment.' 'warn' }
+})
+$El.CveInput.Text = [string](Get-PrefValue 'CveLast' '')
+Show-CveResult @() @()
+
 # ---------------------------------------------------------------- background runs (one at a time) and the run panel
 $script:sync = $null; $script:ps = $null; $script:handle = $null
 $script:lastBytes = 0L; $script:lastTick = [DateTime]::Now; $script:speed = 0
 $script:RunTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(300) }
 function Set-Running([bool]$Running) {
-    foreach ($b in 'WinCheck', 'DashCheck', 'SetSave') { $El[$b].IsEnabled = -not $Running }
+    foreach ($b in 'WinCheck', 'DashCheck', 'SetSave', 'CveFind') { $El[$b].IsEnabled = -not $Running }
     $El.RunCancel.Visibility = if ($Running) { 'Visible' } else { 'Collapsed' }
     $El.RunHide.Visibility = if ($Running) { 'Collapsed' } else { 'Visible' }
     Update-WinSelection; Update-AppsSelection
@@ -841,7 +944,7 @@ $script:TickBody = {
     $line = $null
     while ($s.LogQueue.TryDequeue([ref]$line)) { Add-LogLine $line }
     $El.RunOverall.Value = [Math]::Min($s.Step, $El.RunOverall.Maximum)
-    $El.RunOverallText.Text = if ($script:RunKind -eq 'WinUpd') { "Overall: $($s.Step) of $($s.Steps) done" } else { "Overall: $($s.Step) of $($s.Steps) applications done" }
+    $El.RunOverallText.Text = if ($script:RunKind -eq 'Cve') { "Overall: $($s.Step) of $($s.Steps) steps done" } elseif ($script:RunKind -eq 'WinUpd') { "Overall: $($s.Step) of $($s.Steps) done" } else { "Overall: $($s.Step) of $($s.Steps) applications done" }
     $now = [DateTime]::Now; $elapsed = ($now - $script:lastTick).TotalSeconds
     if ($elapsed -ge 1) { $delta = $s.Bytes - $script:lastBytes; $script:speed = if ($delta -gt 0) { $delta / $elapsed } else { 0 }; $script:lastBytes = $s.Bytes; $script:lastTick = $now }
     $speedText = if ($script:speed -gt 0) { " at $(Format-Size $script:speed)/s" } else { '' }
@@ -865,7 +968,13 @@ function Complete-Run {
     try { $script:ps.Runspace.Close(); $script:ps.Dispose() } catch { }
     Set-Running $false
     $ok = $s.Status -eq 'Finished'
-    if ($script:RunKind -eq 'WinUpd') {
+    if ($script:RunKind -eq 'Cve') {
+        Show-CveResult $s.CveResult $s.CveItems
+        $El.RunTitle.Text = "CVE lookup: $($s.Status)"
+        $ms = @($s.CveResult | Where-Object { $_.Kbs }).Count; $other = @($s.CveResult | Where-Object { -not $_.Kbs -and $_.Source -ne 'Not found' }).Count
+        Show-Toast "CVE lookup: $($s.Status)" "$ms fixed by Microsoft updates, $other by other vendors$(if (@($s.CveItems).Count) { "; $(@($s.CveItems).Count) Microsoft download(s) found" })" $(if ($ok) { 'good' } else { 'warn' })
+        Add-Activity "CVE lookup: $(@($s.CveResult).Count) CVE(s), $ms Microsoft, $other other vendors" $(if ($ok) { 'info' } else { 'bad' })
+    } elseif ($script:RunKind -eq 'WinUpd') {
         Show-WinUpdItems $s.WinUpdResult
         $failed = @($s.WinUpdResult | Where-Object { $_.Result -like 'FAILED*' }); $errs = @($s.WinUpdErrors)
         $El.RunTitle.Text = "Windows updates: $($s.Status)"
