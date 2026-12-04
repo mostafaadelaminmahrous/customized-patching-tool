@@ -12,7 +12,7 @@ function Send-ManualRunAlert([string]$Title, $Rows, [string]$ReportPath) {
 # Reports and alerts window: email (SMTP) and Microsoft Teams, saved in notify-settings.json in the tool folder.
 function Show-NotifyDialog {
     $n = Get-NotifySettings
-    $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'Reports and alerts'; Size = New-Object Drawing.Size(640, 600)
+    $dlg = New-Object Windows.Forms.Form -Property @{ Text = 'Reports and alerts'; Size = New-Object Drawing.Size(640, 610)
         StartPosition = 'CenterParent'; Font = $form.Font; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; ShowInTaskbar = $false }
     $add = { param($t, $p, $parent = $dlg) $c = New-Object "Windows.Forms.$t" -Property $p; $parent.Controls.Add($c); $c }
     & $add Label @{ Text = 'Every run writes a report (HTML page + CSV) to the Reports folder inside the log folder. Scheduled runs can also send it by email and to a Teams channel.'; Location = '12,10'; Size = '600,34'; ForeColor = 'Gray' } | Out-Null
@@ -31,24 +31,24 @@ function Show-NotifyDialog {
     & $add Label @{ Text = '(several: separate with ;)'; Location = '110,138'; AutoSize = $true; ForeColor = 'Gray' } $g1 | Out-Null
     $chkAuth = & $add CheckBox @{ Text = 'The SMTP server needs an account:'; Location = '12,164'; AutoSize = $true; Checked = [bool]$n.UseCredential } $g1
     $btnAcct = & $add Button @{ Text = 'SMTP account...'; Location = '250,160'; Size = '120,26' } $g1
-    $lblAcct = & $add Label @{ Location = '378,166'; Size = '210,18'; ForeColor = 'Gray' } $g1
+    $lblAcct = & $add Label @{ Location = '378,158'; Size = '214,34'; ForeColor = 'Gray' } $g1   # two lines when the account name is long
     $showAcct = { $c = Get-NotifyCredential; $lblAcct.Text = if ($c) { "$($c.UserName) (saved encrypted)" } else { 'none saved (uses this Windows account)' } }
     & $showAcct
     $btnAcct.Add_Click({ $c = $host.UI.PromptForCredential('SMTP account', 'Account for the SMTP server. Saved encrypted for you on this PC only.', '', ''); if ($c) { Save-NotifyCredential $c; & $showAcct; $chkAuth.Checked = $true } })
 
-    $g2 = & $add GroupBox @{ Text = 'Microsoft Teams'; Location = '12,256'; Size = '600,110' }
+    $g2 = & $add GroupBox @{ Text = 'Microsoft Teams'; Location = '12,256'; Size = '600,122' }
     $chkTeams = & $add CheckBox @{ Text = 'Post to a Teams channel'; Location = '12,22'; AutoSize = $true; Checked = [bool]$n.TeamsEnabled } $g2
     & $add Label @{ Text = 'Webhook URL:'; Location = '12,54'; AutoSize = $true } $g2 | Out-Null
     $txtHook = & $add TextBox @{ Location = '110,50'; Width = 470; Text = [string]$n.TeamsWebhook } $g2
-    & $add Label @{ Text = 'In Teams: channel > Workflows > "Post to a channel when a webhook request is received", then paste its URL here.'; Location = '12,78'; Size = '580,28'; ForeColor = 'Gray' } $g2 | Out-Null
+    & $add Label @{ Text = 'In Teams: channel > Workflows > "Post to a channel when a webhook request is received", then paste its URL here.'; Location = '12,78'; Size = '580,36'; ForeColor = 'Gray' } $g2 | Out-Null
 
-    $chkOnly = & $add CheckBox @{ Text = 'Only when something was new or failed (no message for "nothing new")'; Location = '12,376'; AutoSize = $true; Checked = [bool]$n.OnlyWhenSomething }
-    $chkManual = & $add CheckBox @{ Text = 'Also after runs started in this window (not only scheduled runs)'; Location = '12,400'; AutoSize = $true; Checked = [bool]$n.AfterManualRuns }
-    $chkCsv = & $add CheckBox @{ Text = 'Attach the CSV report to the email'; Location = '12,424'; AutoSize = $true; Checked = [bool]$n.AttachCsv }
-    $lblTest = & $add Label @{ Location = '12,456'; Size = '600,36' }
-    $btnTest = & $add Button @{ Text = 'Send test'; Location = '12,500'; Size = '100,30' }
-    $btnOk = & $add Button @{ Text = 'Save'; Location = '420,500'; Size = '90,30' }
-    $btnX = & $add Button @{ Text = 'Close'; Location = '522,500'; Size = '90,30'; DialogResult = 'Cancel' }
+    $chkOnly = & $add CheckBox @{ Text = 'Only when something was new or failed (no message for "nothing new")'; Location = '12,388'; AutoSize = $true; Checked = [bool]$n.OnlyWhenSomething }
+    $chkManual = & $add CheckBox @{ Text = 'Also after runs started in this window (not only scheduled runs)'; Location = '12,412'; AutoSize = $true; Checked = [bool]$n.AfterManualRuns }
+    $chkCsv = & $add CheckBox @{ Text = 'Attach the CSV report to the email'; Location = '12,436'; AutoSize = $true; Checked = [bool]$n.AttachCsv }
+    $lblTest = & $add Label @{ Location = '12,466'; Size = '600,36' }
+    $btnTest = & $add Button @{ Text = 'Send test'; Location = '12,510'; Size = '100,30' }
+    $btnOk = & $add Button @{ Text = 'Save'; Location = '420,510'; Size = '90,30' }
+    $btnX = & $add Button @{ Text = 'Close'; Location = '522,510'; Size = '90,30'; DialogResult = 'Cancel' }
     $dlg.CancelButton = $btnX
     $collect = {
         [pscustomobject]@{ EmailEnabled = $chkMail.Checked; SmtpServer = $txtSmtp.Text.Trim(); SmtpPort = [int]$numPort.Value; UseSsl = $chkSsl.Checked; UseCredential = $chkAuth.Checked
@@ -100,12 +100,12 @@ function Show-ScheduleDialog {
     $updateWhen = { foreach ($cb in $dayBoxes.Values) { $cb.Enabled = $rbWeekly.Checked }; $dtDate.Enabled = $rbOnce.Checked; $lblDate.Enabled = $rbOnce.Checked }
     foreach ($rb in $rbOnce, $rbDaily, $rbWeekly) { $rb.Add_CheckedChanged($updateWhen) }
 
-    $chkPub = & $add CheckBox @{ Text = 'After downloading, publish the new versions to SCCM (SCCM screen''s saved settings and Publish ticks)'; Location = '12,228'; Size = '560,22' }
+    $chkPub = & $add CheckBox @{ Text = 'After downloading, publish the new versions to SCCM (saved SCCM settings and Publish ticks)'; Location = '12,228'; Size = '570,22' }
     & $add Label @{ Text = 'Downloads: the products ticked in the main window, saved to its installers folder. Only new versions are downloaded.'; Location = '12,252'; Size = '560,34'; ForeColor = 'Gray' } | Out-Null
     # Windows security updates too: the items ticked on the Windows page, newest Patch Tuesday month.
     foreach ($c in @($dlg.Controls)) { if ($c.Top -ge 252) { $c.Top += 26 } }
     $dlg.Height += 26
-    $chkWinUpd = & $add CheckBox @{ Text = 'Also download Windows security updates (items ticked on the Windows page, newest Patch Tuesday)'; Location = '12,252'; Size = '570,22' }
+    $chkWinUpd = & $add CheckBox @{ Text = 'Also download Windows security updates (ticked on the Windows page, newest Patch Tuesday)'; Location = '12,252'; Size = '570,22' }
 
     $grpAs = & $add GroupBox @{ Text = 'Run as'; Location = '12,316'; Size = '560,150' }
     $me = "$env:USERDOMAIN\$env:USERNAME"

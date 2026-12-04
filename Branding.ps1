@@ -29,6 +29,31 @@ function Get-LogoPath($b) {
     if (Test-Path -LiteralPath $p) { $p }
 }
 
+# The space the controls need: the furthest right and bottom edge of the controls that are not docked, plus a margin.
+function Get-ContentExtent($Controls) {
+    $w = 0; $h = 0
+    foreach ($c in @($Controls)) {
+        if ($c.Dock -ne 'None') { continue }
+        if ($c.Right -gt $w) { $w = $c.Right }; if ($c.Bottom -gt $h) { $h = $c.Bottom }
+    }
+    New-Object Drawing.Size(($w + 8), ($h + 8))
+}
+
+# A window bigger than the screen (small screen, or 125% / 150% display scale) is made to fit;
+# its content panel then scrolls, so nothing is cut off or hidden behind the footer.
+function Set-FitToScreen([Windows.Forms.Form]$Form) {
+    $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+    $w = $Form.Width; $h = $Form.Height
+    if ($h -gt $wa.Height) { $h = $wa.Height; $w += [Windows.Forms.SystemInformation]::VerticalScrollBarWidth }
+    if ($w -gt $wa.Width) { $w = $wa.Width; if ($h -lt $wa.Height) { $h = [Math]::Min($wa.Height, $h + [Windows.Forms.SystemInformation]::HorizontalScrollBarHeight) } }
+    if ($w -ne $Form.Width -or $h -ne $Form.Height) {
+        if ($Form.MinimumSize.Width -gt $w -or $Form.MinimumSize.Height -gt $h) {
+            $Form.MinimumSize = New-Object Drawing.Size([Math]::Min($Form.MinimumSize.Width, $w), [Math]::Min($Form.MinimumSize.Height, $h))
+        }
+        $Form.Size = New-Object Drawing.Size($w, $h)
+    }
+}
+
 # Adds the header (logo, company, tool name) and the fixed footer to a window and moves the
 # existing controls down. $Subtitle names the window, e.g. 'Publish to SCCM'.
 # $OnCustomize: optional click action for a "Branding..." button in the header (main window only).
@@ -39,14 +64,17 @@ function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [script
     $existing = @($Form.Controls)
     $Form.AutoScroll = $false
     $Form.SuspendLayout()
-    # Same size as the window's client area, so anchored controls keep their layout when moved.
-    $content = New-Object Windows.Forms.Panel -Property @{ Location = '0,0'; Size = $Form.ClientSize; AutoScroll = $true }
+    # The content area is the window's client area, made bigger where a control reaches past it
+    # (window borders differ between Windows versions), so no button is cut off at the bottom or right.
+    $need = Get-ContentExtent $existing
+    $cw = [Math]::Max($Form.ClientSize.Width, $need.Width); $ch = [Math]::Max($Form.ClientSize.Height, $need.Height)
+    $content = New-Object Windows.Forms.Panel -Property @{ Location = '0,0'; Size = (New-Object Drawing.Size($cw, $ch)); AutoScroll = $true }
     foreach ($c in $existing) { $Form.Controls.Remove($c); $content.Controls.Add($c) }
-    $Form.ClientSize = New-Object Drawing.Size($Form.ClientSize.Width, ($Form.ClientSize.Height + $h + $script:BrandFooterHeight))
+    $Form.ClientSize = New-Object Drawing.Size($cw, ($ch + $h + $script:BrandFooterHeight))
     $Form.Controls.Add($content)
     $content.Dock = 'Fill'
-    # Scrolling area = the original window size, so a smaller window scrolls instead of squeezing.
-    $content.AutoScrollMinSize = New-Object Drawing.Size(0, ($Form.ClientSize.Height - $h - $script:BrandFooterHeight))
+    # Scrolling area = the full content size, so a smaller window (or screen) scrolls instead of cutting.
+    $content.AutoScrollMinSize = New-Object Drawing.Size($cw, $ch)
     if ($Form.MinimumSize.Height -gt 0) { $Form.MinimumSize = New-Object Drawing.Size($Form.MinimumSize.Width, ($Form.MinimumSize.Height + $h + $script:BrandFooterHeight)) }
 
     # Fixed footer.
@@ -75,8 +103,7 @@ function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [script
     $content.BringToFront()        # fill the space between header and footer
     $Form.ResumeLayout()
     # Fit small screens: the content panel scrolls instead of the window being cut off.
-    $wa = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-    if ($Form.Height -gt $wa.Height) { $Form.Height = $wa.Height; $Form.Width += 18 }   # room for the scroll bar
+    Set-FitToScreen $Form
     [void]$script:BrandForms.Add($state)
     Update-Branding $state
 }

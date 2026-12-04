@@ -17,9 +17,13 @@ function Get-LayoutIssues($Root, [string]$Where = '') {
                     $need = [Windows.Forms.TextRenderer]::MeasureText($txt, $c.Font, (New-Object Drawing.Size(($c.ClientSize.Width - $c.Padding.Horizontal), 100000)), $flags)
                     if ($need.Height -gt $c.ClientSize.Height + 2) { $issues.Add("CUT   $name needs height $($need.Height), has $($c.ClientSize.Height)") }
                 } elseif ($c -is [Windows.Forms.ButtonBase] -and -not $c.AutoSize) {
-                    $pref = $c.GetPreferredSize([Drawing.Size]::Empty)
-                    if ($pref.Width -gt $c.Width + 2) { $issues.Add("CUT   $name needs width $($pref.Width), has $($c.Width)") }
-                    elseif ($pref.Height -gt $c.Height + 4) { $issues.Add("CUT   $name needs height $($pref.Height), has $($c.Height)") }
+                    # text plus the button's border (buttons) or the tick box (check and radio buttons)
+                    $extra = if ($c -is [Windows.Forms.Button]) { 8 } else { 18 }
+                    $one = [Windows.Forms.TextRenderer]::MeasureText($txt, $c.Font)
+                    if ($one.Width + $extra -gt $c.Width) {
+                        $wrapped = [Windows.Forms.TextRenderer]::MeasureText($txt, $c.Font, (New-Object Drawing.Size(($c.Width - $extra), 100000)), $flags)
+                        if ($wrapped.Height + 4 -gt $c.Height -or $wrapped.Width + $extra -gt $c.Width + 1) { $issues.Add("CUT   $name needs width $($one.Width + $extra), has $($c.Width)") }
+                    }
                 }
             }
             if ($c -is [Windows.Forms.GroupBox] -and $txt) {

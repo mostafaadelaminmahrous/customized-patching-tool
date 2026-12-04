@@ -36,23 +36,42 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ConsoleExtension.ps1
 
-      - name: Layout - text fits at 100%, 125% and 150% (classic window and dialogs)
-        if: always()
-        shell: cmd
-        run: |
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -NoFail
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -FontScale 1.25 -NoFail
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -FontScale 1.5 -NoFail
-
-      - name: TEMP try a real 150% display and print screenshots
+      - name: Layout - nothing cut or overlapping at 100%, 125% and 150% (classic window and dialogs)
         if: always()
         shell: powershell
         run: |
-          Add-Type -Namespace T -Name S -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, int b, System.IntPtr c, uint d);'
-          Write-Host ("set 150%: " + [T.S]::SystemParametersInfo(0x9F, 2, [IntPtr]::Zero, 1))
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag real150 -NoFail
+          # A 1920x1080 screen like most PCs (the runner starts at 1024x768), then the Windows display scale 100/125/150%.
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop; Write-Host 'Set-DisplayResolution 1920x1080' } catch { Write-Host "Set-DisplayResolution: $($_.Exception.Message)" }
+          Add-Type -Namespace T -Name S -MemberDefinition @'
+          [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, int b, System.IntPtr c, uint d);
+          [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)] public struct DEVMODE {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName; public short dmSpecVersion; public short dmDriverVersion; public short dmSize; public short dmDriverExtra; public int dmFields;
+            public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput; public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName; public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight; public int dmDisplayFlags; public int dmDisplayFrequency;
+            public int dmICMMethod; public int dmICMIntent; public int dmMediaType; public int dmDitherType; public int dmReserved1; public int dmReserved2; public int dmPanningWidth; public int dmPanningHeight; }
+          [DllImport("user32.dll")] public static extern int EnumDisplaySettings(string d, int m, ref DEVMODE dm);
+          [DllImport("user32.dll")] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int f);
+          '@
+          $dm = New-Object T.S+DEVMODE; $dm.dmSize = [Runtime.InteropServices.Marshal]::SizeOf($dm)
+          [void][T.S]::EnumDisplaySettings($null, -1, [ref]$dm)
+          if ($dm.dmPelsWidth -lt 1920) { $dm.dmPelsWidth = 1920; $dm.dmPelsHeight = 1080; $dm.dmFields = 0x180000; Write-Host ("ChangeDisplaySettings 1920x1080: " + [T.S]::ChangeDisplaySettings([ref]$dm, 0)) }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 100
+          $r100 = $LASTEXITCODE
+          Write-Host ("display scale 125%: " + [T.S]::SystemParametersInfo(0x9F, 1, [IntPtr]::Zero, 1))
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 125
+          $r125 = $LASTEXITCODE
+          Write-Host ("display scale 150%: " + [T.S]::SystemParametersInfo(0x9F, 2, [IntPtr]::Zero, 1))
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 150
+          $r150 = $LASTEXITCODE
+          [void][T.S]::SystemParametersInfo(0x9F, 0, [IntPtr]::Zero, 1)
+          if ($r100 -or $r125 -or $r150) { Write-Host "layout problems: 100% exit $r100, 125% exit $r125, 150% exit $r150"; exit 1 }
+
+      - name: TEMP print screenshots
+        if: always()
+        shell: powershell
+        run: |
           Add-Type -AssemblyName System.Drawing
-          foreach ($f in Get-ChildItem tests\results -Filter '*.png' | Where-Object { $_.Name -like 'layout-*' -or $_.Name -like 'modern-*' }) {
+          foreach ($f in Get-ChildItem tests\results -Filter 'layout-*.png') {
             $img = [Drawing.Image]::FromFile($f.FullName); $ms = New-Object IO.MemoryStream
             $enc = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
             $ep = New-Object Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]85)
