@@ -157,6 +157,7 @@ function Show-VulnerabilitiesDialog {
     $T.Lib = & $fb $row1 'Fix library...' 100
     $T.ApiSet = & $fb $row1 'AI settings...' 100
     $T.ExportA = & $fb $row1 'Export CSV...' 100 @{ Enabled = $false }
+    $T.RunScripts = & $fb $row1 'SCCM Run Scripts...' 120
     # row 2: search and filters
     $row2 = & $mk $pA FlowLayoutPanel @{ Location = '6,70'; Size = '1132,30'; WrapContents = $false }
     $lbl = { param($t) & $mk $row2 Label @{ Text = $t; AutoSize = $true; Margin = New-Object Windows.Forms.Padding(6, 7, 2, 0) } | Out-Null }
@@ -582,6 +583,7 @@ function Show-VulnerabilitiesDialog {
            Description = "From the Vulnerabilities window$(if ($st -and $st.Status -eq 'Approved') { " (approved by $($st.ApprovedBy))" } else { ' (not approved yet)' })."
            Detect = $T.Detect.Text; Fix = $T.Fix.Text; Rollback = $T.Rollback.Text; Reboot = ($T.Fix.Text -match 'exit\s+3010') }
     }
+    $T.RunScripts.Add_Click({ Show-RunScriptsDialog })
     $T.AsScript.Add_Click({ $p = & $script:VulnAsScript; if ($p) { Show-RunScriptsDialog $p } })
     $T.Reject.Add_Click({ & $script:VulnApprove 'Rejected' })
 
