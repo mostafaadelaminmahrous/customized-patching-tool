@@ -274,9 +274,9 @@
                     <DataGridTemplateColumn Header="Item" Width="*" MinWidth="150">
                       <DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock TextTrimming="CharacterEllipsis"><Run Text="{Binding Key, Mode=OneWay}" FontWeight="SemiBold"/><Run Text=" "/><Run Text="{Binding Title, Mode=OneWay}"/></TextBlock></DataTemplate></DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
-                    <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="90"/>
-                    <DataGridTemplateColumn Header="Severity" Width="110" CellTemplate="{StaticResource SevPill}"/>
-                    <DataGridTemplateColumn Header="Status" Width="150" CellTemplate="{StaticResource StatusPill}"/>
+                    <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="90" MinWidth="90"/>
+                    <DataGridTemplateColumn Header="Severity" Width="110" MinWidth="110" CellTemplate="{StaticResource SevPill}"/>
+                    <DataGridTemplateColumn Header="Status" Width="150" MinWidth="150" CellTemplate="{StaticResource StatusPill}"/>
                   </DataGrid.Columns>
                 </DataGrid>
                 <TextBlock x:Name="AttnEmpty" Text="Nothing needs attention. Run 'Check for updates' to look for new versions." Style="{StaticResource Sub}" Margin="16,60,16,0" HorizontalAlignment="Center" Visibility="Collapsed"/>
@@ -340,14 +340,14 @@
           <Grid>
             <DataGrid x:Name="WinGrid">
               <DataGrid.Columns>
-                <DataGridTemplateColumn Width="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="WinPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
-                <DataGridTextColumn Header="KB" Binding="{Binding Key}" Width="100" FontWeight="SemiBold"/>
+                <DataGridTemplateColumn Width="44" MinWidth="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="WinPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
+                <DataGridTextColumn Header="KB" Binding="{Binding Key}" Width="100" MinWidth="100" FontWeight="SemiBold"/>
                 <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*" MinWidth="150"/>
-                <DataGridTemplateColumn Header="Severity" Width="120" CellTemplate="{StaticResource SevPill}"/>
-                <DataGridTextColumn Header="CVEs" Binding="{Binding Cves}" Width="110"/>
-                <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="170"/>
-                <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="80"/>
-                <DataGridTemplateColumn Header="Status" Width="150" CellTemplate="{StaticResource StatusPill}"/>
+                <DataGridTemplateColumn Header="Severity" Width="120" MinWidth="120" CellTemplate="{StaticResource SevPill}"/>
+                <DataGridTextColumn Header="CVEs" Binding="{Binding Cves}" Width="110" MinWidth="110"/>
+                <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="170" MinWidth="170"/>
+                <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="80" MinWidth="80"/>
+                <DataGridTemplateColumn Header="Status" Width="150" MinWidth="150" CellTemplate="{StaticResource StatusPill}"/>
               </DataGrid.Columns>
             </DataGrid>
             <TextBlock x:Name="WinEmpty" Text="Pick the Windows versions, update types and month, then click Check for updates." Style="{StaticResource Sub}" HorizontalAlignment="Center" Margin="0,80,0,0"/>
@@ -391,7 +391,7 @@
           <Grid>
             <DataGrid x:Name="AppsGrid">
               <DataGrid.Columns>
-                <DataGridTemplateColumn Width="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="AppsPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
+                <DataGridTemplateColumn Width="44" MinWidth="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="AppsPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
                 <DataGridTemplateColumn Header="Application" Width="*" MinWidth="150">
                   <DataGridTemplateColumn.CellTemplate><DataTemplate>
                     <StackPanel Orientation="Horizontal">
@@ -400,10 +400,10 @@
                     </StackPanel>
                   </DataTemplate></DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="Format" Binding="{Binding Format}" Width="190"/>
-                <DataGridTextColumn Header="Downloaded" Binding="{Binding Current}" Width="140"/>
-                <DataGridTextColumn Header="Latest" Binding="{Binding Latest}" Width="140"/>
-                <DataGridTemplateColumn Header="Status" Width="190" CellTemplate="{StaticResource StatusPill}"/>
+                <DataGridTextColumn Header="Format" Binding="{Binding Format}" Width="190" MinWidth="190"/>
+                <DataGridTextColumn Header="Downloaded" Binding="{Binding Current}" Width="140" MinWidth="140"/>
+                <DataGridTextColumn Header="Latest" Binding="{Binding Latest}" Width="140" MinWidth="140"/>
+                <DataGridTemplateColumn Header="Status" Width="190" MinWidth="190" CellTemplate="{StaticResource StatusPill}"/>
               </DataGrid.Columns>
             </DataGrid>
             <DockPanel x:Name="ListPanel" Visibility="Collapsed" Margin="14">
@@ -416,9 +416,9 @@
               <DataGrid x:Name="ListGrid">
                 <DataGrid.Columns>
                   <DataGridTextColumn Header="Application" Binding="{Binding Name}" Width="*" MinWidth="150"/>
-                  <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}" Width="220"/>
-                  <DataGridTextColumn Header="Format" Binding="{Binding Format}" Width="80"/>
-                  <DataGridTemplateColumn Header="Download" Width="230" CellTemplate="{StaticResource StatusPill}"/>
+                  <DataGridTextColumn Header="Publisher" Binding="{Binding Publisher}" Width="220" MinWidth="220"/>
+                  <DataGridTextColumn Header="Format" Binding="{Binding Format}" Width="80" MinWidth="80"/>
+                  <DataGridTemplateColumn Header="Download" Width="230" MinWidth="230" CellTemplate="{StaticResource StatusPill}"/>
                 </DataGrid.Columns>
               </DataGrid>
             </DockPanel>

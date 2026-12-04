@@ -367,6 +367,7 @@ function Set-ToolTable([string]$Title, $Columns, $Rows) {
         elseif ($c[1] -eq 'sev') { $col = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = $c[0]; CellTemplate = $win.FindResource('SevPill') } }
         else { $col = New-Object Windows.Controls.DataGridTextColumn -Property @{ Header = $c[0]; Binding = (New-Object Windows.Data.Binding($c[1])) } }
         $col.Width = if ($c[2] -eq '*') { New-Object Windows.Controls.DataGridLength(1, 'Star') } else { New-Object Windows.Controls.DataGridLength([double]$c[2]) }
+        $col.MinWidth = if ($c[2] -eq '*') { 150 } else { [double]$c[2] }   # a narrow window scrolls the table instead of squeezing the text
         $g.Columns.Add($col)
     }
     $script:ToolRows = @($Rows)
