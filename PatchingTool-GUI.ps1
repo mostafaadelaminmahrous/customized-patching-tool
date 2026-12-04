@@ -104,6 +104,7 @@ $tabs = Add-Control TabControl @{ Location = '12,102'; Size = '778,200'; Anchor 
 # ---------------- Windows security updates page (Microsoft sources only, see WindowsUpdatesCore.ps1)
 $pageWin = New-Object Windows.Forms.TabPage -Property @{ Text = '  Windows security updates  ' }
 $tabs.TabPages.Add($pageWin)
+$pageWin.Size = $tabs.DisplayRectangle.Size   # real page size before adding controls: a new page is 200x100, and anchored controls measured against that stuck out past the right edge
 $addWin = { param($t, $p, $parent = $pageWin) $c = New-Object "Windows.Forms.$t" -Property $p; $parent.Controls.Add($c); $c }
 $grpOS = & $addWin GroupBox @{ Text = 'Windows versions'; Location = '6,4'; Size = '372,150' }
 $winOSChecks = [ordered]@{}; $n = 0
@@ -220,6 +221,7 @@ $btnWinSccm.Add_Click({
 
 $page3rd = New-Object Windows.Forms.TabPage -Property @{ Text = '  Third-party applications  ' }
 $tabs.TabPages.Add($page3rd)
+$page3rd.Size = $tabs.DisplayRectangle.Size   # real page size before adding controls: a new page is 200x100, and anchored controls measured against that stuck out past the right edge
 
 # Standard products in two columns.
 $rows = [Math]::Ceiling($ProductInfo.Count / 2)
