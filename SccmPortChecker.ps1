@@ -410,8 +410,8 @@ $soft = '#{0:X2}{1:X2}{2:X2}' -f [int](255 - (255 - $ac.R) * 0.12), [int](255 - 
 
     <!-- body -->
     <!-- the body fills the window; on a very small screen it keeps a usable size and scrolls -->
-    <ScrollViewer Grid.Row="1" x:Name="BodyScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-    <Grid Margin="16,14,16,12" MinWidth="860" MinHeight="560" Width="{Binding ViewportWidth, ElementName=BodyScroll}" Height="{Binding ViewportHeight, ElementName=BodyScroll}">
+    <ScrollViewer Grid.Row="1" x:Name="BodyScroll" Margin="16,14,16,12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+    <Grid MinWidth="860" MinHeight="560" Width="{Binding ViewportWidth, ElementName=BodyScroll}" Height="{Binding ViewportHeight, ElementName=BodyScroll}">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <Grid Grid.Row="0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="320"/><ColumnDefinition Width="14"/><ColumnDefinition Width="1.25*" MinWidth="400"/></Grid.ColumnDefinitions>

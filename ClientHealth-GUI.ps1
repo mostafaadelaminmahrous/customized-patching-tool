@@ -200,9 +200,9 @@ if ($PortsOnly -and -not $HostPage) {
     </Border>
 
     <!-- the body fills the window; on a very small screen it keeps a usable size and scrolls -->
-    <ScrollViewer Grid.Row="1" x:Name="BodyScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-    <Grid Margin="16,14,16,12" MinWidth="920" MinHeight="480" Width="{Binding ViewportWidth, ElementName=BodyScroll}" Height="{Binding ViewportHeight, ElementName=BodyScroll}">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="330"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <ScrollViewer Grid.Row="1" x:Name="BodyScroll" Margin="16,14,16,12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+    <Grid MinWidth="920" MinHeight="480" Width="{Binding ViewportWidth, ElementName=BodyScroll}" Height="{Binding ViewportHeight, ElementName=BodyScroll}">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="310"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <!-- left: what to check -->
       <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
@@ -324,7 +324,8 @@ if ($PortsOnly -and -not $HostPage) {
     foreach ($p in $script:ServerToClientPorts) {
         $cb = New-Object Windows.Controls.CheckBox
         $cb.Style = $chWin.Resources['PortChip']; $cb.IsChecked = (@($script:ChState.Ports) -contains $p.Key)
-        $cb.Content = if ($p.Kind -eq 'Icmp') { 'Ping' } elseif ($p.Kind -eq 'Wmi') { 'RPC dynamic' } else { "$($p.Port) $($p.Name)" }
+        $short = @{ '445' = 'SMB'; '135' = 'RPC'; '2701' = 'Remote control'; '3389' = 'RDP'; '5985' = 'WinRM'; '80' = 'HTTP'; '443' = 'HTTPS' }
+        $cb.Content = if ($p.Kind -eq 'Icmp') { 'Ping' } elseif ($p.Kind -eq 'Wmi') { 'RPC dynamic' } elseif ($short[$p.Key]) { "$($p.Port) $($short[$p.Key])" } else { "$($p.Port) $($p.Name)" }
         $cb.ToolTip = "$($p.Label) - $($p.Name)`n$($p.Purpose)"
         [void]$El.PortPanel.Children.Add($cb); $script:ApChips[$p.Key] = $cb
     }
@@ -350,7 +351,7 @@ if ($PortsOnly -and -not $HostPage) {
     function Update-ApCount { $n = @(ConvertTo-HostList $El.HostBox.Text).Count; $El.CountText.Text = if ($n -eq 1) { '1 agent' } else { "$n agents" } }
     # A text cell that is a colored pill (one column per port).
     function New-ApPillColumn([string]$Header, [string]$Key, [double]$Width, [string]$Tip = '') {
-        $x = "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Border Background='{Binding B_$Key}' CornerRadius='9' Padding='8,1' HorizontalAlignment='Center' ToolTip='{Binding T_$Key}'><TextBlock Text='{Binding S_$Key}' Foreground='{Binding F_$Key}' FontSize='12' FontWeight='SemiBold'/></Border></DataTemplate>"
+        $x = "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Border Background='{Binding B_$Key}' CornerRadius='9' Padding='7,1' HorizontalAlignment='Center' ToolTip='{Binding T_$Key}'><TextBlock Text='{Binding S_$Key}' Foreground='{Binding F_$Key}' FontSize='12' FontWeight='SemiBold'/></Border></DataTemplate>"
         $col = New-Object Windows.Controls.DataGridTemplateColumn
         $col.CellTemplate = [Windows.Markup.XamlReader]::Parse($x); $col.Width = New-Object Windows.Controls.DataGridLength($Width); $col.MinWidth = $Width; $col.SortMemberPath = "S_$Key"
         $h = New-Object Windows.Controls.TextBlock -Property @{ Text = $Header; TextAlignment = 'Center' }; if ($Tip) { $h.ToolTip = $Tip }
@@ -366,7 +367,7 @@ if ($PortsOnly -and -not $HostPage) {
         $multi = @($script:PtRows | ForEach-Object From | Select-Object -Unique).Count -gt 1
         if ($multi) { $g.Columns.Add((New-ApTextColumn 'From SCCM server' 'From' 130 110)) }
         $g.Columns.Add((New-ApTextColumn 'Agent' 'Name' '*' 120)); $g.Columns.Add((New-ApTextColumn 'IP' 'IP' 100 100))
-        foreach ($p in $script:PtPorts) { $g.Columns.Add((New-ApPillColumn $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { [string]$p.Port }) $p.Key 62 "$($p.Label) - $($p.Name): $($p.Purpose)")) }
+        foreach ($p in $script:PtPorts) { $g.Columns.Add((New-ApPillColumn $(if ($p.Kind -eq 'Wmi') { 'RPC' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { [string]$p.Port }) $p.Key 68 "$($p.Label) - $($p.Name): $($p.Purpose)")) }
         $rc = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = 'Result'; CellTemplate = $chWin.Resources['ResultPill']; MinWidth = 130; SortMemberPath = 'Pill' }
         $rc.Width = New-Object Windows.Controls.DataGridLength(1, 'Star'); $g.Columns.Add($rc)
         $items = foreach ($r in @($script:PtRows | Sort-Object Name, From)) {

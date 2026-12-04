@@ -28,9 +28,9 @@ function Get-WpfCut($Win) {
         if ($e -is [Windows.Controls.TextBlock] -and $e.ActualWidth -gt 0 -and $e.Text) {
             $name = "TextBlock[$($e.Text.Substring(0, [Math]::Min(40, $e.Text.Length)))]"
             if ($e.TextWrapping -eq 'NoWrap' -and $e.TextTrimming -eq 'None') {
-                $e.Measure($inf); if ($e.DesiredSize.Width -gt $e.ActualWidth + 1) { $res.Add("CUT   $name needs width $([int]$e.DesiredSize.Width), has $([int]$e.ActualWidth)") }
+                $e.Measure($inf); if ($e.DesiredSize.Width - $e.Margin.Left - $e.Margin.Right -gt $e.ActualWidth + 1) { $res.Add("CUT   $name needs width $([int]$e.DesiredSize.Width), has $([int]$e.ActualWidth)") }
             } elseif ($e.TextWrapping -ne 'NoWrap') {
-                $e.Measure((New-Object Windows.Size($e.ActualWidth, [double]::PositiveInfinity))); if ($e.DesiredSize.Height -gt $e.ActualHeight + 1) { $res.Add("CUT   $name needs height $([int]$e.DesiredSize.Height), has $([int]$e.ActualHeight)") }
+                $e.Measure((New-Object Windows.Size(($e.ActualWidth + $e.Margin.Left + $e.Margin.Right), [double]::PositiveInfinity))); if ($e.DesiredSize.Height - $e.Margin.Top - $e.Margin.Bottom -gt $e.ActualHeight + 1) { $res.Add("CUT   $name needs height $([int]$e.DesiredSize.Height), has $([int]$e.ActualHeight)") }
             }
             try {
                 $pt = $e.TransformToAncestor($rootEl).Transform((New-Object Windows.Point(0, 0)))
@@ -42,7 +42,7 @@ function Get-WpfCut($Win) {
             } catch { }
         }
         if ($e -is [Windows.Controls.Button] -and $e.ActualWidth -gt 0) {
-            $e.Measure($inf); if ($e.DesiredSize.Width -gt $e.ActualWidth + 1) { $res.Add("CUT   Button[$($e.Content)] needs width $([int]$e.DesiredSize.Width), has $([int]$e.ActualWidth)") }
+            $e.Measure($inf); if ($e.DesiredSize.Width - $e.Margin.Left - $e.Margin.Right -gt $e.ActualWidth + 1) { $res.Add("CUT   Button[$($e.Content)] needs width $([int]$e.DesiredSize.Width), has $([int]$e.ActualWidth)") }
         }
         if ($e -is [Windows.Media.Visual]) { for ($i = 0; $i -lt [Windows.Media.VisualTreeHelper]::GetChildrenCount($e); $i++) { $stack.Push([Windows.Media.VisualTreeHelper]::GetChild($e, $i)) } }
     }
