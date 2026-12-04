@@ -1284,7 +1284,9 @@ foreach ($n in $script:PathNotes) { Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [WARN]
 if ($HostPage) {
     # One console: this screen is the "Publish to SCCM" tab of the main window.
     # Never smaller than the layout size (shrinking anchored controls to nothing would break them): the tab scrolls instead.
-    $form.MinimumSize = New-Object Drawing.Size(1064, 851); $HostPage.AutoScroll = $true
+    # 125% / 150% displays (the main window is DPI aware): the screen grows with its text.
+    $s = 1.0; if (Get-Command Set-UiScale -ErrorAction SilentlyContinue) { $s = Set-UiScale $form }
+    $form.MinimumSize = New-Object Drawing.Size([int](1064 * $s), [int](851 * $s)); $HostPage.AutoScroll = $true
     $HostPage.Controls.Add($form); $form.Dock = 'Fill'
     $script:WindowStarted = $true
     return

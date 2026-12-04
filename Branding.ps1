@@ -57,6 +57,26 @@ function Set-FitToScreen([Windows.Forms.Form]$Form) {
 # Adds the header (logo, company, tool name) and the fixed footer to a window and moves the
 # existing controls down. $Subtitle names the window, e.g. 'Publish to SCCM'.
 # $OnCustomize: optional click action for a "Branding..." button in the header (main window only).
+# Display scale. The modern window (WPF) makes this process DPI aware, so at 125% or 150% Windows no
+# longer enlarges the classic screens as a picture: their text is drawn bigger but the places and sizes
+# of their controls stay in 100% pixels and the text runs into the next control. Set-UiScale enlarges a
+# finished screen by the same factor as its text. (Not DPI aware, as the classic window is: factor 1.)
+if (-not ('CptDpi.W' -as [type])) { Add-Type -Namespace CptDpi -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsProcessDPIAware();' }
+function Get-UiScale {
+    try {
+        if (-not [CptDpi.W]::IsProcessDPIAware()) { return 1.0 }
+        $g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero); $d = $g.DpiX; $g.Dispose()
+        [Math]::Round([double]$d / 96, 2)
+    } catch { 1.0 }
+}
+function Set-UiScale([Windows.Forms.Control]$Control) {
+    $f = Get-UiScale
+    if ($f -le 1.01 -or "$($Control.AccessibleDescription)" -eq 'ui-scaled') { return 1.0 }
+    $Control.Scale((New-Object Drawing.SizeF([single]$f, [single]$f)))
+    $Control.AccessibleDescription = 'ui-scaled'
+    $f
+}
+
 function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [scriptblock]$OnCustomize = $null, [switch]$FooterOnly) {
     $h = if ($FooterOnly) { 0 } else { $script:BrandHeaderHeight }
     # The window's own controls go into a content panel that scrolls on small screens,
@@ -102,6 +122,8 @@ function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [script
     }
     $content.BringToFront()        # fill the space between header and footer
     $Form.ResumeLayout()
+    $f = Set-UiScale $Form
+    if ($f -gt 1.01) { $content.AutoScrollMinSize = New-Object Drawing.Size([int]($cw * $f), [int]($ch * $f)) }
     # Fit small screens: the content panel scrolls instead of the window being cut off.
     Set-FitToScreen $Form
     [void]$script:BrandForms.Add($state)

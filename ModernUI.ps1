@@ -343,6 +343,7 @@ function Initialize-Health {
         $panel = New-Object Windows.Forms.Panel -Property @{ Dock = 'Fill'; BackColor = [Drawing.Color]::White }
         $El.HealthHost.Child = $panel
         $script:HealthModule = New-Module -Name CptHealthModern -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $panel -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
+        [void](Set-UiScale $panel)
         # Opening the Port check tab by hand lights up its menu item (and back).
         & $script:HealthModule { param($h) $chTabs.Add_SelectedIndexChanged($h) } {
             $n = if ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2) { 'NavHealthPorts' } else { 'NavHealth' }

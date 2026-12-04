@@ -2,7 +2,7 @@
 # (tests\results\layout-<Tag>-*.png) and lists text that is cut, overlapping or outside the window.
 # Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 [-Tag 100]
 # The Publish to SCCM screen is photographed for reference only.
-param([string]$Tag = '', [double]$FontScale = 1, [switch]$NoFail, [string]$UseDir = '')
+param([string]$Tag = '', [double]$FontScale = 1, [switch]$NoFail, [string]$UseDir = '', [switch]$DpiAware, [string]$Print = '')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $PSScriptRoot 'results'
@@ -15,14 +15,18 @@ function Say([string]$t) { $log.Add($t); Write-Host $t }
 Add-Type -Namespace LT -Name Dpi -MemberDefinition @'
 [DllImport("user32.dll")] public static extern int GetDpiForSystem();
 [DllImport("user32.dll")] public static extern bool IsProcessDPIAware();
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n);
 [DllImport("user32.dll")] public static extern System.IntPtr PostMessage(System.IntPtr h, int m, System.IntPtr w, System.IntPtr l);
 '@
+# -DpiAware: like the modern window, which makes the process DPI aware (the classic screens are then not enlarged by Windows).
+if ($DpiAware) { [void][LT.Dpi]::SetProcessDPIAware() }
 $g = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero)
 $dpi = [int]$g.DpiX; $g.Dispose()
 if (-not $Tag) { $Tag = [string][Math]::Round($dpi * 100 / 96 * $FontScale) }
+if ($DpiAware -and $Tag -notmatch 'aware') { $Tag += '-aware' }
 Say "PowerShell $($PSVersionTable.PSVersion); system DPI $([LT.Dpi]::GetDpiForSystem()); this process sees $dpi DPI; DPI aware: $([LT.Dpi]::IsProcessDPIAware()); screen $([Windows.Forms.Screen]::PrimaryScreen.Bounds.Size); tag $Tag"
 
 $env:SPT_TEST = 'nomutex'
@@ -45,6 +49,14 @@ function Grab($ctl, [string]$name, [switch]$Reference) {
     if ($FontScale -ne 1) { Set-FontScale $ctl; [Windows.Forms.Application]::DoEvents() }
     $p = Join-Path $out "layout-$Tag-$name.png"
     try { Save-LayoutShot $ctl $p; $script:Shots.Add($p); Say "screenshot $p" } catch { Say "screenshot $name failed: $($_.Exception.Message)" }
+    if ($Print -and $name -match $Print -and (Test-Path $p)) {
+        # (temporary, while the CI artifact store cannot be reached) the picture as JPEG text in the log
+        $b = New-Object Drawing.Bitmap($p); $ms = New-Object IO.MemoryStream
+        $jp = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+        $ep = New-Object Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]75)
+        $b.Save($ms, $jp, $ep); $b.Dispose(); $s = [Convert]::ToBase64String($ms.ToArray())
+        Write-Host "IMG-BEGIN layout-$Tag-$name.png"; for ($i = 0; $i -lt $s.Length; $i += 4000) { Write-Host ("IMG " + $s.Substring($i, [Math]::Min(4000, $s.Length - $i))) }; Write-Host 'IMG-END'
+    }
     if ($Reference) { return }
     $ctl.PerformLayout(); [Windows.Forms.Application]::DoEvents()
     $iss = Get-LayoutIssues $ctl $name
