@@ -221,9 +221,9 @@ function Show-RunScriptsDialog($Prefill = $null) {
         $pv = @{}; foreach ($row in $R.Params.Rows) { if ([string]$row.Cells['Value'].Value) { $pv[[string]$row.Cells['Name'].Value] = [string]$row.Cells['Value'].Value } }
         if ($R.Box.Detect.Text.Trim()) { $pv = @{} }
         $R.Dlg.Cursor = 'WaitCursor'
-        try { $r = Invoke-ScriptHere $code $pv } finally { $R.Dlg.Cursor = 'Default' }
-        $R.Status.Text = "This PC: exit $($r.Code)$(if ($R.Box.Detect.Text.Trim()) { $(if ($r.Code -eq 1) { ' (needs the fix)' } elseif ($r.Code -eq 0) { ' (fine)' }) }) = $((($r.Out + ' ' + $r.Err).Trim()) -replace '\s+', ' ')"
-        $R.Status.ForeColor = if ($r.Code -in 0, 1) { [Drawing.SystemColors]::ControlText } else { $script:VulnColors.Red }
+        try { $hr = Invoke-ScriptHere $code $pv } finally { $R.Dlg.Cursor = 'Default' }
+        $R.Status.Text = "This PC: exit $($hr.Code)$(if ($R.Box.Detect.Text.Trim()) { $(if ($hr.Code -eq 1) { ' (needs the fix)' } elseif ($hr.Code -eq 0) { ' (fine)' }) }) = $((($hr.Out + ' ' + $hr.Err).Trim()) -replace '\s+', ' ')"
+        $R.Status.ForeColor = if ($hr.Code -in 0, 1) { [Drawing.SystemColors]::ControlText } else { $script:VulnColors.Red }
     })
     $R.Save.Add_Click({
         $R = $script:RsDlg
@@ -415,10 +415,10 @@ function Show-RunScriptsDialog($Prefill = $null) {
     $script:RsFillRuns = {
         $R = $script:RsDlg
         $R.Runs.BeginUpdate(); $R.Runs.Items.Clear()
-        foreach ($r in @(Read-ScriptRuns | Sort-Object Started -Descending)) {
-            $it = New-Object Windows.Forms.ListViewItem([string]$r.Started)
-            foreach ($x in @($r.Script, $r.Part, $r.Target, $r.Count, $r.OperationId)) { [void]$it.SubItems.Add([string]$x) }
-            $it.Tag = $r; [void]$R.Runs.Items.Add($it)
+        foreach ($run in @(Read-ScriptRuns | Sort-Object Started -Descending)) {
+            $it = New-Object Windows.Forms.ListViewItem([string]$run.Started)
+            foreach ($x in @($run.Script, $run.Part, $run.Target, $run.Count, $run.OperationId)) { [void]$it.SubItems.Add([string]$x) }
+            $it.Tag = $run; [void]$R.Runs.Items.Add($it)
         }
         $R.Runs.EndUpdate()
     }
@@ -517,11 +517,11 @@ function Show-RunScriptsDialog($Prefill = $null) {
         $items = & $script:RsTicked
         if (-not $items) { $R.HStatus.Text = 'Tick the settings first.'; return }
         $R.Dlg.Cursor = 'WaitCursor'
-        try { $r = Invoke-ScriptHere (New-HardeningScript $items 'Detect') @{} 300 } finally { $R.Dlg.Cursor = 'Default' }
-        $need = @{}; foreach ($l in ($r.Out -split "`r?`n")) { if ($l -match '^NEEDED: (.+)$') { $need[$Matches[1].Trim()] = $true } }
-        $R.HMark = @{}; foreach ($h in $items) { $R.HMark[$h.Id] = if ($r.Code -notin 0, 1) { 'error' } elseif ($need[$h.Name]) { 'Not set' } else { 'OK' } }
+        try { $hr = Invoke-ScriptHere (New-HardeningScript $items 'Detect') @{} 300 } finally { $R.Dlg.Cursor = 'Default' }
+        $need = @{}; foreach ($l in ($hr.Out -split "`r?`n")) { if ($l -match '^NEEDED: (.+)$') { $need[$Matches[1].Trim()] = $true } }
+        $R.HMark = @{}; foreach ($h in $items) { $R.HMark[$h.Id] = if ($hr.Code -notin 0, 1) { 'error' } elseif ($need[$h.Name]) { 'Not set' } else { 'OK' } }
         & $script:RsFillH
-        $R.HStatus.Text = "This PC: $((($r.Out -split "`r?`n")[0]).Trim())$(if ($r.Err) { "  $($r.Err)" })  (audit settings need this window to run as administrator)"
+        $R.HStatus.Text = "This PC: $((($hr.Out -split "`r?`n")[0]).Trim())$(if ($hr.Err) { "  $($hr.Err)" })  (audit settings need this window to run as administrator)"
     })
     $R.HBuild.Add_Click({
         $R = $script:RsDlg

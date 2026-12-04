@@ -1067,22 +1067,6 @@ Remove-Item -LiteralPath $bf -Force
 "$Name start mode back to $mode."
 exit 0
 '@
-Add-Maint 'schedule-restart' 'Schedule a restart' 'Restarts the server after the given number of minutes, with a message; the rollback cancels it.' @'
-param(
-    # Minutes before the restart
-    [int]$Minutes = 60,
-    # Message shown to signed-in users
-    [string]$Message = 'This server restarts for maintenance (SCCM).'
-)
-& shutdown.exe /r /t ([math]::Max(0, $Minutes * 60)) /d p:4:1 /c $Message
-if ($LASTEXITCODE -ne 0) { "shutdown.exe returned $LASTEXITCODE (a restart may already be scheduled)."; exit 1 }
-"Restart scheduled in $Minutes minute(s)."
-exit 0
-'@ @'
-& shutdown.exe /a
-if ($LASTEXITCODE -eq 0) { 'The scheduled restart is cancelled.' } else { 'No scheduled restart to cancel.' }
-exit 0
-'@ -Note 'Check the maintenance window of the server first.'
 Add-Maint 'clear-bits' 'Clear stuck BITS transfers' 'Removes BITS jobs that are in error or suspended (all users). Windows Update and SCCM start new ones.' @'
 Import-Module BitsTransfer -ErrorAction SilentlyContinue
 $j = @(Get-BitsTransfer -AllUsers -ErrorAction SilentlyContinue | Where-Object { $_.JobState -in 'Error', 'TransientError', 'Suspended' })
@@ -1106,14 +1090,22 @@ $f | Remove-Item -Force -ErrorAction SilentlyContinue
 "$($f.Count) log file(s) removed ({0:N0} MB)." -f ($size / 1MB)
 exit 0
 '@ -Note 'Deleted logs cannot be restored. Keep what your audit rules ask for.'
-Add-Maint 'collect-logs' 'Collect logs for support' 'Copies the SCCM client logs, CBS, WindowsUpdate (ETL) and DISM logs into a zip in C:\Windows\Temp.' @'
+Add-Maint 'collect-logs' 'Collect logs for support' 'Puts the SCCM client logs, CBS, DISM and WindowsUpdate logs into a zip in C:\Windows\Temp (files in use are read too).' @'
 $z = Join-Path $env:windir ("Temp\cpt-logs-$env:COMPUTERNAME-" + (Get-Date -Format 'yyyyMMdd-HHmm') + '.zip')
-$t = Join-Path $env:TEMP ('cpt-logs-' + [guid]::NewGuid().ToString('n')); New-Item -ItemType Directory -Path $t | Out-Null
-foreach ($p in (Join-Path $env:windir 'CCM\Logs'), (Join-Path $env:windir 'Logs\CBS'), (Join-Path $env:windir 'Logs\DISM'), (Join-Path $env:windir 'Logs\WindowsUpdate')) { if (Test-Path $p) { Copy-Item -LiteralPath $p -Destination (Join-Path $t (Split-Path $p -Leaf)) -Recurse -ErrorAction SilentlyContinue } }
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($t, $z)
-Remove-Item -LiteralPath $t -Recurse -Force
-"Logs collected: $z ({0:N1} MB)" -f ((Get-Item $z).Length / 1MB)
+Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem
+$zip = [IO.Compression.ZipFile]::Open($z, 'Create'); $n = 0
+try {
+    foreach ($p in (Join-Path $env:windir 'CCM\Logs'), (Join-Path $env:windir 'Logs\CBS'), (Join-Path $env:windir 'Logs\DISM'), (Join-Path $env:windir 'Logs\WindowsUpdate')) {
+        if (-not (Test-Path $p)) { continue }
+        foreach ($f in Get-ChildItem -LiteralPath $p -File -Recurse -ErrorAction SilentlyContinue) {
+            try {
+                $in = [IO.File]::Open($f.FullName, 'Open', 'Read', 'ReadWrite')
+                try { $e = $zip.CreateEntry((Split-Path $p -Leaf) + '/' + $f.FullName.Substring($p.Length + 1).Replace('\', '/')); $o = $e.Open(); $in.CopyTo($o); $o.Dispose(); $n++ } finally { $in.Dispose() }
+            } catch { }
+        }
+    }
+} finally { $zip.Dispose() }
+"$n file(s) collected: $z ({0:N1} MB)" -f ((Get-Item $z).Length / 1MB)
 exit 0
 '@
 Add-Maint 'defender-update-scan' 'Microsoft Defender: update signatures and quick scan' 'Updates the Defender signatures, then starts a quick scan in the background.' @'

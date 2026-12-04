@@ -62,7 +62,7 @@ Check 'library: CIS names use the benchmark wording' (@($lib | Where-Object { $_
 Check 'find by Tenable plugin ID' ((Find-ScriptForVuln '41028' '' $lib).Id -eq 'vuln-snmp-public' -and (Find-ScriptForVuln '57608' '' $lib).Id -eq 'tpl-smb-signing')
 Check 'find by Tenable name and by the other scanners'' names' ((Find-ScriptForVuln '' 'SSH Weak MAC Algorithms Enabled' $lib).Id -eq 'vuln-ssh-weak-mac' -and (Find-ScriptForVuln '' 'ICMP Timestamp Reply Information Disclosure' $lib).Id -eq 'vuln-icmp-timestamp' -and (Find-ScriptForVuln '' 'SSH Prefix Truncation Vulnerability (Terrapin Attack)' $lib).Id -eq 'vuln-ssh-terrapin')
 Check 'find by a plugin name variant (Match)' ((Find-ScriptForVuln '' 'Microsoft Windows Follina MSDT workaround check' $lib).Id -eq 'vuln-follina-msdt')
-Check 'search: words and category' (@(Find-LibraryScripts 'smb signing' 'CIS hardening' $lib).Count -ge 2 -and @(Find-LibraryScripts '' 'Diagnostics' $lib).Count -eq $byCat['Diagnostics'])
+Check 'search: words and category' (@(Find-LibraryScripts 'sign communications' 'CIS hardening' $lib).Count -ge 4 -and @(Find-LibraryScripts '' 'Diagnostics' $lib).Count -eq $byCat['Diagnostics'])
 
 # 2. Registry scripts for real, in the sandbox: affected -> fix -> fine -> rollback -> affected again.
 try {
@@ -128,8 +128,8 @@ $im2 = @(Import-ScriptLibrary $ps1)
 Check 'import a plain .ps1 file as your script' (@($im2 | Where-Object { $_ -like 'Imported*' }).Count -eq 1) ($im2 -join ' | ')
 $pp = @(Get-ScriptParams $mine.Fix)
 Check 'parameters read from the script (name, mandatory, help)' ($pp.Count -eq 1 -and $pp[0].Name -eq 'Name' -and $pp[0].Mandatory -and $pp[0].Help -eq 'Service to restart' -and $pp[0].Default -eq 'Spooler')
-$tw = @(Test-RunScript "Write-Host 'x'`r`nRead-Host 'y'")
-Check 'safety check warns about Write-Host and Read-Host' (@($tw | Where-Object Level -eq 'Warning').Count -ge 2)
+$tw = Test-RunScript "Write-Host 'x'`r`nRead-Host 'y'"
+Check 'safety check warns about Write-Host and Read-Host' (@($tw | Where-Object Level -eq 'Warning').Count -ge 2) (($tw | ForEach-Object Text) -join ' | ')
 
 # 6. SCCM simulated: publish (create + approve) and run, then the results.
 $script:Calls = New-Object System.Collections.Generic.List[object]

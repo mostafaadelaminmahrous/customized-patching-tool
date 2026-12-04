@@ -173,7 +173,7 @@ function Test-RunScript([string]$Code) {
         'Stop-Service|Set-Service.+Disabled' = 'stops or disables a service'; 'net\s+user|New-LocalUser|Add-LocalGroupMember' = 'changes local accounts' }
     foreach ($k in $warn.Keys) { if ($Code -match "(?i)$k") { $r.Add([pscustomobject]@{ Level = 'Warning'; Text = "It $($warn[$k])." }) } }
     if ($Code.Length -gt 200000) { $r.Add([pscustomobject]@{ Level = 'Error'; Text = 'It is too long for SCCM Run Scripts.' }) }
-    , $r.ToArray()
+    $r.ToArray()
 }
 # Runs a script on this PC in a separate Windows PowerShell (only detections and read-only scripts are offered for this).
 function Invoke-ScriptHere([string]$Code, [hashtable]$Params = @{}, [int]$TimeoutSec = 120) {
