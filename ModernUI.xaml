@@ -595,6 +595,13 @@
               <TextBlock x:Name="ToolSub" Style="{StaticResource Sub}" Margin="0,2,0,0" MaxWidth="820" HorizontalAlignment="Left"/>
             </StackPanel>
           </DockPanel>
+          <Border x:Name="ToolFlowCard" Style="{StaticResource Card}" Margin="0,18,0,0" Visibility="Collapsed">
+            <StackPanel>
+              <TextBlock x:Name="ToolFlowTitle" Style="{StaticResource H2}"/>
+              <TextBlock x:Name="ToolFlowSub" Style="{StaticResource Sub}" Margin="0,2,0,10"/>
+              <WrapPanel x:Name="ToolFlow"/>
+            </StackPanel>
+          </Border>
           <UniformGrid x:Name="ToolCards" Columns="3" Margin="0,18,0,0"/>
           <Border x:Name="ToolTableCard" Style="{StaticResource Card}" Padding="0" Margin="0,16,0,0" Visibility="Collapsed">
             <DockPanel>

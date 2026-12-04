@@ -101,6 +101,13 @@ $script:ModernProbe = {
     Check 'cve: Microsoft downloads open on the Windows updates page' ($script:CurrentNav -eq 'NavWinUpd' -and @($El.WinGrid.ItemsSource).Count -eq 1 -and $script:WinRows[0].Key -eq 'KB5070001')
     Show-WinUpdItems $sampleWin
 
+    # Run Scripts: the way from a script to SCCM as numbered steps
+    Show-Page 'NavScripts'
+    Check 'run scripts: 6 numbered steps with arrows' ($El.ToolFlowCard.Visibility -eq 'Visible' -and $El.ToolFlow.Children.Count -eq 11) "$($El.ToolFlow.Children.Count)"
+    Save-ModernShot 'modern-scripts.png' | Out-Null
+    Show-Page 'NavPilot'
+    Check 'other tool pages have no step flow' ($El.ToolFlowCard.Visibility -eq 'Collapsed')
+
     Show-Page 'NavDashboard'
     Check 'dashboard: attention lists new apps and Windows updates' (@($El.AttnGrid.ItemsSource).Count -ge 5) "$(@($El.AttnGrid.ItemsSource).Count)"
     Check 'dashboard: new card counts apps and updates' ($El.CardNew.Text -eq '4') $El.CardNew.Text
@@ -171,6 +178,19 @@ else { Check 'window ran without errors' $true }
 foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-publish.png', 'modern-vuln.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
     $f = Join-Path $out $p
     Check "screenshot $p" ((Test-Path $f) -and (Get-Item $f).Length -gt 10KB)
+}
+# The new pages as pictures in the log (to look at without downloading the artifact).
+foreach ($p in 'modern-cve.png', 'modern-scripts.png', 'modern-winupd.png', 'modern-apps.png') {
+    $f = Join-Path $out $p; if (-not (Test-Path $f)) { continue }
+    try {
+        $b = New-Object Drawing.Bitmap($f); $ms = New-Object IO.MemoryStream
+        $jp = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+        $ep = New-Object Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]80)
+        $b.Save($ms, $jp, $ep); $b.Dispose()
+        $s64 = [Convert]::ToBase64String($ms.ToArray()); Write-Host "IMG-BEGIN $($p -replace '\.png$', '.jpg')"
+        for ($i = 0; $i -lt $s64.Length; $i += 4000) { Write-Host ("IMG " + $s64.Substring($i, [Math]::Min(4000, $s64.Length - $i))) }
+        Write-Host 'IMG-END'
+    } catch { }
 }
 } catch {
     $fail++; Say "FAIL  unexpected error: $($_.Exception.Message) at $($_.InvocationInfo.PositionMessage)"

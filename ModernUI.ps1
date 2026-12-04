@@ -432,6 +432,13 @@ $script:ToolPages = [ordered]@{
         Steps = @('Tab 1: import the Tenable CSV. Only the vulnerability texts are used; the IP addresses stay on this PC.', 'For each vulnerability, read the detection and fix scripts, test the detection on this PC, then Approve fix (or Reject).', 'No fix yet? Find fix looks in free sources first (Microsoft, NVD, CISA, Tenable, web search), then free AI, then your AI API. Exploited vulnerabilities (CISA KEV) are listed first.', 'Tab 2: import the Excel list of affected servers, make a collection per vulnerability and run the fix on a pilot first, then on all.', 'Before and after: the detection runs again and shows what is fixed.') }
     NavScripts = @{ Title = 'SCCM Run Scripts'; Sub = 'A library of scripts (vulnerability fixes named like Tenable, CIS hardening settings, diagnostics and maintenance) plus your own. Each has detection, fix and rollback. Check and test it here, then publish it to SCCM Run Scripts and run it on one device first, then a collection.'
         Buttons = @(@('Describe a problem...', { Invoke-Sccm { Show-RunScriptsDialog @{ Tab = 1 } }; Show-ToolPage 'NavScripts' }, $false), @('Hardening pick-list...', { Invoke-Sccm { Show-RunScriptsDialog @{ Tab = 3 } }; Show-ToolPage 'NavScripts' }, $false), @('Open SCCM Run Scripts...', { Invoke-Sccm { Show-RunScriptsDialog }; Show-ToolPage 'NavScripts' }, $true))
+        FlowTitle = 'From a script to SCCM, step by step'; FlowSub = 'Click Open SCCM Run Scripts (top right), then follow these steps in that window. Nothing runs on a server before step 4.'
+        Flow = @(@('Pick a script', 'Tab 1 Library and run: find it by name, CVE or Tenable ID. Or tab 2: describe the problem. Or tab 4: tick CIS settings.'),
+                 @('Check and test', 'Click Check scripts, then Test on this PC. Only the detection runs here; the fix never runs on your PC.'),
+                 @('Create it in SCCM', 'Click Publish only: the script is created in SCCM (Software Library > Scripts). Tick Approve it to approve it too; if your SCCM does not let the author approve, another admin approves it there.'),
+                 @('Run on one device', 'Run: Fix (only where needed), Devices: one test server name, then Publish and run.'),
+                 @('Check the result', 'Tab 3 Results: Refresh from SCCM shows the exit code and output of each device (0 = done, 3010 = needs a restart).'),
+                 @('Run on the collection', 'Pick the Collection, click Publish and run. Something wrong? Run: Rollback puts the old values back.'))
         Steps = @('Find a script in the library, or add your own (My scripts). Every script has detection, fix and rollback.', 'Check scripts and Test on this PC. The tool warns about risky commands and missing parts.', 'Publish to SCCM (create and approve), run on one device first, then on a collection.', 'Results: exit code and output per device, export to CSV, and AI explains a failure and suggests a corrected script.', 'Describe a problem: the library is searched first, then free sources, free AI and your AI API build the scripts.', 'Hardening pick-list: tick only the CIS settings you want; they become one script with detection, fix and rollback.') }
     NavSchedule = @{ Title = 'Schedule and alerts'; Sub = 'Run the tool unattended (daily, weekly or once): download what is new, optionally publish it to SCCM, write a report and send it by email or Teams.'
         Buttons = @(@('Open reports folder', { Open-Folder (Get-ReportsFolder) }, $false), @('Reports and alerts...', { Show-NotifyDialog; Show-ToolPage 'NavSchedule' }, $false), @('Change schedule...', { Show-ScheduleDialog; Show-ToolPage 'NavSchedule' }, $true))
@@ -444,6 +451,26 @@ function Show-ToolPage([string]$Nav) {
     foreach ($b in $d.Buttons) { [void]$El.ToolButtons.Children.Add((New-Button $b[0] $b[1] -Primary:([bool]$b[2]))) }
     $El.ToolSteps.Children.Clear(); $i = 1
     foreach ($s in $d.Steps) { $t = New-TextBlock "$i.  $s" 'Sub'; $t.Margin = '0,3,0,3'; [void]$El.ToolSteps.Children.Add($t); $i++ }
+    # A flow of numbered steps (cards with arrows), for pages where the order matters.
+    $El.ToolFlow.Children.Clear()
+    $El.ToolFlowCard.Visibility = if ($d.Flow) { 'Visible' } else { 'Collapsed' }
+    if ($d.Flow) {
+        $El.ToolFlowTitle.Text = $d.FlowTitle; $El.ToolFlowSub.Text = $d.FlowSub; $n = 0
+        foreach ($f in $d.Flow) {
+            $n++
+            if ($n -gt 1) { $a = New-TextBlock ([string][char]0xE72A) ''; $a.FontFamily = 'Segoe MDL2 Assets'; $a.FontSize = 14; $a.VerticalAlignment = 'Center'; $a.Margin = '4,0,4,10'; $a.Foreground = $win.FindResource('SubText'); [void]$El.ToolFlow.Children.Add($a) }
+            $box = New-Object Windows.Controls.Border -Property @{ Width = 190; MinHeight = 150; CornerRadius = 8; BorderThickness = 1; Padding = '12,10,12,10'; Margin = '0,0,0,10' }
+            $box.BorderBrush = $win.FindResource('Line'); $box.Background = $win.FindResource('AccentSoft')
+            $sp = New-Object Windows.Controls.StackPanel
+            $head = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal' }
+            $dot = New-Object Windows.Controls.Border -Property @{ Width = 24; Height = 24; CornerRadius = 12 }; $dot.Background = $win.FindResource('Accent')
+            $num = New-TextBlock "$n" ''; $num.Foreground = 'White'; $num.FontWeight = 'Bold'; $num.HorizontalAlignment = 'Center'; $num.VerticalAlignment = 'Center'; $dot.Child = $num
+            $tt = New-TextBlock $f[0] 'H2' 14; $tt.Margin = '8,0,0,0'; $tt.VerticalAlignment = 'Center'; $tt.Width = 130
+            [void]$head.Children.Add($dot); [void]$head.Children.Add($tt); [void]$sp.Children.Add($head)
+            $tx = New-TextBlock $f[1] 'Sub' 12; $tx.Margin = '0,8,0,0'; [void]$sp.Children.Add($tx)
+            $box.Child = $sp; [void]$El.ToolFlow.Children.Add($box)
+        }
+    }
     $El.ToolCards.Children.Clear()
     $cards = @(); $table = $null
     switch ($Nav) {
