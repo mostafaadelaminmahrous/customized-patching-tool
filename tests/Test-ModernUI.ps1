@@ -192,8 +192,12 @@ try {
     $sync = & { . (Join-Path $root 'PatchingCore.ps1'); New-PatchSync }
     $rs = [runspacefactory]::CreateRunspace(); $rs.ApartmentState = 'STA'; $rs.Open()
     $ps = [powershell]::Create(); $ps.Runspace = $rs
-    [void]$ps.AddScript({ param($CorePath, $Sync, $Cves) . $CorePath; . (Join-Path (Split-Path $CorePath) 'SccmExtras.ps1'); Start-CveLookupRun -Sync $Sync -Cves $Cves -TargetFolder '' -LogFolder '' -Catalog $false })
-    [void]$ps.AddArgument((Join-Path $root 'PatchingCore.ps1')); [void]$ps.AddArgument($sync); [void]$ps.AddArgument(@('CVE-2024-38063'))
+    # The exact background script of the window (ModernUI.ps1), with the Update Catalog box ticked like the user's.
+    $mt = [IO.File]::ReadAllText((Join-Path $root 'ModernUI.ps1'))
+    $body = [regex]::Match($mt, '(?s)Start-Engine ''Cve'' [^{]*\{(.*?)\n    \} @\(\$CorePath').Groups[1].Value
+    Check 'cve live: the window''s background script was found' ([bool]$body) ''
+    [void]$ps.AddScript([scriptblock]::Create($body))
+    foreach ($a in @((Join-Path $root 'PatchingCore.ps1'), $sync, @('CVE-2024-38063'), '', '', $true)) { [void]$ps.AddArgument($a) }
     $h = $ps.BeginInvoke(); $t0 = Get-Date
     while (-not $h.IsCompleted -and ((Get-Date) - $t0).TotalSeconds -lt 240) { Start-Sleep -Milliseconds 500 }
     $errs = @($ps.Streams.Error | ForEach-Object { $_.ToString() })

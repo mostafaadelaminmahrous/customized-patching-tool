@@ -890,10 +890,17 @@ $El.CveFind.Add_Click({
     if ($cves.Count -gt 50) { Show-Toast 'Only the first 50 CVEs' 'NVD answers about 5 requests per 30 seconds without a key, so long lists are slow.' 'warn'; $cves = @($cves | Select-Object -First 50) }
     Set-PrefValue 'CveLast' ($cves -join ', '); Save-Pref
     Start-Engine 'Cve' "Looking up $($cves.Count) CVE(s)" ($cves.Count + 1) {
-        param($CorePath, $Sync, $Cves, $Target, $LogFolder, $Catalog)
-        . $CorePath
-        . (Join-Path (Split-Path $CorePath) 'SccmExtras.ps1')
-        Start-CveLookupRun -Sync $Sync -Cves $Cves -TargetFolder $Target -LogFolder $LogFolder -Catalog $Catalog
+        param($CorePath, $Sync, $Cves, $Target, $LogFolder, $UseCatalog)
+        try {
+            . $CorePath
+            . (Join-Path (Split-Path $CorePath) 'SccmExtras.ps1')
+            Start-CveLookupRun -Sync $Sync -Cves $Cves -TargetFolder $Target -LogFolder $LogFolder -Catalog ([bool]$UseCatalog)
+        } catch {
+            $Sync.Status = "Failed: $($_.Exception.Message)"
+            $Sync.LogQueue.Enqueue(('{0:yyyy-MM-dd HH:mm:ss} [ERROR] CVE lookup could not start: {1} at {2} {3}' -f (Get-Date), $_.Exception.Message, ($_.InvocationInfo.PositionMessage -replace '\s+', ' '), $_.ScriptStackTrace))
+            if ($null -eq $Sync.CveResult) { $Sync.CveResult = @() }; if ($null -eq $Sync.CveItems) { $Sync.CveItems = @() }
+            $Sync.Done = $true
+        }
     } @($CorePath, $null, $cves, $El.SetTarget.Text, $El.SetLog.Text, [bool]$El.CveCatalog.IsChecked)
 })
 $El.CveWin.Add_Click({
@@ -985,7 +992,12 @@ $script:TickBody = {
     $speedText = if ($script:speed -gt 0) { " at $(Format-Size $script:speed)/s" } else { '' }
     if (-not $s.Done -and $script:handle -and $script:handle.IsCompleted) {
         # The run stopped without finishing (an error before it could report): say why instead of waiting forever.
-        $why = @(try { $script:ps.Streams.Error | ForEach-Object { $_.Exception.Message } } catch { }) | Select-Object -First 3
+        # The real error: a terminating one comes back from EndInvoke / InvocationStateInfo, not from the Error stream.
+        $why = @()
+        try { $script:ps.EndInvoke($script:handle) | Out-Null } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $why += $e.Message }
+        try { $r = $script:ps.InvocationStateInfo.Reason; if ($r -and $why -notcontains $r.Message) { $why += $r.Message }; if ($r.ErrorRecord) { Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [ERROR] at {1} {2}' -f (Get-Date), ($r.ErrorRecord.InvocationInfo.PositionMessage -replace '\s+', ' '), $r.ErrorRecord.ScriptStackTrace) } } catch { }
+        try { foreach ($er in @($script:ps.Streams.Error)) { $why += $er.Exception.Message; Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [ERROR] {1} at {2}' -f (Get-Date), $er.Exception.Message, ($er.InvocationInfo.PositionMessage -replace '\s+', ' ')) } } catch { }
+        $why = @($why | Where-Object { $_ } | Select-Object -Unique -First 3)
         $s.Status = "Failed: $(if ($why) { $why -join '; ' } else { 'the background run stopped unexpectedly' })"
         Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [ERROR] {1}' -f (Get-Date), $s.Status)
         if ($null -eq $s.CveResult) { $s.CveResult = @() }; if ($null -eq $s.CveItems) { $s.CveItems = @() }
