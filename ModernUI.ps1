@@ -997,5 +997,5 @@ $win.Add_ContentRendered({ $script:ConsoleTimer.Start(); if ($script:ConsoleReq)
 [void]$win.ShowDialog()
 if ($script:OpenClassic) {
     try { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } catch { }
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $Root 'PatchingTool-GUI.ps1')`""
+    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $Root 'PatchingTool-GUI.ps1')`" -Classic"
 }

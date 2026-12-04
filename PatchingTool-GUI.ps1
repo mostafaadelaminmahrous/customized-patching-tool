@@ -5,6 +5,7 @@
     from official vendor sources, with progress bars and a log. The work runs in the background,
     so the window stays responsive. Settings are remembered in settings.json.
 #>
+param([switch]$Classic)   # the modern window is the main window; -Classic opens this one
 # If anything stops the window from opening, say why (message box + startup-error.log) instead of closing silently.
 trap {
     # After the window is open, an error must never open message box after message box: log it once and carry on.
@@ -21,6 +22,14 @@ trap {
     exit 1
 }
 . (Join-Path $PSScriptRoot 'StartupCheck.ps1')
+
+# The modern window (ModernUI.ps1) is the main window. This classic window opens with -Classic
+# (Settings > Open classic window), or by itself when the modern window cannot start (no WPF).
+if (-not $Classic) {
+    $global:LASTEXITCODE = 0
+    & (Join-Path $PSScriptRoot 'ModernUI.ps1')
+    if ($LASTEXITCODE -eq 0) { exit 0 }
+}
 
 $Root = $PSScriptRoot
 $CorePath = Join-Path $Root 'PatchingCore.ps1'
