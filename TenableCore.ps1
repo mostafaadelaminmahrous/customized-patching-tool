@@ -99,7 +99,42 @@ function Set-RegValue([string]$Key, [string]$Name, $Value, [string]$Kind = 'DWor
     try { $k.SetValue($Name, $Value, [Microsoft.Win32.RegistryValueKind]$Kind) } finally { $k.Close() }
 }
 '@
-function New-SchannelTemplate([string]$Title, [string[]]$Protocols, [string[]]$Ciphers) {
+# Fix and rollback scripts: the fix keeps the values it changes (only the first time) in
+# %ProgramData%\CustomizedPatchingTool\rollback\<id>.json; the rollback script puts them back.
+$script:RegBackupHelper = @'
+function Remove-RegValue([string]$Key, [string]$Name) {
+    $k = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine', 'Registry64').CreateSubKey($Key)
+    try { $k.DeleteValue($Name, $false) } finally { $k.Close() }
+}
+function Get-RegBackupFile([string]$Id) { Join-Path $env:ProgramData "CustomizedPatchingTool\rollback\$Id.json" }
+function Save-RegBackup([string]$Id, $Items) {
+    $f = Get-RegBackupFile $Id
+    if (Test-Path -LiteralPath $f) { return }
+    New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+    $rows = @(foreach ($i in $Items) { [pscustomobject]@{ Key = $i[0]; Name = $i[1]; Kind = $i[3]; Value = (Get-RegValue $i[0] $i[1]) } })
+    ConvertTo-Json -InputObject $rows -Depth 4 | Set-Content -LiteralPath $f -Encoding UTF8
+}
+function Restore-RegBackup([string]$Id) {
+    $f = Get-RegBackupFile $Id
+    if (-not (Test-Path -LiteralPath $f)) { return $false }
+    foreach ($b in (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json)) {
+        if ($null -eq $b.Value) { Remove-RegValue $b.Key $b.Name; continue }
+        $v = switch ([string]$b.Kind) { 'DWord' { [int]$b.Value } 'QWord' { [long]$b.Value } 'MultiString' { [string[]]@($b.Value) } default { [string]$b.Value } }
+        Set-RegValue $b.Key $b.Name $v $b.Kind
+    }
+    Remove-Item -LiteralPath $f -Force
+    $true
+}
+'@
+# The rollback script of a registry fix: restores the values saved by the fix on that server.
+function New-RegRollback([string]$Id, [string]$Title, [bool]$Reboot) {
+    $script:RegHelper + "`n" + $script:RegBackupHelper + "`n" + @"
+if (Restore-RegBackup '$Id') { '$($Title -replace "'", "''"): the previous settings are back.$(if ($Reboot) { ' A restart is needed before it takes effect.' })'; exit $(if ($Reboot) { 3010 } else { 0 }) }
+'Nothing to roll back: the fix saved no backup on this server (it was not run here, or it was rolled back already).'; exit 0
+"@
+}
+function New-SchannelTemplate([string]$Title, [string[]]$Protocols, [string[]]$Ciphers, [string]$Id = '') {
+    if (-not $Id) { $Id = 'schannel-' + (($Title -replace '[^\w]+', '-').Trim('-').ToLower()) }
     $pList = ($Protocols | ForEach-Object { "'$_'" }) -join ', '
     $cList = ($Ciphers | ForEach-Object { "'$_'" }) -join ', '
     $detect = $script:RegHelper + @"
@@ -110,8 +145,12 @@ foreach (`$c in @($cList)) { if (`$c) { `$v = Get-RegValue "SYSTEM\CurrentContro
 if (`$bad) { "AFFECTED: `$(`$bad -join ', ')"; exit 1 }
 'NOT AFFECTED'; exit 0
 "@
-    $fix = $script:RegHelper + @"
+    $fix = $script:RegHelper + "`n" + $script:RegBackupHelper + @"
 
+`$items = New-Object System.Collections.ArrayList
+foreach (`$p in @($pList)) { if (`$p) { foreach (`$side in 'Server', 'Client') { foreach (`$n in 'Enabled', 'DisabledByDefault') { [void]`$items.Add(@("SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\`$p\`$side", `$n, 0, 'DWord')) } } } }
+foreach (`$c in @($cList)) { if (`$c) { [void]`$items.Add(@("SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Ciphers\`$c", 'Enabled', 0, 'DWord')) } }
+Save-RegBackup '$Id' `$items
 foreach (`$p in @($pList)) { if (`$p) { foreach (`$side in 'Server', 'Client') {
     Set-RegValue "SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\`$p\`$side" 'Enabled' 0
     Set-RegValue "SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols\`$p\`$side" 'DisabledByDefault' 1 } } }
@@ -119,7 +158,7 @@ foreach (`$c in @($cList)) { if (`$c) { Set-RegValue "SYSTEM\CurrentControlSet\C
 '$($Title): done. A restart is needed before it takes effect.'
 exit 3010
 "@
-    @{ Detect = $detect; Fix = $fix; Reboot = $true }
+    @{ Detect = $detect; Fix = $fix; Reboot = $true; Rollback = (New-RegRollback $Id $Title $true) }
 }
 # Each template: Match (regex on plugin name), optional Ids (plugin IDs), Type, Action, Detect, Fix, Reboot, Note.
 $script:VulnTemplates = @(
@@ -131,8 +170,10 @@ $v = Get-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'R
 if ($v -ne 1) { "AFFECTED: RequireSecuritySignature = $v"; exit 1 }
 'NOT AFFECTED: RequireSecuritySignature = 1'; exit 0
 '@
-       Fix = $script:RegHelper + @'
+       Rollback = (New-RegRollback 'smb-signing' 'SMB signing' $false)
+       Fix = $script:RegHelper + "`n" + $script:RegBackupHelper + @'
 
+Save-RegBackup 'smb-signing' @(@('SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', 'RequireSecuritySignature', 1, 'DWord'), @('SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', 'EnableSecuritySignature', 1, 'DWord'))
 Set-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'RequireSecuritySignature' 1
 Set-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'EnableSecuritySignature' 1
 'SMB signing required: done (applies to new SMB sessions).'
@@ -147,8 +188,25 @@ try { $v = (Get-SmbServerConfiguration -ErrorAction Stop).EnableSMB1Protocol } c
 if ($v) { 'AFFECTED: SMBv1 server enabled'; exit 1 }
 'NOT AFFECTED: SMBv1 server disabled'; exit 0
 '@
-       Fix = $script:RegHelper + @'
+       Rollback = $script:RegHelper + "`n" + $script:RegBackupHelper + @'
 
+$bf = Get-RegBackupFile 'smbv1'
+if (-not (Test-Path -LiteralPath $bf)) { 'Nothing to roll back: the fix saved no backup on this server.'; exit 0 }
+$b = Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json
+if ($b.Smb1) { try { Set-SmbServerConfiguration -EnableSMB1Protocol $true -Force -ErrorAction Stop } catch { } }
+if ($null -eq $b.Reg) { Remove-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1' } else { Set-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1' ([int]$b.Reg) }
+Remove-Item -LiteralPath $bf -Force
+'SMBv1 server setting is back as before. A restart is needed before it takes effect.'
+exit 3010
+'@
+       Fix = $script:RegHelper + "`n" + $script:RegBackupHelper + @'
+
+$bf = Get-RegBackupFile 'smbv1'
+if (-not (Test-Path -LiteralPath $bf)) {
+    $on = $null; try { $on = [bool](Get-SmbServerConfiguration -ErrorAction Stop).EnableSMB1Protocol } catch { }
+    New-Item -ItemType Directory -Force -Path (Split-Path $bf) | Out-Null
+    ConvertTo-Json -InputObject @{ Smb1 = $on; Reg = (Get-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1') } | Set-Content -LiteralPath $bf -Encoding UTF8
+}
 try { Set-SmbServerConfiguration -EnableSMB1Protocol $false -Force -ErrorAction Stop } catch { }
 Set-RegValue 'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' 'SMB1' 0
 'SMBv1 server turned off. A restart is needed before it takes effect.'
@@ -163,8 +221,10 @@ $b = Get-RegValue 'SOFTWARE\Wow6432Node\Microsoft\Cryptography\Wintrust\Config' 
 if ("$a" -ne '1' -or "$b" -ne '1') { "AFFECTED: EnableCertPaddingCheck = '$a' / '$b'"; exit 1 }
 'NOT AFFECTED'; exit 0
 '@
-       Fix = $script:RegHelper + @'
+       Rollback = (New-RegRollback 'wintrust' 'EnableCertPaddingCheck' $true)
+       Fix = $script:RegHelper + "`n" + $script:RegBackupHelper + @'
 
+Save-RegBackup 'wintrust' @(@('SOFTWARE\Microsoft\Cryptography\Wintrust\Config', 'EnableCertPaddingCheck', '1', 'String'), @('SOFTWARE\Wow6432Node\Microsoft\Cryptography\Wintrust\Config', 'EnableCertPaddingCheck', '1', 'String'))
 Set-RegValue 'SOFTWARE\Microsoft\Cryptography\Wintrust\Config' 'EnableCertPaddingCheck' '1' 'String'
 Set-RegValue 'SOFTWARE\Wow6432Node\Microsoft\Cryptography\Wintrust\Config' 'EnableCertPaddingCheck' '1' 'String'
 'EnableCertPaddingCheck set. A restart is needed before it takes effect.'
@@ -180,12 +240,28 @@ $bad = foreach ($s in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' -E
 if ($bad) { "AFFECTED: $(@($bad) -join ', ')"; exit 1 }
 'NOT AFFECTED'; exit 0
 '@
+       Rollback = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\unquoted-path.json'
+if (-not (Test-Path -LiteralPath $bf)) { 'Nothing to roll back: the fix saved no backup on this server.'; exit 0 }
+foreach ($b in (Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json)) {
+    $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$($b.Service)"
+    if (Test-Path -LiteralPath $k) { Set-ItemProperty -LiteralPath $k -Name ImagePath -Value $b.ImagePath; "Restored $($b.Service)" }
+}
+Remove-Item -LiteralPath $bf -Force
+'Service paths are back as before.'; exit 0
+'@
        Fix = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\unquoted-path.json'
+$old = New-Object System.Collections.ArrayList
+if (Test-Path -LiteralPath $bf) { foreach ($b in (Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json)) { [void]$old.Add($b) } }
 $n = 0
 foreach ($s in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction SilentlyContinue) {
     $p = (Get-ItemProperty -LiteralPath $s.PSPath -Name ImagePath -ErrorAction SilentlyContinue).ImagePath
     if ($p -and $p -notmatch '^\s*"' -and $p -match '^\s*(?<exe>[^"]*?\.exe)(?<rest>.*)$' -and $Matches.exe -match ' ' -and $Matches.exe -notmatch '^\s*(\\\?\?\\|\\SystemRoot|%)') {
         $new = '"' + $Matches.exe.Trim() + '"' + $Matches.rest
+        if (-not @($old | Where-Object { $_.Service -eq $s.PSChildName })) { [void]$old.Add([pscustomobject]@{ Service = $s.PSChildName; ImagePath = $p }) }
+        New-Item -ItemType Directory -Force -Path (Split-Path $bf) | Out-Null
+        ConvertTo-Json -InputObject @($old) -Depth 3 | Set-Content -LiteralPath $bf -Encoding UTF8
         Set-ItemProperty -LiteralPath $s.PSPath -Name ImagePath -Value $new
         "Fixed $($s.PSChildName): $new"; $n++
     }
@@ -196,21 +272,23 @@ exit 0
 )
 $t = New-SchannelTemplate 'TLS 1.0/1.1 off' @('TLS 1.0', 'TLS 1.1') @()
 $script:VulnTemplates += @{ Key = 'tls-legacy'; Ids = @('104743', '157288', '121010'); Match = 'TLS Version 1\.[01]'; Type = 'Disable protocol'; Action = 'Turn off TLS 1.0 and TLS 1.1 (SCHANNEL)'
-    Reboot = $true; Note = 'Old clients and apps that only speak TLS 1.0/1.1 (old SQL clients, old .NET apps) stop connecting. Test on the pilot first.'; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = 'Old clients and apps that only speak TLS 1.0/1.1 (old SQL clients, old .NET apps) stop connecting. Test on the pilot first.'; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 $t = New-SchannelTemplate 'SSL 2.0/3.0 off' @('SSL 2.0', 'SSL 3.0') @()
 $script:VulnTemplates += @{ Key = 'ssl-legacy'; Ids = @('20007', '78479'); Match = 'SSL Version 2 and 3|SSLv3|POODLE'; Type = 'Disable protocol'; Action = 'Turn off SSL 2.0 and SSL 3.0 (SCHANNEL)'
-    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 $t = New-SchannelTemplate 'Triple DES off' @() @('Triple DES 168')
 $script:VulnTemplates += @{ Key = 'sweet32'; Ids = @('42873'); Match = 'SWEET32|Medium Strength Cipher'; Type = 'Config hardening'; Action = 'Turn off the Triple DES cipher (SWEET32)'
-    Reboot = $true; Note = 'Very old clients (Windows XP / Server 2003) may no longer connect.'; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = 'Very old clients (Windows XP / Server 2003) may no longer connect.'; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 $t = New-SchannelTemplate 'RC4 off' @() @('RC4 128/128', 'RC4 64/128', 'RC4 56/128', 'RC4 40/128')
 $script:VulnTemplates += @{ Key = 'rc4'; Ids = @('65821'); Match = '\bRC4\b'; Type = 'Config hardening'; Action = 'Turn off the RC4 ciphers'
-    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 
 # More templates (registry settings): each setting is @(Key under HKLM, Name, Value, Kind).
 # $Guard: optional code that ends the detection early (for example "not a domain controller").
 # $After: optional code run after the settings are written (for example restarting one service).
-function New-RegTemplate([string]$Title, $Settings, [bool]$Reboot, [string]$Guard = '', [string]$After = '') {
+function New-RegTemplate([string]$Title, $Settings, [bool]$Reboot, [string]$Guard = '', [string]$After = '', [string]$Id = '') {
+    if (-not $Id) { $Id = 'reg-' + (($Title -replace '[^\w]+', '-').Trim('-').ToLower()) }
+    if ($Id.Length -gt 60) { $Id = $Id.Substring(0, 60) }
     $want = '$want = New-Object System.Collections.ArrayList' + "`n" + (@(foreach ($s in $Settings) {
         $v = if ($s[2] -is [string]) { "'" + ($s[2] -replace "'", "''") + "'" } else { [string]$s[2] }
         "[void]`$want.Add(@('$($s[0])', '$($s[1])', $v, '$(if ($s.Count -gt 3) { $s[3] } else { 'DWord' })'))"
@@ -220,9 +298,9 @@ $bad = foreach ($w in $want) { $v = Get-RegValue $w[0] $w[1]; if ("$v" -ne "$($w
 if ($bad) { "AFFECTED: $(@($bad) -join '; ')"; exit 1 }
 'NOT AFFECTED: all settings are in place'; exit 0
 '@
-    $fix = $script:RegHelper + "`n" + $want + "`n" + 'foreach ($w in $want) { Set-RegValue $w[0] $w[1] $w[2] $w[3] }' + "`n" + $(if ($After) { "$After`n" }) +
+    $fix = $script:RegHelper + "`n" + $script:RegBackupHelper + "`n" + $want + "`n" + "Save-RegBackup '$Id' `$want`n" + 'foreach ($w in $want) { Set-RegValue $w[0] $w[1] $w[2] $w[3] }' + "`n" + $(if ($After) { "$After`n" }) +
         "'$($Title -replace "'", "''"): done.$(if ($Reboot) { ' A restart is needed before it takes effect.' })'`nexit $(if ($Reboot) { 3010 } else { 0 })`n"
-    @{ Detect = $detect; Fix = $fix; Reboot = $Reboot }
+    @{ Detect = $detect; Fix = $fix; Reboot = $Reboot; Rollback = (New-RegRollback $Id $Title $Reboot) }
 }
 $lsa = 'SYSTEM\CurrentControlSet\Control\Lsa'
 $rdp = 'SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
@@ -279,12 +357,12 @@ foreach ($d in @(
        Note = 'Domain controllers only. Applications that use simple LDAP binds without TLS stop working: check event 2889 on the DCs first.'; Guard = $dcGuard
        Set = @(@('SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LDAPServerIntegrity', 2), @('SYSTEM\CurrentControlSet\Services\NTDS\Parameters', 'LdapEnforceChannelBinding', 1)) }
 )) {
-    $t = New-RegTemplate $d.Action $d.Set $d.Reboot ([string]$d.Guard) ([string]$d.After)
-    $script:VulnTemplates += @{ Key = $d.Key; Ids = $d.Ids; Match = $d.Match; Type = $d.Type; Action = $d.Action; Reboot = $d.Reboot; Note = $d.Note; Detect = $t.Detect; Fix = $t.Fix }
+    $t = New-RegTemplate $d.Action $d.Set $d.Reboot ([string]$d.Guard) ([string]$d.After) $d.Key
+    $script:VulnTemplates += @{ Key = $d.Key; Ids = $d.Ids; Match = $d.Match; Type = $d.Type; Action = $d.Action; Reboot = $d.Reboot; Note = $d.Note; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 }
 $t = New-SchannelTemplate 'Weak ciphers off' @() @('NULL', 'DES 56/56', 'RC2 40/128', 'RC2 56/128', 'RC2 128/128')
 $script:VulnTemplates += @{ Key = 'weak-ciphers'; Ids = @('26928'); Match = 'NULL Cipher|Weak Cipher Suites|EXPORT Cipher|Low Strength Cipher|Anonymous Cipher'; Type = 'Config hardening'; Action = 'Turn off the NULL, DES and RC2 ciphers (SCHANNEL)'
-    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix }
+    Reboot = $true; Note = ''; Detect = $t.Detect; Fix = $t.Fix; Rollback = $t.Rollback }
 $script:VulnTemplates += @{ Key = 'powershell-v2'; Ids = @(); Match = 'PowerShell (2\.0|v2|Version 2)'; Type = 'Config hardening'; Action = 'Remove Windows PowerShell 2.0'; Reboot = $true
     Note = 'Old scripts that start powershell.exe -Version 2 stop working (rare).'
     Detect = @'
@@ -292,7 +370,22 @@ $on = @(foreach ($n in 'MicrosoftWindowsPowerShellV2Root', 'MicrosoftWindowsPowe
 if ($on) { "AFFECTED: $($on -join ', ') enabled"; exit 1 }
 'NOT AFFECTED: PowerShell 2.0 is not installed'; exit 0
 '@
+    Rollback = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\powershell-v2.json'
+if (-not (Test-Path -LiteralPath $bf)) { 'Nothing to roll back: the fix saved no backup on this server.'; exit 0 }
+foreach ($n in (Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json)) {
+    try { Enable-WindowsOptionalFeature -Online -FeatureName $n -NoRestart -ErrorAction Stop | Out-Null; "$n turned back on." } catch { "$($n): $($_.Exception.Message)" }
+}
+Remove-Item -LiteralPath $bf -Force
+'PowerShell 2.0 is back. A restart may be needed.'; exit 3010
+'@
     Fix = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\powershell-v2.json'
+if (-not (Test-Path -LiteralPath $bf)) {
+    $on = @(foreach ($n in 'MicrosoftWindowsPowerShellV2Root', 'MicrosoftWindowsPowerShellV2') { try { $f = Get-WindowsOptionalFeature -Online -FeatureName $n -ErrorAction Stop; if ($f.State -eq 'Enabled') { $n } } catch { } })
+    New-Item -ItemType Directory -Force -Path (Split-Path $bf) | Out-Null
+    ConvertTo-Json -InputObject @($on) | Set-Content -LiteralPath $bf -Encoding UTF8
+}
 foreach ($n in 'MicrosoftWindowsPowerShellV2', 'MicrosoftWindowsPowerShellV2Root') {
     try { $f = Get-WindowsOptionalFeature -Online -FeatureName $n -ErrorAction Stop; if ($f.State -eq 'Enabled') { Disable-WindowsOptionalFeature -Online -FeatureName $n -NoRestart -ErrorAction Stop | Out-Null; "$n turned off." } } catch { "$($n): $($_.Exception.Message)" }
 }
@@ -308,7 +401,24 @@ $bad = foreach ($i in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\Net
 if ($bad) { "AFFECTED: NetBIOS on for $(@($bad).Count) adapter(s)"; exit 1 }
 'NOT AFFECTED: NetBIOS over TCP/IP is off'; exit 0
 '@
+    Rollback = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\netbios.json'
+if (-not (Test-Path -LiteralPath $bf)) { 'Nothing to roll back: the fix saved no backup on this server.'; exit 0 }
+foreach ($b in (Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json)) {
+    $k = "HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\$($b.Name)"
+    if (-not (Test-Path -LiteralPath $k)) { continue }
+    if ($null -eq $b.Value) { Remove-ItemProperty -LiteralPath $k -Name NetbiosOptions -ErrorAction SilentlyContinue } else { Set-ItemProperty -LiteralPath $k -Name NetbiosOptions -Value ([int]$b.Value) -Type DWord }
+}
+Remove-Item -LiteralPath $bf -Force
+'NetBIOS settings are back as before. A restart makes sure it applies everywhere.'; exit 3010
+'@
     Fix = @'
+$bf = Join-Path $env:ProgramData 'CustomizedPatchingTool\rollback\netbios.json'
+if (-not (Test-Path -LiteralPath $bf)) {
+    $rows = @(foreach ($i in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction SilentlyContinue) { [pscustomobject]@{ Name = $i.PSChildName; Value = (Get-ItemProperty -LiteralPath $i.PSPath -Name NetbiosOptions -ErrorAction SilentlyContinue).NetbiosOptions } })
+    New-Item -ItemType Directory -Force -Path (Split-Path $bf) | Out-Null
+    ConvertTo-Json -InputObject $rows | Set-Content -LiteralPath $bf -Encoding UTF8
+}
 $n = 0
 foreach ($i in Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction SilentlyContinue) {
     Set-ItemProperty -LiteralPath $i.PSPath -Name NetbiosOptions -Value 2 -Type DWord; $n++
@@ -348,6 +458,23 @@ if (`$have) { "NOT AFFECTED: `$(`$have.HotFixID -join ', ') installed"; exit 0 }
 "@
 }
 
+# Rollback of a Windows update fix: uninstalls the KBs that are installed (wusa, no restart).
+function New-KbRollback([string[]]$Kbs) {
+    $list = ($Kbs | ForEach-Object { "'$_'" }) -join ', '
+    @"
+# Uninstalls these updates if they are installed. A cumulative update can often not be removed
+# (wusa then reports an error): roll back with a restore point or backup in that case.
+`$rc = 0
+foreach (`$kb in @($list)) {
+    if (-not (Get-HotFix -Id "KB`$kb" -ErrorAction SilentlyContinue)) { "KB`$kb is not installed"; continue }
+    `$p = Start-Process wusa.exe -ArgumentList "/uninstall /kb:`$kb /quiet /norestart" -Wait -PassThru
+    "KB`$kb uninstall: exit `$(`$p.ExitCode)"
+    if (`$p.ExitCode -eq 3010) { `$rc = 3010 } elseif (`$p.ExitCode -ne 0 -and `$rc -eq 0) { `$rc = 1 }
+}
+exit `$rc
+"@
+}
+
 # Finds the fix for one vulnerability without any API. $Products: the tool's products (Key, AppName, Pattern, Version)
 # and $SccmApps: application names in SCCM (to deliver an upgrade). Returns a fix object.
 function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
@@ -355,7 +482,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
     $sources = New-Object System.Collections.Generic.List[object]
     $src = { param($ok, $name, $detail) $sources.Add([pscustomobject]@{ Ok = [bool]$ok; Source = $name; Detail = $detail }) }
     if ($Vuln.Solution) { & $src $true 'Tenable Solution field' (($Vuln.Solution -split "`n")[0].Trim()) }
-    $fix = [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Manual'; Action = ''; Detect = ''; Fix = ''; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
+    $fix = [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Manual'; Action = ''; Detect = ''; Fix = ''; Rollback = ''; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
         Reboot = $false; Note = ''; Confidence = 'Needs review'; Source = 'Built-in'; Sources = $sources }
 
     # 0. Your own fix library (fix-library folder): saved or imported fixes win over the built-in ones.
@@ -363,7 +490,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
     $lib = @($own | Where-Object { @($_.Ids) -contains [string]$Vuln.PluginId })[0]
     if (-not $lib) { $lib = @($own | Where-Object { $_.Match -and $Vuln.Name -match $_.Match })[0] }
     if ($lib) {
-        $fix.Type = [string]$lib.Type; $fix.Action = [string]$lib.Action; $fix.Detect = [string]$lib.Detect; $fix.Fix = [string]$lib.Fix; $fix.Kbs = @($lib.Kbs | Where-Object { $_ })
+        $fix.Type = [string]$lib.Type; $fix.Action = [string]$lib.Action; $fix.Detect = [string]$lib.Detect; $fix.Fix = [string]$lib.Fix; $fix.Rollback = [string]$lib.Rollback; $fix.Kbs = @($lib.Kbs | Where-Object { $_ })
         $fix.Reboot = [bool]$lib.Reboot; $fix.Note = [string]$lib.Note; $fix.Confidence = 'High'; $fix.Source = 'Your fix library'
         & $src $true "Your fix library: $($lib.Key)" "$($lib.Action)$(if ($lib.SavedBy) { " (saved by $($lib.SavedBy) $($lib.Saved))" })"
         return $fix
@@ -372,7 +499,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
     $tpl = @($script:VulnTemplates | Where-Object { $_.Ids -contains [string]$Vuln.PluginId })[0]
     if (-not $tpl) { $tpl = @($script:VulnTemplates | Where-Object { $Vuln.Name -match $_.Match })[0] }
     if ($tpl) {
-        $fix.Type = $tpl.Type; $fix.Action = $tpl.Action; $fix.Detect = $tpl.Detect; $fix.Fix = $tpl.Fix; $fix.Reboot = $tpl.Reboot; $fix.Note = $tpl.Note
+        $fix.Type = $tpl.Type; $fix.Action = $tpl.Action; $fix.Detect = $tpl.Detect; $fix.Fix = $tpl.Fix; $fix.Rollback = [string]$tpl.Rollback; $fix.Reboot = $tpl.Reboot; $fix.Note = $tpl.Note
         $fix.Confidence = 'High'
         & $src $true "Fix template: $($tpl.Key)" $tpl.Action
         return $fix
@@ -384,7 +511,7 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
     $kbs = @($kbs | Select-Object -Unique)
     if ($kbs) {
         $fix.Type = 'Windows update'; $fix.Kbs = $kbs; $fix.Action = "Install $(($kbs | ForEach-Object { "KB$_" }) -join ', ') (software update group in SCCM)"
-        $fix.Detect = New-KbDetect $kbs; $fix.Reboot = $true; $fix.Confidence = 'High'
+        $fix.Detect = New-KbDetect $kbs; $fix.Rollback = New-KbRollback $kbs; $fix.Reboot = $true; $fix.Confidence = 'High'
         $fix.Note = 'SCCM picks the update from its catalog by KB number; the software update point must have synchronized this product.'
         & $src $true 'KB numbers in the report' (($kbs | ForEach-Object { "KB$_" }) -join ', ')
         return $fix
@@ -428,7 +555,8 @@ function Find-VulnFix($Vuln, $Products = @(), $SccmApps = @()) {
 }
 
 # The text for Claude (browser, no API): vulnerability details only, never hosts or IPs.
-function New-VulnPrompt($Vuln) {
+function New-VulnPrompt($Vuln, $Intel = $null) {
+    if ($Vuln.PSObject.Properties['Prompt'] -and $Vuln.Prompt) { return ([string]$Vuln.Prompt) + "`n" + (Format-VulnIntelForPrompt $Intel) }   # Run Scripts: describe a problem
     $desc = Remove-HostData ([string]$Vuln.Description); if ($desc.Length -gt 3000) { $desc = $desc.Substring(0, 3000) + ' ...' }
     @"
 You are helping a Windows server administrator fix a vulnerability found by Tenable Nessus on Windows servers managed with Microsoft SCCM.
@@ -441,26 +569,30 @@ Synopsis: $(Remove-HostData ([string]$Vuln.Synopsis))
 Description: $desc
 Tenable solution: $(Remove-HostData ([string]$Vuln.Solution))
 See also: $(Remove-HostData ([string]$Vuln.SeeAlso))
+$(Format-VulnIntelForPrompt $Intel)
 
-Check the vendor's official guidance online, then give me exactly two Windows PowerShell 5.1 scripts that run as SYSTEM without any user interaction:
+Check the vendor's official guidance online, then give me exactly three Windows PowerShell 5.1 scripts that run as SYSTEM without any user interaction:
 
 1. A detection script in a code block marked ``````detect``````: it prints one line and exits 1 when this server is affected, or prints one line and exits 0 when it is not.
-2. A fix script in a code block marked ``````fix``````: it applies the vendor's fix, is safe to run twice, prints what it did, and exits 0 (or 3010 when a restart is needed). Do not restart the server.
+2. A fix script in a code block marked ``````fix``````: it applies the vendor's fix, is safe to run twice, prints what it did, and exits 0 (or 3010 when a restart is needed). Do not restart the server. Before changing anything, it saves the old values (only the first time) to a JSON file under %ProgramData%\CustomizedPatchingTool\rollback\.
+3. A rollback script in a code block marked ``````rollback``````: it reads that JSON file and puts the old values back, exits 0 (or 3010), and prints 'Nothing to roll back' when the file is missing.
 
-After the two blocks, list in a few lines: the source you used, what could break, and whether a restart is needed.
+After the three blocks, list in a few lines: the source you used, what could break, and whether a restart is needed.
 "@ -replace '``````', '```'
 }
 # Reads the detect/fix code blocks from Claude's answer (pasted back).
 function Read-VulnScriptsFromText([string]$Text) {
-    $r = @{ Detect = ''; Fix = '' }
+    $r = @{ Detect = ''; Fix = ''; Rollback = '' }
     foreach ($m in [regex]::Matches($Text, '```(?<tag>[\w\-]*)\s*\r?\n(?<code>[\s\S]*?)```')) {
         $tag = $m.Groups['tag'].Value.ToLower(); $code = $m.Groups['code'].Value.TrimEnd()
         if ($tag -match 'detect' -and -not $r.Detect) { $r.Detect = $code }
+        elseif ($tag -match 'rollback|undo|revert' -and -not $r.Rollback) { $r.Rollback = $code }
         elseif ($tag -match 'fix|remed' -and -not $r.Fix) { $r.Fix = $code }
     }
     if (-not $r.Detect -and -not $r.Fix) {
         $blocks = @([regex]::Matches($Text, '```[\w\-]*\s*\r?\n([\s\S]*?)```') | ForEach-Object { $_.Groups[1].Value.TrimEnd() })
         if ($blocks.Count -ge 2) { $r.Detect = $blocks[0]; $r.Fix = $blocks[1] }
+        if ($blocks.Count -ge 3) { $r.Rollback = $blocks[2] }
     }
     $r
 }
@@ -597,13 +729,14 @@ function Resolve-VulnHosts($HostRows, $Devices) {
 # Creates (or reuses) the application that runs an approved fix script. Detection = the vulnerability's
 # detection script turned around: "installed" = not affected, so SCCM reports success only when the fix worked.
 $script:SccmVulnAppRemote = {
-    param($S)   # AppName, ContentFolder, Detect, Reboot, DPGroup, Folder
+    param($S)   # AppName, ContentFolder, Detect, Reboot, DPGroup, Folder, optional InstallScript (default fix.ps1)
     $ErrorActionPreference = 'Stop'
     $out = New-Object System.Collections.Generic.List[string]
+    $script = if ($S.InstallScript) { $S.InstallScript } else { 'fix.ps1' }
     if (Get-CMApplication -Name $S.AppName -Fast) { $out.Add("Application '$($S.AppName)' already exists, reused"); return $out }
     New-CMApplication -Name $S.AppName -Publisher 'Customized Patching Tool' -SoftwareVersion (Get-Date -Format 'yyyy.MM.dd') -Description "Vulnerability fix created by Customized Patching Tool on $(Get-Date -Format 'yyyy-MM-dd')" -AutoInstall $true | Out-Null
     $p = @{ ApplicationName = $S.AppName; DeploymentTypeName = "$($S.AppName) - script"; ContentLocation = $S.ContentFolder
-            InstallCommand = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File fix.ps1'; InstallationBehaviorType = 'InstallForSystem'
+            InstallCommand = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script"; InstallationBehaviorType = 'InstallForSystem'
             LogonRequirementType = 'WhetherOrNotUserLoggedOn'; UserInteractionMode = 'Hidden'; MaximumRuntimeMins = 30; EstimatedRuntimeMins = 5
             RebootBehavior = $(if ($S.Reboot) { 'BasedOnExitCode' } else { 'NoAction' }); ScriptLanguage = 'PowerShell'; ScriptText = $S.Detect; Force = $true }
     Add-CMScriptDeploymentType @p | Out-Null
@@ -681,18 +814,9 @@ function Invoke-VulnRemediation($Session, $Cfg, $Spec) {
                     New-Item -ItemType Directory -Force -Path $content | Out-Null
                     Set-Content -LiteralPath (Join-Path $content 'fix.ps1') -Value $it.Fix.Fix -Encoding UTF8
                     Set-Content -LiteralPath (Join-Path $content 'detect.ps1') -Value $it.Fix.Detect -Encoding UTF8
-                    # SCCM script detection: "installed" when the script writes something and exits 0 = not affected.
-                    $detect = @"
-`$ErrorActionPreference = 'SilentlyContinue'
-`$f = Join-Path `$env:TEMP ('cpt-detect-' + [guid]::NewGuid().ToString('n') + '.ps1')
-Set-Content -LiteralPath `$f -Encoding UTF8 -Value @'
-$($it.Fix.Detect -replace "(?m)^'@", " '@")
-'@
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File `$f | Out-Null
-`$code = `$LASTEXITCODE
-Remove-Item -LiteralPath `$f -Force
-if (`$code -eq 0) { 'Not affected' }
-"@
+                    if ($it.Fix.Rollback) { Set-Content -LiteralPath (Join-Path $content 'rollback.ps1') -Value $it.Fix.Rollback -Encoding UTF8 }
+                    # SCCM script detection: "installed" when the detection script exits 0 = not affected.
+                    $detect = New-VulnSccmDetect $it.Fix.Detect 0
                     $app = @(Invoke-Sccm $Session $script:SccmVulnAppRemote @(,@{ AppName = $software; ContentFolder = $content; Detect = $detect; Reboot = [bool]$it.Fix.Reboot; DPGroup = $Cfg.DPGroup; Folder = 'Vulnerability fixes' }))
                     foreach ($l in $app) { Write-Log "Plugin $($it.PluginId): $l" 'OK' }
                     $d = @{ App = $software; Collection = $colName; Purpose = $Spec.Purpose; Available = $Spec.Available; Deadline = $Spec.Deadline; SuppressRestart = [bool]$Spec.SuppressRestart; UserNotification = $Spec.UserNotification }
@@ -713,6 +837,68 @@ if (`$code -eq 0) { 'Not affected' }
         }
     }
     $results
+}
+# SCCM script detection made from a vulnerability's detection script. $When = the exit code that means "installed":
+# 0 for a fix (not affected any more), 1 for a rollback (affected again = the old settings are back).
+function New-VulnSccmDetect([string]$Detect, [int]$When = 0) {
+    @"
+`$ErrorActionPreference = 'SilentlyContinue'
+`$f = Join-Path `$env:TEMP ('cpt-detect-' + [guid]::NewGuid().ToString('n') + '.ps1')
+Set-Content -LiteralPath `$f -Encoding UTF8 -Value @'
+$($Detect -replace "(?m)^'@", " '@")
+'@
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File `$f | Out-Null
+`$code = `$LASTEXITCODE
+Remove-Item -LiteralPath `$f -Force
+if (`$code -eq $When) { 'Done' }
+"@
+}
+# Removes the deployment of the fix from the vulnerability's collection (so SCCM does not apply it again).
+$script:SccmVulnUndeployRemote = {
+    param($S)   # Collection, Software
+    $ErrorActionPreference = 'Stop'
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($d in @(Get-CMDeployment -CollectionName $S.Collection | Where-Object { $_.SoftwareName -eq $S.Software })) {
+        try {
+            if ([int]$d.FeatureType -eq 1) { Remove-CMApplicationDeployment -Name $S.Software -CollectionName $S.Collection -Force }
+            else { try { Remove-CMSoftwareUpdateDeployment -DeploymentId $d.DeploymentID -Force } catch { Remove-CMUpdateGroupDeployment -DeploymentId $d.DeploymentID -Force } }
+            $out.Add("Deployment of '$($S.Software)' removed from '$($S.Collection)'")
+        } catch { $out.Add("Could not remove the deployment of '$($S.Software)': $($_.Exception.Message)") }
+    }
+    if (-not $out.Count) { $out.Add("No deployment of '$($S.Software)' on '$($S.Collection)'") }
+    $out
+}
+# Rolls back fixes that were deployed: the fix deployment is removed, then a 'VULN-<id> rollback' application
+# (the fix's rollback script) is deployed to the same collection. $Spec.Items: RunId, PluginId, Rollback, Detect, Reboot.
+function Invoke-VulnRollback($Session, $Cfg, $Spec) {
+    $runs = @(Read-VulnRuns)
+    foreach ($it in @($Spec.Items)) {
+        Assert-NotCancelled
+        $r = @($runs | Where-Object { $_.Id -eq $it.RunId })[0]
+        $label = "$($it.PluginId) rollback"
+        try {
+            if (-not $r) { throw 'This remediation run is no longer in the list.' }
+            if (-not ([string]$it.Rollback).Trim()) { throw 'This fix has no rollback script.' }
+            Set-Status "Plugin $($it.PluginId): rolling back on '$($r.Collection)'"
+            foreach ($l in @(Invoke-Sccm $Session $script:SccmVulnUndeployRemote @(,@{ Collection = $r.Collection; Software = $r.Software }))) { Write-Log "Plugin $($it.PluginId): $l" 'OK' }
+            $software = "VULN-$($it.PluginId) rollback"
+            $content = Join-Path (Join-Path $Cfg.Share 'VulnerabilityFixes') "$($it.PluginId)-rollback-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
+            New-Item -ItemType Directory -Force -Path $content | Out-Null
+            Set-Content -LiteralPath (Join-Path $content 'rollback.ps1') -Value $it.Rollback -Encoding UTF8
+            $detect = if (([string]$it.Detect).Trim()) { New-VulnSccmDetect $it.Detect 1 } else { "if (-not (Get-ChildItem (Join-Path `$env:ProgramData 'CustomizedPatchingTool
+ollback') -Filter '*.json' -ErrorAction SilentlyContinue)) { 'Done' }" }
+            $app = @(Invoke-Sccm $Session $script:SccmVulnAppRemote @(,@{ AppName = $software; ContentFolder = $content; Detect = $detect; Reboot = [bool]$it.Reboot; DPGroup = $Cfg.DPGroup; Folder = 'Vulnerability fixes'; InstallScript = 'rollback.ps1' }))
+            foreach ($l in $app) { Write-Log "Plugin $($it.PluginId): $l" 'OK' }
+            $d = @{ App = $software; Collection = $r.Collection; Purpose = 'Required'; Available = (Get-Date); Deadline = (Get-Date); SuppressRestart = [bool]$Spec.SuppressRestart; UserNotification = $Spec.UserNotification }
+            Write-Log "Plugin $($it.PluginId): $(@(Invoke-Sccm $Session $script:SccmDeployRemote @(,$d)) -join '; ')" 'OK'
+            $r.Status = 'Rolled back'
+            Write-VulnRuns $runs
+            [pscustomobject]@{ Product = $label; Current = ''; Version = $r.Collection; Result = 'Rolled back'; File = $software; Reason = ''; Fix = ''; Detail = "$software -> $($r.Collection)"; Note = "$software -> $($r.Collection)" }
+        } catch {
+            Write-Log "Plugin $($it.PluginId): $($_.Exception.Message)" 'ERROR'
+            New-FailResult $label $_
+        }
+    }
 }
 # After the pilot: the servers still waiting join the vulnerability's collection (same deployment).
 function Invoke-VulnPromote($Session, $Cfg, [string[]]$Ids) {
@@ -819,9 +1005,9 @@ function Invoke-ClaudeApi($Body, [string]$ApiKey) {
 }
 # Asks Claude for the detection and fix scripts of one vulnerability. Returns a fix object like Find-VulnFix
 # (Source 'Claude (API)', Confidence 'Needs review': the admin reads, tests and approves it like any other fix).
-function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-opus-5-5', [bool]$WebSearch = $true) {
+function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-opus-5-5', [bool]$WebSearch = $true, $Intel = $null) {
     if (-not $ApiKey) { throw 'No Claude API key. Set it with "Claude API...".' }
-    $prompt = New-VulnPrompt $Vuln
+    $prompt = New-VulnPrompt $Vuln $Intel
     $messages = New-Object System.Collections.ArrayList
     [void]$messages.Add(@{ role = 'user'; content = $prompt })
     $body = [ordered]@{ model = $Model; max_tokens = 16000; output_config = @{ effort = 'high' }; messages = $messages
@@ -844,6 +1030,7 @@ function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-o
         [void]$messages.Add(@{ role = 'assistant'; content = $r.content })
     }
     $all = $text.ToString()
+    $script:AiLastText = $all
     $p = Read-VulnScriptsFromText $all
     if (-not $p.Detect -and -not $p.Fix) { throw 'Claude''s answer has no detect and fix code blocks. Try again, or use Copy prompt.' }
     $notes = ([regex]::Replace($all, '```[\s\S]*?```', '')).Trim()
@@ -852,7 +1039,7 @@ function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-o
     [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Claude (API)'; Detail = "$served, $inTok input + $outTok output tokens$(if ($WebSearch) { ', with web search' })" })
     foreach ($u in @($urls | Select-Object -First 6)) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Source'; Detail = $u }) }
     if ($notes.Length -gt 1200) { $notes = $notes.Substring(0, 1200) + ' ...' }
-    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = 'Run the fix script from Claude (application in SCCM)'; Detect = $p.Detect; Fix = $p.Fix; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
+    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = 'Run the fix script from Claude (application in SCCM)'; Detect = $p.Detect; Fix = $p.Fix; Rollback = [string]$p.Rollback; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
         Reboot = ($p.Fix -match 'exit\s+3010'); Note = ($notes -replace '\s+', ' '); Confidence = 'Needs review'; Source = 'Claude (API)'; Sources = @($sources) }
 }
 
@@ -876,7 +1063,7 @@ function ConvertTo-VulnLibraryEntry($Fix, $Vuln) {
     $id = [string]$(if ($Vuln) { $Vuln.PluginId } else { $Fix.PluginId })
     $name = if ($Vuln) { [string]$Vuln.Name } else { '' }
     [pscustomobject][ordered]@{ Key = "plugin-$id"; Ids = @($id); Match = ''; Name = $name; Type = [string]$Fix.Type; Action = [string]$Fix.Action
-        Detect = [string]$Fix.Detect; Fix = [string]$Fix.Fix; Kbs = @($Fix.Kbs | Where-Object { $_ }); Reboot = [bool]$Fix.Reboot; Note = [string]$Fix.Note
+        Detect = [string]$Fix.Detect; Fix = [string]$Fix.Fix; Rollback = [string]$Fix.Rollback; Kbs = @($Fix.Kbs | Where-Object { $_ }); Reboot = [bool]$Fix.Reboot; Note = [string]$Fix.Note
         Origin = [string]$Fix.Source; SavedBy = "$env:USERDOMAIN\$env:USERNAME"; Saved = (Get-Date).ToString('yyyy-MM-dd HH:mm') }
 }
 # Saves one fix (normally an approved one) to the library. App upgrades are not saved: they depend on what is in SCCM.
@@ -885,7 +1072,7 @@ function Save-VulnLibraryEntry($Fix, $Vuln) {
     if ($Fix.Type -eq 'Windows update') { if (-not @($Fix.Kbs).Count) { throw 'This fix has no KB number.' } }
     elseif (-not ([string]$Fix.Detect).Trim() -or -not ([string]$Fix.Fix).Trim()) { throw 'Only a fix with both a detection script and a fix script can be saved.' }
     $e = ConvertTo-VulnLibraryEntry $Fix $Vuln
-    foreach ($s in @($e.Detect, $e.Fix)) { if ($s) { $p = @(Test-VulnScript $s); if ($p) { throw "Not saved: $($p -join ' ')" } } }
+    foreach ($s in @($e.Detect, $e.Fix, $e.Rollback)) { if ($s) { $p = @(Test-VulnScript $s); if ($p) { throw "Not saved: $($p -join ' ')" } } }
     New-Item -ItemType Directory -Force -Path $script:VulnLibraryPath | Out-Null
     $file = Join-Path $script:VulnLibraryPath ("$($e.Key).json")
     $e | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $file -Encoding UTF8
@@ -1015,7 +1202,13 @@ $script:AiProviders = [ordered]@{
     OpenAI = @{ Name = 'ChatGPT (OpenAI)'; Short = 'ChatGPT'; Models = @('gpt-6.2-astra', 'gpt-6.2-sol'); Env = 'OPENAI_API_KEY'; Site = 'platform.openai.com'; Chat = 'https://chatgpt.com/' }
     Gemini = @{ Name = 'Gemini (Google)'; Short = 'Gemini'; Models = @('gemini-4-hydrogen', 'gemini-3.8-flash'); Env = 'GEMINI_API_KEY'; Site = 'aistudio.google.com'; Chat = 'https://gemini.google.com/app' }
     Ollama = @{ Name = 'Local AI on this PC (Ollama, no key)'; Short = 'Local AI (Ollama)'; Models = @('llama3.1', 'qwen2.5-coder'); Env = ''; Site = 'ollama.com'; Chat = '' }
+    OpenRouter = @{ Name = 'OpenRouter (free models, free key)'; Short = 'OpenRouter'; Models = @('openrouter/free'); Env = 'OPENROUTER_API_KEY'; Site = 'openrouter.ai/keys'; Chat = ''; Free = $true }
+    Groq = @{ Name = 'Groq (free key)'; Short = 'Groq'; Models = @('openai/gpt-oss-120b', 'llama-3.3-70b-versatile'); Env = 'GROQ_API_KEY'; Site = 'console.groq.com/keys'; Chat = ''; Free = $true }
 }
+# Free AI tried by Find fix, in this order (only the ones that are set up: a key saved, or Ollama running).
+$script:FreeAiOrder = @('Ollama', 'Gemini', 'OpenRouter', 'Groq')
+# OpenAI-compatible chat endpoints (no web search: they get the links found in the free sources instead).
+$script:AiChatEndpoints = @{ OpenRouter = 'https://openrouter.ai/api/v1'; Groq = 'https://api.groq.com/openai/v1' }
 # Browser chats for Copy prompt (no API, no key): the prompt is copied, the site opens, the answer is pasted back.
 $script:AiChatSites = [ordered]@{ 'ChatGPT' = 'https://chatgpt.com/'; 'Gemini' = 'https://gemini.google.com/app'; 'Claude' = 'https://claude.ai/new'; 'Microsoft Copilot' = 'https://copilot.microsoft.com/' }
 $script:AiSettingsPath = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'CustomizedPatchingTool\ai-settings.json'
@@ -1041,8 +1234,11 @@ function Get-AiApiKey([string]$Provider) {
 function Remove-AiApiKey([string]$Provider) { Remove-Item -LiteralPath (Get-AiKeyPath $Provider) -Force -ErrorAction SilentlyContinue }
 function Get-AiSettings {
     $cs = Get-ClaudeSettings
-    $s = [pscustomobject]@{ Provider = 'Claude'; Models = [pscustomobject]@{ Claude = $cs.Model; OpenAI = $script:AiProviders.OpenAI.Models[0]; Gemini = $script:AiProviders.Gemini.Models[0]; Ollama = $script:AiProviders.Ollama.Models[0] }
-        WebSearch = [bool]$cs.WebSearch; OllamaUrl = 'http://localhost:11434' }
+    $models = [pscustomobject]@{ Claude = $cs.Model }
+    foreach ($k in @($script:AiProviders.Keys | Where-Object { $_ -ne 'Claude' })) { $models | Add-Member -NotePropertyName $k -NotePropertyValue $script:AiProviders[$k].Models[0] }
+    # Find fix (the search chain): 1. free open sources, 2. free AI (FreeAi, in order), 3. the API (PaidApi, '' = off).
+    $s = [pscustomobject]@{ Provider = 'Claude'; Models = $models; WebSearch = [bool]$cs.WebSearch; OllamaUrl = 'http://localhost:11434'
+        FreeSources = $true; WebEngine = 'DuckDuckGo'; SearxUrl = ''; FreeAi = @($script:FreeAiOrder); PaidApi = 'Claude'; CacheDays = 7 }
     if (Test-Path -LiteralPath $script:AiSettingsPath) {
         try {
             $j = Get-Content -LiteralPath $script:AiSettingsPath -Raw | ConvertFrom-Json
@@ -1050,6 +1246,14 @@ function Get-AiSettings {
             foreach ($k in $script:AiProviders.Keys) { if ($j.Models.$k) { $s.Models.$k = [string]$j.Models.$k } }
             if ($null -ne $j.WebSearch) { $s.WebSearch = [bool]$j.WebSearch }
             if ($j.OllamaUrl) { $s.OllamaUrl = [string]$j.OllamaUrl }
+            $has = { param($n) [bool]$j.PSObject.Properties[$n] }
+            if (& $has 'FreeSources') { $s.FreeSources = [bool]$j.FreeSources }
+            if ($j.WebEngine -in 'DuckDuckGo', 'SearXNG', 'Off') { $s.WebEngine = [string]$j.WebEngine }
+            if ($j.SearxUrl) { $s.SearxUrl = [string]$j.SearxUrl }
+            if (& $has 'FreeAi') { $s.FreeAi = @(@($j.FreeAi) | ForEach-Object { [string]$_ } | Where-Object { $script:FreeAiOrder -contains $_ }) }
+            if (& $has 'PaidApi') { $s.PaidApi = if ($script:AiProviders.Contains([string]$j.PaidApi)) { [string]$j.PaidApi } else { '' } }
+            elseif (-not $script:AiProviders[$s.Provider].Free -and $s.Provider -ne 'Ollama') { $s.PaidApi = $s.Provider }
+            if ([int]$j.CacheDays -ge 0 -and (& $has 'CacheDays')) { $s.CacheDays = [int]$j.CacheDays }
         } catch { }
     }
     $s
@@ -1099,16 +1303,20 @@ function Get-AiModelList([string]$Provider, [string]$ApiKey, $Settings) {
         'Gemini' { $r = Invoke-AiHttp $Provider 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=200' @{ 'x-goog-api-key' = $ApiKey } $null 'Get' 60
                    @($r.models | Where-Object { @($_.supportedGenerationMethods) -contains 'generateContent' } | ForEach-Object { ([string]$_.name) -replace '^models/', '' } | Where-Object { $_ -match '^gemini' } | Sort-Object -Descending) }
         'Ollama' { $r = Invoke-AiHttp $Provider "$($Settings.OllamaUrl.TrimEnd('/'))/api/tags" @{} $null 'Get' 20; @($r.models | ForEach-Object { [string]$_.name }) }
+        'OpenRouter' { $r = Invoke-AiHttp $Provider 'https://openrouter.ai/api/v1/models' @{ Authorization = "Bearer $ApiKey" } $null 'Get' 60
+                       @('openrouter/free') + @($r.data | ForEach-Object { [string]$_.id } | Where-Object { $_ -like '*:free' } | Sort-Object) }
+        'Groq' { $r = Invoke-AiHttp $Provider 'https://api.groq.com/openai/v1/models' @{ Authorization = "Bearer $ApiKey" } $null 'Get' 60
+                 @($r.data | ForEach-Object { [string]$_.id } | Where-Object { $_ -notmatch 'whisper|tts|guard|playai|orpheus' } | Sort-Object) }
     }
 }
 $script:AiSystemPrompt = 'You write Windows PowerShell 5.1 scripts for server administrators. Follow the vendor''s official remediation. Keep scripts short, idempotent and non-interactive.'
 # Asks the chosen provider for the detection and fix scripts of one vulnerability. Same result shape as Find-VulnFix.
-function Invoke-AiVulnFix($Vuln, $Settings, [string]$ApiKey) {
+function Invoke-AiVulnFix($Vuln, $Settings, [string]$ApiKey, $Intel = $null) {
     $prov = [string]$Settings.Provider; $model = [string]$Settings.Models.$prov; $web = [bool]$Settings.WebSearch
     $name = $script:AiProviders[$prov].Name
-    if ($prov -eq 'Claude') { return Invoke-ClaudeVulnFix $Vuln $ApiKey $model $web }
+    if ($prov -eq 'Claude') { return Invoke-ClaudeVulnFix $Vuln $ApiKey $model $web $Intel }
     if ($prov -ne 'Ollama' -and -not $ApiKey) { throw "No $name API key. Set it in AI settings." }
-    $prompt = New-VulnPrompt $Vuln
+    $prompt = New-VulnPrompt $Vuln $Intel
     $urls = New-Object System.Collections.ArrayList; $text = ''; $usage = ''
     switch ($prov) {
         'OpenAI' {
@@ -1147,11 +1355,28 @@ function Invoke-AiVulnFix($Vuln, $Settings, [string]$ApiKey) {
             $usage = 'local model, no web search'
             $web = $false
         }
+        { $_ -in 'OpenRouter', 'Groq' } {
+            # OpenAI-compatible chat completions. No web search here (OpenRouter charges for it): the prompt carries the
+            # official links that the free sources found.
+            $body = [ordered]@{ model = $model; max_tokens = 8000; messages = @(@{ role = 'system'; content = $script:AiSystemPrompt }, @{ role = 'user'; content = $prompt }) }
+            $h = @{ Authorization = "Bearer $ApiKey" }
+            if ($prov -eq 'OpenRouter') { $h['X-Title'] = 'Customized Patching Tool' }
+            $r = Invoke-AiHttp $prov "$($script:AiChatEndpoints[$prov])/chat/completions" $h $body 'Post' 600
+            if ($r.error) { throw "$($name): $(if ($r.error.message) { $r.error.message } else { $r.error })" }
+            $ch = @($r.choices)[0]
+            if (-not $ch) { throw "$name returned no answer. Try again." }
+            if ([string]$ch.finish_reason -eq 'content_filter') { throw "$name declined this request. Use Copy prompt, or write the fix yourself." }
+            $text = [string]$ch.message.content
+            if ($r.usage) { $usage = "$($r.usage.prompt_tokens) input + $($r.usage.completion_tokens) output tokens" }
+            if ($r.model) { $model = [string]$r.model }
+            $web = $false
+        }
     }
     ConvertTo-AiFix $Vuln $text @($urls) "$($script:AiProviders[$prov].Short) (API)" "$model$(if ($usage) { ", $usage" })$(if ($web) { ', with web search' })"
 }
 # Turns an AI answer (text with ```detect and ```fix blocks) into a fix object for review.
 function ConvertTo-AiFix($Vuln, [string]$Text, $Urls, [string]$Source, [string]$Detail) {
+    $script:AiLastText = $Text   # the whole answer, for answers that are mostly text (Explain a script)
     $p = Read-VulnScriptsFromText $Text
     if (-not $p.Detect -and -not $p.Fix) { throw "The answer from $Source has no detect and fix code blocks. Try again, or use Copy prompt." }
     $links = New-Object System.Collections.ArrayList   # (not $urls: PowerShell names ignore case, that is the parameter)
@@ -1163,7 +1388,7 @@ function ConvertTo-AiFix($Vuln, [string]$Text, $Urls, [string]$Source, [string]$
     foreach ($u in @($links | Select-Object -First 6)) { [void]$sources.Add([pscustomobject]@{ Ok = $true; Source = 'Source'; Detail = $u }) }
     if ($notes.Length -gt 1200) { $notes = $notes.Substring(0, 1200) + ' ...' }
     $who = $Source -replace ' \(API\)$', ''
-    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = "Run the fix script from $who (application in SCCM)"; Detect = $p.Detect; Fix = $p.Fix; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
+    [pscustomobject]@{ PluginId = $Vuln.PluginId; Type = 'Script'; Action = "Run the fix script from $who (application in SCCM)"; Detect = $p.Detect; Fix = $p.Fix; Rollback = [string]$p.Rollback; Kbs = @(); App = ''; AppPattern = ''; FixedVersion = ''
         Reboot = ($p.Fix -match 'exit\s+3010'); Note = ($notes -replace '\s+', ' '); Confidence = 'Needs review'; Source = $Source; Sources = @($sources) }
 }
 # Quick key check: a tiny request to the provider.
@@ -1173,6 +1398,862 @@ function Test-AiKey([string]$Provider, [string]$ApiKey, $Settings) {
         'Claude' { $r = Invoke-ClaudeApi ([ordered]@{ model = $m; max_tokens = 64; output_config = @{ effort = 'low' }; messages = @(@{ role = 'user'; content = 'Reply with the word OK.' }) }) $ApiKey; "The key works ($($r.model))." }
         'OpenAI' { $r = Invoke-AiHttp $Provider 'https://api.openai.com/v1/responses' @{ Authorization = "Bearer $ApiKey" } ([ordered]@{ model = $m; input = 'Reply with the word OK.'; max_output_tokens = 64 }) 'Post' 120; "The key works ($($r.model))." }
         'Gemini' { [void](Invoke-AiHttp $Provider "https://generativelanguage.googleapis.com/v1beta/models/$([Uri]::EscapeDataString($m)):generateContent" @{ 'x-goog-api-key' = $ApiKey } ([ordered]@{ contents = @(@{ role = 'user'; parts = @(@{ text = 'Reply with the word OK.' }) }); generationConfig = @{ maxOutputTokens = 64 } }) 'Post' 120); "The key works ($m)." }
+        { $_ -in 'OpenRouter', 'Groq' } { $r = Invoke-AiHttp $Provider "$($script:AiChatEndpoints[$Provider])/chat/completions" @{ Authorization = "Bearer $ApiKey" } ([ordered]@{ model = $m; max_tokens = 16; messages = @(@{ role = 'user'; content = 'Reply with the word OK.' }) }) 'Post' 120; "The key works ($(if ($r.model) { $r.model } else { $m }))." }
         'Ollama' { $l = @(Get-AiModelList 'Ollama' '' $Settings); if ($l -notcontains $m -and $l -notcontains "$($m):latest") { "Ollama is running, but model '$m' is not installed. Installed: $($l -join ', '). Run: ollama pull $m" } else { "Ollama is running and has $m." } }
     }
+}
+
+# ---------------------------------------------------------------- stage 1: Find fix = the search chain (free first)
+#   0. offline   : your fix library, the fix templates, KBs in the report, the applications this tool packages
+#   1. free open : Microsoft (MSRC), NVD, CISA KEV, the Tenable plugin page and a web search (DuckDuckGo, or your
+#      sources     own SearXNG). No key, no account. Only CVE numbers and the vulnerability name are sent.
+#   2. free AI   : Ollama on this PC, Gemini (free key), OpenRouter free models, Groq (free key), in that order,
+#                  each only when it is set up. The prompt carries what step 1 found (official links, fixed version).
+#   3. the API   : the paid provider chosen in AI settings (Claude by default).
+# It stops at the first source that gives a fix. Every step is listed in the fix's Sources (the search trail).
+# Answers are kept for CacheDays (AI settings), so opening the same report again needs no new requests.
+function Get-VulnCacheDir { Join-Path (Split-Path $script:AiSettingsPath) 'lookup-cache' }
+function Get-FreeCacheFile([string]$Uri) {
+    $sha = [Security.Cryptography.SHA1]::Create()
+    $h = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Uri))).Replace('-', '')
+    Join-Path (Get-VulnCacheDir) "$h.txt"
+}
+function Test-FreeCache([string]$Uri, [double]$Hours) {
+    $f = Get-FreeCacheFile $Uri
+    $Hours -gt 0 -and (Test-Path -LiteralPath $f) -and ((Get-Date) - (Get-Item -LiteralPath $f).LastWriteTime).TotalHours -lt $Hours
+}
+# One GET to a free public source, kept on disk for $Hours. Returns the text (-Raw) or the parsed JSON.
+function Invoke-FreeGet([string]$Uri, [double]$Hours = 24, [switch]$Raw) {
+    $f = Get-FreeCacheFile $Uri
+    if (Test-FreeCache $Uri $Hours) { $t = [IO.File]::ReadAllText($f, [Text.Encoding]::UTF8) }
+    else {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch { }
+        $hostName = ([Uri]$Uri).Host
+        try { $r = Invoke-WebRequest -Uri $Uri -UseBasicParsing -TimeoutSec 60 -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) CustomizedPatchingTool/1.0' }
+        catch {
+            $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+            if ($code -eq 404) { throw "not found at $hostName" }
+            if ($code -in 403, 429, 503) { throw "$hostName refused or limited the request (HTTP $code); try again later" }
+            throw "$hostName could not be reached ($($_.Exception.Message))"
+        }
+        $t = [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray())
+        try { New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null; [IO.File]::WriteAllText($f, $t, [Text.Encoding]::UTF8) } catch { }
+    }
+    if ($Raw) { return $t }
+    $t | ConvertFrom-Json
+}
+function Get-VulnCves($Vuln) { @([regex]::Matches("$($Vuln.CveText) $($Vuln.Name)", '(?i)CVE-\d{4}-\d{4,7}') | ForEach-Object { $_.Value.ToUpper() } | Select-Object -Unique) }
+
+# CISA Known Exploited Vulnerabilities (CSV feed: the JSON one is too big for ConvertFrom-Json in PowerShell 5.1).
+$script:KevIndex = $null
+function Get-KevIndex {
+    if ($null -ne $script:KevIndex) { return $script:KevIndex }
+    $csv = Invoke-FreeGet 'https://www.cisa.gov/sites/default/files/csv/known_exploited_vulnerabilities.csv' 24 -Raw
+    $ix = @{}
+    foreach ($r in @($csv | ConvertFrom-Csv)) { if ($r.cveID) { $ix[([string]$r.cveID).ToUpper()] = $r } }
+    $script:KevIndex = $ix; $ix
+}
+# FIRST EPSS: probability (0..1) that a CVE is exploited in the next 30 days. CVE -> [double].
+function Get-EpssScores([string[]]$Cves) {
+    $out = @{}; $list = @($Cves | Where-Object { $_ } | Select-Object -Unique)
+    for ($i = 0; $i -lt $list.Count; $i += 50) {
+        $chunk = @($list[$i..([Math]::Min($i + 49, $list.Count - 1))])
+        $j = Invoke-FreeGet "https://api.first.org/data/v1/epss?cve=$($chunk -join ',')" 24
+        foreach ($d in @($j.data)) { $out[([string]$d.cve).ToUpper()] = [double]$d.epss }
+    }
+    $out
+}
+# Risk of every vulnerability: in CISA KEV (actively exploited) and the highest EPSS of its CVEs. PluginId -> object.
+function Get-VulnRisk($Vulns) {
+    $res = @{}
+    $kev = $null; $kevErr = ''
+    try { $kev = Get-KevIndex } catch { $kevErr = $_.Exception.Message }
+    $all = @($Vulns | ForEach-Object { Get-VulnCves $_ } | Select-Object -Unique)
+    $epss = @{}; $epssErr = ''
+    if ($all) { try { $epss = Get-EpssScores $all } catch { $epssErr = $_.Exception.Message } }
+    foreach ($v in @($Vulns)) {
+        $cves = @(Get-VulnCves $v)
+        $k = if ($kev) { @($cves | ForEach-Object { $kev[$_] } | Where-Object { $_ })[0] } else { $null }
+        $e = @($cves | ForEach-Object { if ($epss.ContainsKey($_)) { $epss[$_] } } | Sort-Object -Descending)[0]
+        $res[[string]$v.PluginId] = [pscustomobject]@{ Kev = [bool]$k; KevDue = $(if ($k) { [string]$k.dueDate } else { '' }); KevAction = $(if ($k) { [string]$k.requiredAction } else { '' })
+            Ransomware = ($k -and [string]$k.knownRansomwareCampaignUse -eq 'Known'); Epss = $(if ($null -ne $e) { [double]$e } else { $null }) }
+    }
+    [pscustomobject]@{ Risk = $res; Errors = @(@($(if ($kevErr) { "CISA KEV: $kevErr" }), $(if ($epssErr) { "EPSS: $epssErr" })) | Where-Object { $_ }) }
+}
+
+# NVD (no key: 5 requests in 30 seconds, so the tool waits between requests that are not in the cache).
+$script:NvdLast = [datetime]::MinValue
+function Get-NvdCve([string]$Cve) {
+    $u = "https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=$Cve"
+    if (-not (Test-FreeCache $u 168)) {
+        $wait = 6.5 - ((Get-Date) - $script:NvdLast).TotalSeconds
+        if ($wait -gt 0 -and -not $script:NvdNoWait) { Start-Sleep -Milliseconds ([int]($wait * 1000)) }
+        $script:NvdLast = Get-Date
+    }
+    $j = Invoke-FreeGet $u 168
+    @($j.vulnerabilities)[0].cve
+}
+# From an NVD record: the vendor's patch / advisory links, and the first fixed version of an application.
+function Read-NvdFix($Cve) {
+    $links = @(@($Cve.references) | Where-Object { @($_.tags) -match '^(Patch|Vendor Advisory|Mitigation|Release Notes)$' } | ForEach-Object { [string]$_.url } | Select-Object -Unique)
+    $fixed = $null
+    foreach ($cfg in @($Cve.configurations)) {
+        foreach ($n in @($cfg.nodes)) {
+            foreach ($m in @($n.cpeMatch | Where-Object { $_.vulnerable -and $_.versionEndExcluding })) {
+                $p = ([string]$m.criteria).Split(':')
+                if ($p.Count -lt 5 -or $p[2] -ne 'a') { continue }   # applications only (Windows is Microsoft's job)
+                $c = [pscustomobject]@{ Vendor = $p[3]; Product = (($p[4] -replace '_', ' ').Trim()); Version = [string]$m.versionEndExcluding }
+                if (-not $fixed -or (Compare-AppVersion $c.Version $fixed.Version) -gt 0) { $fixed = $c }
+            }
+        }
+    }
+    [pscustomobject]@{ Id = [string]$Cve.id; Links = $links; Fixed = $fixed }
+}
+# The Tenable plugin page (public): solution and see-also, for reports exported without those columns.
+function Get-TenablePluginInfo([string]$PluginId) {
+    if ($PluginId -notmatch '^\d+$') { return $null }
+    $html = Invoke-FreeGet "https://www.tenable.com/plugins/nessus/$PluginId" 168 -Raw
+    $get = { param($name) $m = [regex]::Match($html, '"' + $name + '"\s*:\s*("(?:[^"\\]|\\.)*")'); if ($m.Success) { try { [string]($m.Groups[1].Value | ConvertFrom-Json) } catch { '' } } else { '' } }
+    $sol = & $get 'solution'
+    $see = @()
+    $m = [regex]::Match($html, '"see_also"\s*:\s*\[([^\]]*)\]')
+    if ($m.Success) { $see = @([regex]::Matches($m.Groups[1].Value, 'https?://[^"\\]+') | ForEach-Object { $_.Value } | Select-Object -Unique) }
+    if (-not $sol -and -not $see) { return $null }
+    [pscustomobject]@{ Solution = $sol; SeeAlso = $see }
+}
+# A web search without a key: DuckDuckGo's HTML page, or your SearXNG server (JSON). Returns Title + Url.
+function Search-FreeWeb([string]$Query, $Settings) {
+    $q = [Uri]::EscapeDataString($Query)
+    if ($Settings.WebEngine -eq 'SearXNG') {
+        if (-not $Settings.SearxUrl) { throw 'no SearXNG address in AI settings' }
+        $j = Invoke-FreeGet "$($Settings.SearxUrl.TrimEnd('/'))/search?q=$q&format=json" 72
+        return @(@($j.results) | Select-Object -First 8 | ForEach-Object { [pscustomobject]@{ Title = [string]$_.title; Url = [string]$_.url } })
+    }
+    $html = Invoke-FreeGet "https://html.duckduckgo.com/html/?q=$q" 72 -Raw
+    $out = New-Object System.Collections.ArrayList
+    foreach ($m in [regex]::Matches($html, '<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>')) {
+        $href = [Net.WebUtility]::HtmlDecode($m.Groups[1].Value)
+        $u = [regex]::Match($href, '[?&]uddg=([^&]+)')
+        $url = if ($u.Success) { [Uri]::UnescapeDataString($u.Groups[1].Value) } else { $href }
+        if ($url -notmatch '^https?://' -or $url -match 'duckduckgo\.com/y\.js') { continue }
+        $title = [Net.WebUtility]::HtmlDecode(($m.Groups[2].Value -replace '<[^>]+>', '')).Trim()
+        [void]$out.Add([pscustomobject]@{ Title = $title; Url = $url })
+        if ($out.Count -ge 8) { break }
+    }
+    if (-not $out.Count -and $html -match '(?i)anomaly|captcha|unusual traffic') { throw 'DuckDuckGo asked for a check (too many searches); try again later, or use your own SearXNG' }
+    @($out)
+}
+# Step 1: everything the free sources know about one vulnerability. $Step logs each source (the search trail).
+function Get-VulnIntel($Vuln, $Settings, [scriptblock]$Step) {
+    $cves = @(Get-VulnCves $Vuln | Select-Object -First 10)
+    $in = [pscustomobject]@{ Cves = $cves; Msrc = $null; Kev = $null; Fixed = $null; Links = New-Object System.Collections.ArrayList; Solution = ''; Web = @() }
+    $addLink = { param($u) if ($u -and -not $in.Links.Contains([string]$u)) { [void]$in.Links.Add([string]$u) } }
+    # Microsoft: which KBs fix these CVEs
+    if ($cves) {
+        try { $in.Msrc = Find-MsrcFix $Vuln; & $Step $true '1. Microsoft (MSRC)' "$(@($in.Msrc.Kbs).Count) update(s): $(@($in.Msrc.Kbs | Select-Object -First 4 | ForEach-Object { "KB$_" }) -join ', ')" }
+        catch { & $Step $false '1. Microsoft (MSRC)' $_.Exception.Message }
+    } else { & $Step $false '1. Microsoft (MSRC)' 'no CVE in the report' }
+    # CISA KEV: exploited in the wild, and what CISA requires
+    if ($cves) {
+        try {
+            $kev = Get-KevIndex
+            $in.Kev = @($cves | ForEach-Object { $kev[$_] } | Where-Object { $_ })[0]
+            if ($in.Kev) { & $Step $true '1. CISA KEV' "EXPLOITED in the wild ($($in.Kev.cveID)); fix by $($in.Kev.dueDate): $($in.Kev.requiredAction)" }
+            else { & $Step $false '1. CISA KEV' 'not in the list of exploited vulnerabilities' }
+        } catch { & $Step $false '1. CISA KEV' $_.Exception.Message }
+    }
+    # NVD: vendor patch links and the fixed version
+    if ($cves) {
+        $found = 0
+        foreach ($c in @($cves | Select-Object -First 5)) {
+            try {
+                $rec = Get-NvdCve $c
+                if (-not $rec) { continue }
+                $f = Read-NvdFix $rec; $found++
+                foreach ($u in @($f.Links | Select-Object -First 4)) { & $addLink $u }
+                if ($f.Fixed -and (-not $in.Fixed -or (Compare-AppVersion $f.Fixed.Version $in.Fixed.Version) -gt 0)) { $in.Fixed = $f.Fixed }
+            } catch { & $Step $false '1. NVD' "$($c): $($_.Exception.Message)"; break }
+        }
+        if ($found) { & $Step $true '1. NVD' "$found CVE record(s), $($in.Links.Count) vendor link(s)$(if ($in.Fixed) { "; fixed in $($in.Fixed.Product) $($in.Fixed.Version)" })" }
+    } else { & $Step $false '1. NVD' 'no CVE in the report' }
+    # Tenable plugin page: the solution text when the report had none
+    try {
+        $tp = Get-TenablePluginInfo ([string]$Vuln.PluginId)
+        if ($tp) {
+            $in.Solution = [string]$tp.Solution
+            foreach ($u in @($tp.SeeAlso | Select-Object -First 4)) { & $addLink $u }
+            & $Step ([bool]$tp.Solution) '1. Tenable plugin page' $(if ($tp.Solution) { ($tp.Solution -split "`n")[0].Trim() } else { 'no solution text' })
+        } else { & $Step $false '1. Tenable plugin page' 'nothing found' }
+    } catch { & $Step $false '1. Tenable plugin page' $_.Exception.Message }
+    # Web search: the vendor's advisory
+    if ($Settings.WebEngine -ne 'Off') {
+        $short = ([string]$Vuln.Name -replace '\s*[(].*', '').Trim()
+        $q = if ($cves) { $cves[0] + ' ' + $short + ' fix' } else { '"' + $Vuln.Name + '" remediation' }
+        try {
+            $in.Web = @(Search-FreeWeb $q $Settings)
+            foreach ($w in @($in.Web | Select-Object -First 4)) { & $addLink $w.Url }
+            & $Step ([bool]$in.Web) "1. Web search ($($Settings.WebEngine))" $(if ($in.Web) { "$($in.Web.Count) result(s), first: $($in.Web[0].Url)" } else { 'no results' })
+        } catch { & $Step $false "1. Web search ($($Settings.WebEngine))" $_.Exception.Message }
+    }
+    $in
+}
+# The part of the AI prompt with what step 1 found.
+function Format-VulnIntelForPrompt($Intel) {
+    if (-not $Intel) { return '' }
+    $l = @()
+    if ($Intel.Kev) { $l += "- CISA KEV: actively exploited. Required action: $($Intel.Kev.requiredAction)" }
+    if ($Intel.Fixed) { $l += "- NVD: fixed in $($Intel.Fixed.Product) $($Intel.Fixed.Version) (vendor $($Intel.Fixed.Vendor))" }
+    if ($Intel.Solution) { $l += "- Tenable solution (plugin page): $(($Intel.Solution -replace '\s+', ' ').Trim())" }
+    foreach ($u in @($Intel.Links | Select-Object -First 8)) { $l += "- Official link: $u" }
+    if (-not $l) { return '' }
+    "`nA search of free official sources found (use these, prefer the vendor's advisory):`n$($l -join "`n")"
+}
+# Key of a fix, to group vulnerabilities that share it (one KB set, one app upgrade, one template).
+function Get-VulnFixKey($Fix, [string]$Id = '') {
+    switch ([string]$Fix.Type) {
+        'Windows update' { 'KB:' + ((@($Fix.Kbs) | Sort-Object) -join ',') }
+        'App upgrade' { "APP:$($Fix.AppPattern)>=$($Fix.FixedVersion)" }
+        default { if ($Fix.Source -eq 'Built-in' -and @($Fix.Sources | Where-Object { $_.Source -like 'Fix template:*' }).Count -or $Fix.Source -eq 'Your fix library') { "TPL:$($Fix.Action)" } else { "ONE:$Id" } }
+    }
+}
+# Answers from earlier lookups (AppData\CustomizedPatchingTool\fix-cache.json): PluginId -> { Saved; Fix }.
+function Get-VulnFixCachePath { Join-Path (Split-Path $script:AiSettingsPath) 'fix-cache.json' }
+function Get-VulnFixCache([int]$Days = 7) {
+    $c = @{}
+    $p = Get-VulnFixCachePath
+    if ($Days -le 0 -or -not (Test-Path -LiteralPath $p)) { return $c }
+    try {
+        $j = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($pr in @($j.PSObject.Properties)) {
+            $e = $pr.Value
+            try { if (((Get-Date) - [datetime]::Parse([string]$e.Saved, [Globalization.CultureInfo]::InvariantCulture)).TotalDays -le $Days -and $e.Fix) { $c[$pr.Name] = $e } } catch { }
+        }
+    } catch { }
+    $c
+}
+function Save-VulnFixCache([hashtable]$Fixes) {
+    $p = Get-VulnFixCachePath
+    $all = [ordered]@{}
+    if (Test-Path -LiteralPath $p) { try { $j = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json; foreach ($pr in @($j.PSObject.Properties)) { $all[$pr.Name] = $pr.Value } } catch { } }
+    $now = (Get-Date).ToString('yyyy-MM-dd HH:mm', [Globalization.CultureInfo]::InvariantCulture)
+    foreach ($k in @($Fixes.Keys)) { $all[[string]$k] = [pscustomobject]@{ Saved = $now; Fix = $Fixes[$k] } }
+    New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+    [pscustomobject]$all | ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $p -Encoding UTF8
+}
+function Clear-VulnLookupCache {
+    Remove-Item -LiteralPath (Get-VulnFixCachePath) -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath (Get-VulnCacheDir) -Recurse -Force -ErrorAction SilentlyContinue
+    $script:KevIndex = $null; $script:MsrcDocs = @{}
+}
+# Is a provider usable for the chain? Returns '' when yes, else the reason.
+function Get-AiReadyReason([string]$Provider, $Settings, [string]$Key) {
+    if ($Provider -eq 'Ollama') {
+        try { [void](Invoke-AiHttp 'Ollama' "$($Settings.OllamaUrl.TrimEnd('/'))/api/tags" @{} $null 'Get' 5); return '' } catch { return "not running on this PC ($($Settings.OllamaUrl))" }
+    }
+    if (-not $Key) { return "no key saved (free key at $($script:AiProviders[$Provider].Site))" }
+    ''
+}
+# The whole chain for one vulnerability. Returns a fix object like Find-VulnFix, with the search trail in Sources.
+# $Keys: provider -> API key (optional: missing ones are read with Get-AiApiKey). $Log: called with each step.
+function Find-VulnFixChain($Vuln, $Settings, $Products = @(), $SccmApps = @(), [hashtable]$Keys = @{}, [scriptblock]$Log = $null) {
+    $trail = New-Object System.Collections.ArrayList
+    $step = { param($ok, $src, $detail) [void]$trail.Add([pscustomobject]@{ Ok = [bool]$ok; Source = [string]$src; Detail = [string]$detail }); if ($Log) { & $Log "$($src): $detail" } }
+    $done = {
+        param($Fix, [string]$Why)
+        $all = New-Object System.Collections.ArrayList
+        foreach ($t in $trail) { [void]$all.Add($t) }
+        foreach ($s in $Fix.Sources) { if ($s -and -not ($s.Source -like '[0-9]. *')) { [void]$all.Add($s) } }
+        $Fix.Sources = @($all)
+        if ($Why) { $Fix.Note = (@($Why, [string]$Fix.Note) | Where-Object { $_ }) -join ' ' }
+        $Fix
+    }
+    # 0. offline: a known fix (template, library, KB, app version) needs no search
+    $base = Find-VulnFix $Vuln $Products $SccmApps
+    if ($base.Type -ne 'Manual') { return $base }
+    foreach ($s in $base.Sources) { & $step $s.Ok "0. $($s.Source)" $s.Detail }
+    $intel = $null
+    # 1. free open sources
+    if ($Settings.FreeSources) {
+        $intel = Get-VulnIntel $Vuln $Settings $step
+        if ($intel.Msrc) { return (& $done $intel.Msrc '') }
+        $sol = if ($intel.Fixed) { "Upgrade to $($intel.Fixed.Product) $($intel.Fixed.Version) or later." } elseif ($intel.Solution) { $intel.Solution } else { '' }
+        if ($sol) {
+            $v2 = $Vuln.PSObject.Copy(); $v2.Solution = "$sol`n$($Vuln.Solution)"
+            $f = Find-VulnFix $v2 $Products $SccmApps
+            if ($f.Type -ne 'Manual') {
+                $f.Source = if ($intel.Fixed) { 'NVD (fixed version)' } else { 'Tenable plugin page' }
+                if ($intel.Kev) { $f.Note = "Exploited in the wild (CISA KEV): fix by $($intel.Kev.dueDate)." }
+                return (& $done $f '')
+            }
+        }
+    } else { & $step $false '1. Free open sources' 'turned off in AI settings' }
+    # 2. free AI, then 3. the API
+    $order = @(@($Settings.FreeAi) | Where-Object { $_ }) + @($(if ($Settings.PaidApi) { $Settings.PaidApi }))
+    $order = @($order | Select-Object -Unique)
+    if (-not @($Settings.FreeAi).Count) { & $step $false '2. Free AI' 'turned off in AI settings' }
+    foreach ($p in $order) {
+        $isFree = @($Settings.FreeAi) -contains $p
+        $label = "$(if ($isFree) { '2' } else { '3' }). $($script:AiProviders[$p].Short)$(if (-not $isFree) { ' (API)' })"
+        $key = if ($Keys.ContainsKey($p)) { [string]$Keys[$p] } else { Get-AiApiKey $p }
+        $why = Get-AiReadyReason $p $Settings $key
+        if ($why) { & $step $false $label $why; continue }
+        $s2 = $Settings.PSObject.Copy(); $s2.Provider = $p
+        try {
+            $f = Invoke-AiVulnFix $Vuln $s2 $key $intel
+            & $step $true $label "answered: $(($f.Sources | Select-Object -First 1).Detail)"
+            if ($isFree) { $f.Source = "$($script:AiProviders[$p].Short) (free AI)" }
+            if ($intel -and $intel.Kev) { $f.Note = "Exploited in the wild (CISA KEV): fix by $($intel.Kev.dueDate). $($f.Note)" }
+            return (& $done $f '')
+        } catch { & $step $false $label $_.Exception.Message }
+    }
+    if (-not $Settings.PaidApi) { & $step $false '3. API' 'turned off in AI settings' }
+    $base.Action = 'No source found a fix. Use Copy prompt for an AI chat in your browser, or write the fix yourself.'
+    if ($intel -and $intel.Links.Count) { $base.Note = "Read the vendor links above. $(if ($intel.Kev) { "Exploited in the wild (CISA KEV): fix by $($intel.Kev.dueDate)." })" }
+    & $done $base ''
+}
+# Short name of where a fix came from (the "Fix from" column and filter).
+function Get-VulnFixSourceName($Fix) {
+    if (-not $Fix -or $Fix.Type -eq 'Manual') { return 'None yet' }
+    $s = [string]$Fix.Source
+    if ($s -and $s -ne 'Built-in') { return $s }
+    switch ([string]$Fix.Type) { 'Windows update' { 'Report (KB)' } 'App upgrade' { 'Report (version)' } default { 'Built-in template' } }
+}
+
+# ================================================================ vulnerability management (scan history, SLA, exceptions, ...)
+# Everything below stays on this PC (tool folder). Host names and IP addresses are never sent to the internet:
+# only to your own SCCM, your own SMTP server, your own Tenable and your own ManageEngine ServiceDesk Plus.
+$script:VulnScansDir = Join-Path $PSScriptRoot 'scans'
+$script:VulnExceptionsPath = Join-Path $PSScriptRoot 'vuln-exceptions.json'
+$script:VulnSettingsPath = Join-Path $PSScriptRoot 'vuln-settings.json'
+function Get-InvariantDate([string]$Text) { try { [datetime]::Parse($Text, [Globalization.CultureInfo]::InvariantCulture) } catch { $null } }
+function ConvertTo-InvariantDate([datetime]$Date, [string]$Format = 'yyyy-MM-dd HH:mm') { $Date.ToString($Format, [Globalization.CultureInfo]::InvariantCulture) }
+
+# ---------------------------------------------------------------- settings (SLA, owners, ManageEngine, Tenable API)
+function Get-VulnSettings {
+    $s = [pscustomobject]@{
+        Sla = [pscustomobject]@{ Critical = 15; High = 30; Medium = 90; Low = 180 }; AlertBeforeDays = 7; SlaAlerts = $false
+        Owners = @()   # @{ Team; Email; Match = 'SRV-SQL*;10.1.2.*' }
+        Ticket = [pscustomobject]@{ Url = ''; Cloud = $false; Requester = ''; Group = ''; Category = ''; Technician = ''; ClientId = ''; Dc = 'com' }
+        Tenable = [pscustomobject]@{ Kind = 'io'; Url = 'https://cloud.tenable.com'; Severities = @('critical', 'high', 'medium', 'low'); ScanId = '' }
+    }
+    if (Test-Path -LiteralPath $script:VulnSettingsPath) {
+        try {
+            $j = Get-Content -LiteralPath $script:VulnSettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($k in 'Critical', 'High', 'Medium', 'Low') { if ($j.Sla.$k -ge 1) { $s.Sla.$k = [int]$j.Sla.$k } }
+            if ($j.PSObject.Properties['AlertBeforeDays']) { $s.AlertBeforeDays = [int]$j.AlertBeforeDays }
+            if ($j.PSObject.Properties['SlaAlerts']) { $s.SlaAlerts = [bool]$j.SlaAlerts }
+            if ($j.PSObject.Properties['Owners']) { $s.Owners = @(@($j.Owners) | Where-Object { $_.Team }) }
+            foreach ($k in @($s.Ticket.PSObject.Properties.Name)) { if ($j.Ticket -and $j.Ticket.PSObject.Properties[$k]) { $s.Ticket.$k = $j.Ticket.$k } }
+            foreach ($k in @($s.Tenable.PSObject.Properties.Name)) { if ($j.Tenable -and $j.Tenable.PSObject.Properties[$k]) { $s.Tenable.$k = $j.Tenable.$k } }
+        } catch { }
+    }
+    $s
+}
+function Save-VulnSettings($Settings) { $Settings | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $script:VulnSettingsPath -Encoding UTF8 }
+# Secrets (Tenable keys, ManageEngine key / OAuth client secret) per Windows user, encrypted with DPAPI.
+function Get-VulnSecretPath([string]$Name) { Join-Path (Split-Path $script:ClaudeKeyPath) "$Name.key" }
+function Save-VulnSecret([string]$Name, [string]$Value) {
+    $p = Get-VulnSecretPath $Name
+    New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+    ConvertTo-SecureString $Value -AsPlainText -Force | ConvertFrom-SecureString | Set-Content -LiteralPath $p -Encoding ASCII
+}
+function Get-VulnSecret([string]$Name) {
+    $p = Get-VulnSecretPath $Name
+    if (-not (Test-Path -LiteralPath $p)) { return '' }
+    try { $s = (Get-Content -LiteralPath $p -Raw).Trim() | ConvertTo-SecureString; [Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)) } catch { '' }
+}
+function Remove-VulnSecret([string]$Name) { Remove-Item -LiteralPath (Get-VulnSecretPath $Name) -Force -ErrorAction SilentlyContinue }
+
+# ---------------------------------------------------------------- 1. scan history and rescan comparison
+# Each imported report is one scan: scans\<id>.csv (PluginId, Host, Name, Severity) + scans\index.json.
+# Host = IP address (or server name); '*' when the report has no hosts (then the comparison is per vulnerability).
+function Get-VulnScanIndex {
+    $p = Join-Path $script:VulnScansDir 'index.json'
+    if (-not (Test-Path -LiteralPath $p)) { return @() }
+    try { @(Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ } | Sort-Object { Get-InvariantDate $_.Date }) } catch { @() }
+}
+function Get-VulnScanRows([string]$Id) {
+    $p = Join-Path $script:VulnScansDir "$Id.csv"
+    if (-not (Test-Path -LiteralPath $p)) { return @() }
+    @(Import-Csv -LiteralPath $p -Encoding UTF8)
+}
+# Records a scan from a Tenable file (.csv / .nessus / .xlsx). The same file twice is recorded once.
+function Add-VulnScan([string]$Path, [string]$Label = '', $Date = $null) {
+    New-Item -ItemType Directory -Force -Path $script:VulnScansDir | Out-Null
+    $hash = (Get-FileHash -LiteralPath $Path -Algorithm SHA1).Hash
+    $idx = @(Get-VulnScanIndex)
+    $same = @($idx | Where-Object { $_.Hash -eq $hash })[0]
+    if ($same) { return $same }
+    $rep = $null; try { $rep = Import-TenableReport $Path } catch { }
+    $sev = @{}; $names = @{}
+    if ($rep) { foreach ($v in @($rep.Vulnerabilities)) { $sev[[string]$v.PluginId] = $v.Severity; $names[[string]$v.PluginId] = $v.Name } }
+    $hosts = @(); try { $hosts = @(Import-VulnHostList $Path) } catch { }
+    $rows = New-Object System.Collections.ArrayList
+    $seen = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($h in $hosts) {
+        $id = [string]$h.PluginId; if (-not $id) { continue }
+        $hk = if ($h.IP) { [string]$h.IP } else { Get-ShortHostName ([string]$h.Name) }
+        if (-not $seen.Add("$id|$hk")) { continue }
+        [void]$rows.Add([pscustomobject]@{ PluginId = $id; Host = $hk; HostName = [string]$h.Name; Name = $(if ($names[$id]) { $names[$id] } else { [string]$h.Vulnerability }); Severity = [string]$sev[$id] })
+    }
+    $hostLevel = $rows.Count -gt 0
+    if (-not $hostLevel -and $rep) { foreach ($v in @($rep.Vulnerabilities)) { [void]$rows.Add([pscustomobject]@{ PluginId = [string]$v.PluginId; Host = '*'; HostName = ''; Name = $v.Name; Severity = $v.Severity }) } }
+    if (-not $rows.Count) { throw 'No vulnerabilities found in this file.' }
+    $when = if ($Date) { [datetime]$Date } else { Get-Date }
+    $id = $when.ToString('yyyyMMdd-HHmmss', [Globalization.CultureInfo]::InvariantCulture)
+    while (Test-Path -LiteralPath (Join-Path $script:VulnScansDir "$id.csv")) { $id += 'b' }
+    $rows | Export-Csv -LiteralPath (Join-Path $script:VulnScansDir "$id.csv") -NoTypeInformation -Encoding UTF8
+    $entry = [pscustomobject]@{ Id = $id; Date = (ConvertTo-InvariantDate $when); File = [IO.Path]::GetFileName($Path); Label = $Label; Hash = $hash; HostLevel = $hostLevel
+        Findings = $rows.Count; Vulns = @($rows | ForEach-Object PluginId | Select-Object -Unique).Count; Hosts = $(if ($hostLevel) { @($rows | ForEach-Object Host | Select-Object -Unique).Count } else { 0 }) }
+    $idx = @($idx) + @($entry)
+    # keep the newest 60 scans
+    $drop = @($idx | Sort-Object { Get-InvariantDate $_.Date } | Select-Object -SkipLast 60)
+    foreach ($d in $drop) { Remove-Item -LiteralPath (Join-Path $script:VulnScansDir "$($d.Id).csv") -Force -ErrorAction SilentlyContinue }
+    $idx = @($idx | Where-Object { @($drop.Id) -notcontains $_.Id })
+    Update-VulnFirstSeen $rows $when
+    ConvertTo-Json -InputObject @($idx) -Depth 4 | Set-Content -LiteralPath (Join-Path $script:VulnScansDir 'index.json') -Encoding UTF8
+    $entry
+}
+# First time each vulnerability (PluginId|*) and each finding (PluginId|Host) was seen: scans\firstseen.csv.
+function Get-VulnFirstSeen {
+    $p = Join-Path $script:VulnScansDir 'firstseen.csv'
+    $t = @{}
+    if (Test-Path -LiteralPath $p) { foreach ($r in @(Import-Csv -LiteralPath $p)) { $t[[string]$r.Key] = Get-InvariantDate $r.FirstSeen } }
+    $t
+}
+function Update-VulnFirstSeen($Rows, [datetime]$When) {
+    $t = Get-VulnFirstSeen; $changed = $false
+    foreach ($r in @($Rows)) {
+        foreach ($k in @("$($r.PluginId)|*", "$($r.PluginId)|$($r.Host)")) { if (-not $t.ContainsKey($k) -or $t[$k] -gt $When) { $t[$k] = $When; $changed = $true } }
+    }
+    if ($changed) {
+        New-Item -ItemType Directory -Force -Path $script:VulnScansDir | Out-Null
+        @($t.Keys | ForEach-Object { [pscustomobject]@{ Key = $_; FirstSeen = (ConvertTo-InvariantDate $t[$_]) } }) | Export-Csv -LiteralPath (Join-Path $script:VulnScansDir 'firstseen.csv') -NoTypeInformation -Encoding UTF8
+    }
+}
+# Old scan -> new scan: Fixed, Still open, New, Reopened (fixed once, back now). Per server when both scans have hosts.
+function Compare-VulnScans([string]$OldId, [string]$NewId) {
+    $idx = @(Get-VulnScanIndex)
+    $o = @($idx | Where-Object Id -eq $OldId)[0]; $n = @($idx | Where-Object Id -eq $NewId)[0]
+    if (-not $o -or -not $n) { throw 'Scan not found.' }
+    $perHost = [bool]$o.HostLevel -and [bool]$n.HostLevel
+    $key = if ($perHost) { { param($x) "$($x.PluginId)|$($x.Host)" } } else { { param($x) "$($x.PluginId)|*" } }
+    $old = @{}; foreach ($r in @(Get-VulnScanRows $OldId)) { $old[(& $key $r)] = $r }
+    $new = @{}; foreach ($r in @(Get-VulnScanRows $NewId)) { $new[(& $key $r)] = $r }
+    $before = New-Object System.Collections.Generic.HashSet[string]
+    foreach ($e in @($idx | Where-Object { (Get-InvariantDate $_.Date) -lt (Get-InvariantDate $o.Date) })) { foreach ($r in @(Get-VulnScanRows $e.Id)) { [void]$before.Add((& $key $r)) } }
+    $first = Get-VulnFirstSeen
+    $nd = Get-InvariantDate $n.Date
+    $out = foreach ($k in @(@($old.Keys) + @($new.Keys) | Select-Object -Unique)) {
+        $r = if ($new.ContainsKey($k)) { $new[$k] } else { $old[$k] }
+        $st = if ($old.ContainsKey($k) -and $new.ContainsKey($k)) { 'Still open' } elseif ($old.ContainsKey($k)) { 'Fixed' } elseif ($before.Contains($k)) { 'Reopened' } else { 'New' }
+        $fs = $first[$k]
+        [pscustomobject]@{ PluginId = $r.PluginId; Vulnerability = $r.Name; Severity = $r.Severity; Host = $(if ($perHost) { $r.Host } else { '' }); HostName = $(if ($perHost) { $r.HostName } else { '' }); Status = $st
+            FirstSeen = $(if ($fs) { ConvertTo-InvariantDate $fs 'yyyy-MM-dd' } else { '' }); DaysOpen = $(if ($fs -and $st -ne 'Fixed') { [int]($nd - $fs).TotalDays } else { '' }) }
+    }
+    $out = @($out | Sort-Object @{ e = { @{ 'Reopened' = 0; 'New' = 1; 'Still open' = 2; 'Fixed' = 3 }[$_.Status] } }, @{ e = { $script:SeverityRank[[string]$_.Severity] }; Descending = $true }, PluginId)
+    [pscustomobject]@{ PerHost = $perHost; Rows = $out; Old = $o; New = $n
+        Counts = [pscustomobject]@{ Fixed = @($out | Where-Object Status -eq 'Fixed').Count; Open = @($out | Where-Object Status -eq 'Still open').Count; New = @($out | Where-Object Status -eq 'New').Count; Reopened = @($out | Where-Object Status -eq 'Reopened').Count } }
+}
+# Mean time to remediate (days): for every finding that disappeared, from first seen to the first scan without it.
+function Get-VulnMttr {
+    $idx = @(Get-VulnScanIndex); if ($idx.Count -lt 2) { return $null }
+    $first = Get-VulnFirstSeen; $days = New-Object System.Collections.Generic.List[double]
+    for ($i = 1; $i -lt $idx.Count; $i++) {
+        if ([bool]$idx[$i - 1].HostLevel -ne [bool]$idx[$i].HostLevel) { continue }
+        $k = if ($idx[$i].HostLevel) { { param($x) "$($x.PluginId)|$($x.Host)" } } else { { param($x) "$($x.PluginId)|*" } }
+        $now = New-Object System.Collections.Generic.HashSet[string]; foreach ($r in @(Get-VulnScanRows $idx[$i].Id)) { [void]$now.Add((& $k $r)) }
+        $when = Get-InvariantDate $idx[$i].Date
+        foreach ($r in @(Get-VulnScanRows $idx[$i - 1].Id)) { $key = & $k $r; if (-not $now.Contains($key) -and $first[$key]) { $days.Add([Math]::Max(0, ($when - $first[$key]).TotalDays)) } }
+    }
+    if (-not $days.Count) { return $null }
+    [Math]::Round(($days | Measure-Object -Average).Average, 1)
+}
+
+# ---------------------------------------------------------------- 2. SLA due dates
+# Due = first seen + the SLA days of the severity. A vulnerability with an active exception has no due date.
+function Get-VulnDue([string]$PluginId, [string]$Severity, $Settings = $null, $FirstSeen = $null, $Exceptions = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    if ($null -eq $FirstSeen) { $FirstSeen = Get-VulnFirstSeen }
+    $ex = Get-VulnActiveException $PluginId $Exceptions
+    if ($ex) { return [pscustomobject]@{ FirstSeen = $null; Due = $null; DaysLeft = $null; State = 'Exception'; Text = "exception until $($ex.Expires)" } }
+    $fs = $FirstSeen["$PluginId|*"]
+    $days = $Settings.Sla.$Severity
+    if (-not $fs -or -not $days) { return [pscustomobject]@{ FirstSeen = $fs; Due = $null; DaysLeft = $null; State = ''; Text = '' } }
+    $due = $fs.Date.AddDays([int]$days); $left = [int][Math]::Floor(($due - (Get-Date).Date).TotalDays)
+    $st = if ($left -lt 0) { 'Overdue' } elseif ($left -le [int]$Settings.AlertBeforeDays) { 'Due soon' } else { 'On time' }
+    [pscustomobject]@{ FirstSeen = $fs; Due = $due; DaysLeft = $left; State = $st; Text = $(if ($left -lt 0) { "$(ConvertTo-InvariantDate $due 'yyyy-MM-dd') ($(-$left)d late)" } else { "$(ConvertTo-InvariantDate $due 'yyyy-MM-dd') ($($left)d)" }) }
+}
+# The open vulnerabilities of the newest scan that are overdue or due soon (for the alert e-mail).
+function Get-VulnSlaRows($Settings = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $last = @(Get-VulnScanIndex) | Select-Object -Last 1
+    if (-not $last) { return @() }
+    $first = Get-VulnFirstSeen; $ex = Get-VulnExceptions; $state = Read-VulnState
+    foreach ($g in @(Get-VulnScanRows $last.Id | Group-Object PluginId)) {
+        $r = $g.Group[0]
+        $d = Get-VulnDue $g.Name $r.Severity $Settings $first $ex
+        if ($d.State -notin 'Overdue', 'Due soon') { continue }
+        $hosts = @($g.Group | Where-Object { $_.Host -ne '*' } | ForEach-Object { if ($_.HostName) { Get-ShortHostName $_.HostName } else { $_.Host } })
+        [pscustomobject]@{ PluginId = $g.Name; Vulnerability = $r.Name; Severity = $r.Severity; State = $d.State; Due = (ConvertTo-InvariantDate $d.Due 'yyyy-MM-dd'); DaysLeft = $d.DaysLeft
+            Servers = $hosts; Fix = $(if ($state.ContainsKey($g.Name)) { "$($state[$g.Name].Status): $($state[$g.Name].Fix.Action)" } else { 'No fix approved yet' }) }
+    }
+}
+
+# ---------------------------------------------------------------- 3. exceptions (risk acceptance)
+function Get-VulnExceptions {
+    if (-not (Test-Path -LiteralPath $script:VulnExceptionsPath)) { return @() }
+    try { @(Get-Content -LiteralPath $script:VulnExceptionsPath -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ }) } catch { @() }
+}
+function Save-VulnExceptions($List) { ConvertTo-Json -InputObject @($List) -Depth 4 | Set-Content -LiteralPath $script:VulnExceptionsPath -Encoding UTF8 }
+function Add-VulnException([string]$PluginId, [string]$Name, [string]$Reason, [string]$ApprovedBy, [datetime]$Expires, [string]$Scope = 'All servers') {
+    if (-not $Reason.Trim()) { throw 'Write the reason for the exception.' }
+    if (-not $ApprovedBy.Trim()) { throw 'Write who approved the exception.' }
+    if ($Expires.Date -le (Get-Date).Date) { throw 'The expiry date must be in the future.' }
+    $e = [pscustomobject]@{ Id = [guid]::NewGuid().ToString('n').Substring(0, 8); PluginId = $PluginId; Name = $Name; Scope = $Scope; Reason = $Reason.Trim(); ApprovedBy = $ApprovedBy.Trim()
+        Expires = (ConvertTo-InvariantDate $Expires 'yyyy-MM-dd'); Created = (ConvertTo-InvariantDate (Get-Date)); CreatedBy = "$env:USERDOMAIN\$env:USERNAME"; Revoked = '' }
+    Save-VulnExceptions (@(Get-VulnExceptions) + @($e))
+    $e
+}
+function Revoke-VulnException([string]$Id) {
+    $l = @(Get-VulnExceptions)
+    foreach ($e in $l) { if ($e.Id -eq $Id -and -not $e.Revoked) { $e.Revoked = "$(ConvertTo-InvariantDate (Get-Date)) by $env:USERDOMAIN\$env:USERNAME" } }
+    Save-VulnExceptions $l
+}
+# The exception in force for a vulnerability today (not expired, not revoked), else $null.
+function Get-VulnActiveException([string]$PluginId, $List = $null) {
+    if ($null -eq $List) { $List = Get-VulnExceptions }
+    $today = (Get-Date).Date
+    @($List | Where-Object { [string]$_.PluginId -eq $PluginId -and -not $_.Revoked -and (Get-InvariantDate $_.Expires) -ge $today } | Sort-Object { Get-InvariantDate $_.Expires } -Descending)[0]
+}
+function Get-VulnExceptionState($E) {
+    if ($E.Revoked) { 'Revoked' } elseif ((Get-InvariantDate $E.Expires) -lt (Get-Date).Date) { 'Expired' } elseif (((Get-InvariantDate $E.Expires) - (Get-Date).Date).TotalDays -le 14) { 'Expires soon' } else { 'Active' }
+}
+
+# ---------------------------------------------------------------- 7. server owners
+# Owners: Team, Email, Match = patterns for server names or IP addresses (SRV-SQL*;10.1.2.*). First match wins.
+function Get-VulnOwner([string]$HostName, [string]$Ip, $Settings = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $short = if ($HostName) { Get-ShortHostName $HostName } else { '' }
+    foreach ($o in @($Settings.Owners)) {
+        foreach ($p in @(([string]$o.Match) -split '[;,]' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+            if (($short -and ($short -like $p -or $HostName -like $p)) -or ($Ip -and $Ip -like $p)) { return $o }
+        }
+    }
+    $null
+}
+# Rows (IP, Name, PluginId, Vulnerability) -> one group per team; servers with no owner go to the group ''.
+function Group-VulnByOwner($HostRows, $Settings = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $g = [ordered]@{}
+    foreach ($r in @($HostRows)) {
+        $o = Get-VulnOwner ([string]$r.Name) ([string]$r.IP) $Settings
+        $t = if ($o) { [string]$o.Team } else { '' }
+        if (-not $g.Contains($t)) { $g[$t] = [pscustomobject]@{ Team = $t; Email = $(if ($o) { [string]$o.Email } else { '' }); Rows = New-Object System.Collections.ArrayList } }
+        [void]$g[$t].Rows.Add($r)
+    }
+    @($g.Values)
+}
+# One e-mail through the SMTP server of Settings > Reports and alerts.
+function Send-VulnMail([string]$To, [string]$Subject, [string]$Html) {
+    $n = Get-NotifySettings
+    if (-not $n.SmtpServer -or -not $n.From) { throw 'Set the SMTP server and the From address first (Settings > Reports and alerts).' }
+    if (-not $To) { throw 'No recipient.' }
+    $msg = New-Object Net.Mail.MailMessage
+    $msg.From = $n.From
+    foreach ($a in ($To -split '[;,\s]+' | Where-Object { $_ })) { $msg.To.Add($a) }
+    $msg.Subject = $Subject; $msg.IsBodyHtml = $true; $msg.Body = $Html
+    $smtp = New-Object Net.Mail.SmtpClient($n.SmtpServer, [int]$n.SmtpPort)
+    $smtp.EnableSsl = [bool]$n.UseSsl; $smtp.Timeout = 30000
+    if ($n.UseCredential) { $c = Get-NotifyCredential; if (-not $c) { throw 'The SMTP account is not saved for this user (Settings > Reports and alerts).' }; $smtp.Credentials = $c.GetNetworkCredential() } else { $smtp.UseDefaultCredentials = $true }
+    try { $smtp.Send($msg) } finally { $msg.Dispose(); $smtp.Dispose() }
+}
+function ConvertTo-VulnHtmlTable([string[]]$Head, $Rows) {
+    $e = { param($t) [Net.WebUtility]::HtmlEncode([string]$t) }
+    $h = '<table style="border-collapse:collapse;font-family:Segoe UI,Arial;font-size:13px"><tr>' + (@($Head | ForEach-Object { "<th style=""background:#1F4E79;color:#fff;padding:5px 8px;text-align:left"">$(& $e $_)</th>" }) -join '') + '</tr>'
+    foreach ($r in @($Rows)) { $h += '<tr>' + (@($r | ForEach-Object { "<td style=""border:1px solid #ccc;padding:5px 8px;vertical-align:top"">$(& $e $_)</td>" }) -join '') + '</tr>' }
+    $h + '</table>'
+}
+# SLA alert: one e-mail to the alert recipients (all), and one per owner team (its own servers only).
+function Send-VulnSlaAlert($Settings = $null, [switch]$WhatIf) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $rows = @(Get-VulnSlaRows $Settings)
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not $rows) { $out.Add('SLA: nothing overdue or due soon, no e-mail sent'); return $out }
+    $mk = { param($list) ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Severity', 'SLA', 'Due', 'Servers', 'Fix') @($list | ForEach-Object { , @($_.PluginId, $_.Vulnerability, $_.Severity, $_.State, $_.Due, ((@($_.Servers) | Select-Object -First 30) -join ', '), $_.Fix) }) }
+    $intro = "<p style=""font-family:Segoe UI,Arial"">$(@($rows | Where-Object State -eq 'Overdue').Count) vulnerability(ies) overdue and $(@($rows | Where-Object State -eq 'Due soon').Count) due within $($Settings.AlertBeforeDays) day(s). SLA days: Critical $($Settings.Sla.Critical), High $($Settings.Sla.High), Medium $($Settings.Sla.Medium), Low $($Settings.Sla.Low).</p>"
+    $n = Get-NotifySettings
+    $mails = @()
+    if ($n.To) { $mails += [pscustomobject]@{ To = $n.To; Subject = "[Vulnerabilities] SLA: $(@($rows | Where-Object State -eq 'Overdue').Count) overdue, $(@($rows | Where-Object State -eq 'Due soon').Count) due soon"; Html = $intro + (& $mk $rows) } }
+    foreach ($o in @($Settings.Owners | Where-Object Email)) {
+        $mine = @(foreach ($r in $rows) {
+            $srv = @($r.Servers | Where-Object { Get-VulnOwner $_ $_ $Settings | Where-Object { $_.Team -eq $o.Team } })
+            if ($srv) { $c = $r.PSObject.Copy(); $c.Servers = $srv; $c }
+        })
+        if ($mine) { $mails += [pscustomobject]@{ To = $o.Email; Subject = "[Vulnerabilities] $($o.Team): $($mine.Count) vulnerability(ies) need your servers fixed"; Html = "<p style=""font-family:Segoe UI,Arial"">Team $([Net.WebUtility]::HtmlEncode($o.Team)): the servers below have vulnerabilities past or near their SLA date.</p>" + (& $mk $mine) } }
+    }
+    foreach ($m in $mails) {
+        if ($WhatIf) { $out.Add($m); continue }
+        try { Send-VulnMail $m.To $m.Subject $m.Html; $out.Add("SLA e-mail sent to $($m.To)") } catch { $out.Add("SLA e-mail to $($m.To) FAILED: $($_.Exception.Message)") }
+    }
+    $out
+}
+# The owner e-mail from tab 2: every team gets the list of its servers and their vulnerabilities.
+function Send-VulnOwnerMails($HostRows, $Vulns, $Settings = $null, [switch]$WhatIf) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $names = @{}; foreach ($v in @($Vulns)) { $names[[string]$v.PluginId] = $v }
+    $first = Get-VulnFirstSeen; $ex = Get-VulnExceptions
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($g in @(Group-VulnByOwner $HostRows $Settings)) {
+        if (-not $g.Email) { $out.Add("$(@($g.Rows).Count) finding(s) on servers without an owner (add them under Owners)"); continue }
+        $rows = foreach ($r in @($g.Rows | Sort-Object Name, IP)) {
+            $v = $names[[string]$r.PluginId]; $sev = if ($v) { $v.Severity } else { '' }
+            $d = Get-VulnDue ([string]$r.PluginId) $sev $Settings $first $ex
+            , @($(if ($r.Name) { Get-ShortHostName $r.Name } else { $r.IP }), $r.IP, $r.PluginId, $(if ($v) { $v.Name } else { $r.Vulnerability }), $sev, $d.Text)
+        }
+        $html = "<p style=""font-family:Segoe UI,Arial"">Team $([Net.WebUtility]::HtmlEncode($g.Team)): $(@($g.Rows).Count) finding(s) on your servers from the latest Tenable scan.</p>" + (ConvertTo-VulnHtmlTable @('Server', 'IP address', 'Plugin', 'Vulnerability', 'Severity', 'Due') $rows)
+        $m = [pscustomobject]@{ To = $g.Email; Subject = "[Vulnerabilities] $($g.Team): $(@($g.Rows).Count) finding(s) on your servers"; Html = $html }
+        if ($WhatIf) { $out.Add($m); continue }
+        try { Send-VulnMail $m.To $m.Subject $m.Html; $out.Add("Sent to $($g.Team) ($($g.Email))") } catch { $out.Add("$($g.Team) FAILED: $($_.Exception.Message)") }
+    }
+    $out
+}
+
+# ---------------------------------------------------------------- 6. import from Tenable Vulnerability Management (cloud) or Security Center
+# Keys: Tenable access key and secret key (DPAPI). The findings are written to a Tenable-style CSV that the window imports
+# like a manual export (tab 1 reads it without hosts, tab 2 with hosts).
+function Invoke-TenableApi([string]$Method, [string]$Uri, $Body = $null, [int]$TimeoutSec = 120) {
+    $s = Get-VulnSettings
+    $ak = Get-VulnSecret 'tenable-access'; $sk = Get-VulnSecret 'tenable-secret'
+    if (-not $ak -or -not $sk) { throw 'Set the Tenable access key and secret key first (Tenable API settings).' }
+    $h = if ($s.Tenable.Kind -eq 'sc') { @{ 'x-apikey' = "accesskey=$ak; secretkey=$sk;" } } else { @{ 'X-ApiKeys' = "accessKey=$ak;secretKey=$sk" } }
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try { [Net.WebRequest]::DefaultWebProxy.Credentials = [Net.CredentialCache]::DefaultNetworkCredentials } catch { }
+    $p = @{ Uri = $Uri; Method = $Method; Headers = $h; UseBasicParsing = $true; TimeoutSec = $TimeoutSec; ContentType = 'application/json' }
+    if ($null -ne $Body) { $p.Body = [Text.Encoding]::UTF8.GetBytes(($Body | ConvertTo-Json -Depth 10 -Compress)) }
+    try { $r = Invoke-WebRequest @p; [Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) | ConvertFrom-Json }
+    catch {
+        $code = 0; try { $code = [int]$_.Exception.Response.StatusCode } catch { }
+        $why = switch ($code) { 401 { 'Tenable did not accept the API keys.' } 403 { 'The Tenable API keys have no permission for this.' } 404 { 'Not found on the Tenable server (check the address).' } 429 { 'Tenable rate limit: wait a minute.' } 0 { "This PC could not reach $(([Uri]$Uri).Host)." } default { "Tenable returned HTTP $code." } }
+        throw "$why ($($_.Exception.Message))"
+    }
+}
+$script:TenableCsvColumns = @('Plugin ID', 'CVE', 'CVSS v3.0 Base Score', 'Risk', 'Host', 'DNS Name', 'NetBIOS Name', 'Protocol', 'Port', 'Name', 'Synopsis', 'Description', 'Solution', 'See Also')
+function New-TenableCsvRow($Id, $Cve, $Cvss, $Risk, $Ip, $Dns, $Nb, $Proto, $Port, $Name, $Syn, $Desc, $Sol, $See) {
+    [pscustomobject][ordered]@{ 'Plugin ID' = [string]$Id; 'CVE' = [string]$Cve; 'CVSS v3.0 Base Score' = [string]$Cvss; 'Risk' = [string]$Risk; 'Host' = [string]$Ip; 'DNS Name' = [string]$Dns; 'NetBIOS Name' = [string]$Nb
+        'Protocol' = [string]$Proto; 'Port' = [string]$Port; 'Name' = [string]$Name; 'Synopsis' = [string]$Syn; 'Description' = [string]$Desc; 'Solution' = [string]$Sol; 'See Also' = [string]$See }
+}
+function Import-TenableFromApi([string]$OutCsv, [scriptblock]$Progress = $null) {
+    $s = Get-VulnSettings
+    $sev = @(@($s.Tenable.Severities) | ForEach-Object { ([string]$_).ToLower() } | Where-Object { $_ -in 'critical', 'high', 'medium', 'low' })
+    if (-not $sev) { $sev = @('critical', 'high', 'medium', 'low') }
+    $rows = New-Object System.Collections.ArrayList
+    $say = { param($t) if ($Progress) { & $Progress $t } }
+    if ($s.Tenable.Kind -eq 'sc') {
+        $base = ([string]$s.Tenable.Url).TrimEnd('/'); if ($base -notmatch '^https://') { throw 'Type the Security Center address (https://...).' }
+        $map = @{ critical = 4; high = 3; medium = 2; low = 1 }
+        $start = 0; $total = 1
+        while ($start -lt $total) {
+            & $say "Tenable Security Center: findings $start..."
+            $b = @{ type = 'vuln'; sourceType = 'cumulative'; query = @{ type = 'vuln'; tool = 'vulndetails'; sourceType = 'cumulative'; startOffset = $start; endOffset = $start + 1000
+                    filters = @(@{ filterName = 'severity'; operator = '='; value = (@($sev | ForEach-Object { $map[$_] }) -join ',') }) }; startOffset = $start; endOffset = $start + 1000 }
+            $r = Invoke-TenableApi 'Post' "$base/rest/analysis" $b 300
+            if ($r.error_code -and [int]$r.error_code -ne 0) { throw "Security Center: $($r.error_msg)" }
+            $total = [int]$r.response.totalRecords
+            foreach ($x in @($r.response.results)) {
+                [void]$rows.Add((New-TenableCsvRow $x.pluginID $x.cve $x.cvssV3BaseScore $x.severity.name $x.ip $x.dnsName $x.netbiosName $x.protocol $x.port $x.pluginName $x.synopsis $x.description $x.solution $x.seeAlso))
+            }
+            if (-not @($r.response.results).Count) { break }
+            $start += 1000
+        }
+    } else {
+        $base = if ($s.Tenable.Url) { ([string]$s.Tenable.Url).TrimEnd('/') } else { 'https://cloud.tenable.com' }
+        & $say 'Tenable: asking for an export of the open findings...'
+        $ex = Invoke-TenableApi 'Post' "$base/vulns/export" @{ num_assets = 500; filters = @{ severity = $sev; state = @('OPEN', 'REOPENED') } }
+        $uuid = [string]$ex.export_uuid; if (-not $uuid) { throw 'Tenable did not start the export.' }
+        $done = New-Object System.Collections.Generic.HashSet[int]
+        for ($i = 0; $i -lt 360; $i++) {
+            $st = Invoke-TenableApi 'Get' "$base/vulns/export/$uuid/status"
+            foreach ($c in @($st.chunks_available)) {
+                if (-not $done.Add([int]$c)) { continue }
+                & $say "Tenable: reading part $c ($($rows.Count) findings so far)..."
+                foreach ($x in @(Invoke-TenableApi 'Get' "$base/vulns/export/$uuid/chunks/$c" $null 300)) {
+                    $a = $x.asset; $p = $x.plugin
+                    [void]$rows.Add((New-TenableCsvRow $p.id (@($p.cve) -join ', ') $(if ($p.cvss3_base_score) { $p.cvss3_base_score } else { $p.cvss_base_score }) $x.severity $a.ipv4 $(if ($a.fqdn) { @($a.fqdn)[0] } else { $a.hostname }) $a.netbios_name $x.port.protocol $x.port.port $p.name $p.synopsis $p.description $p.solution (@($p.see_also) -join "`n")))
+                }
+            }
+            if ($st.status -eq 'FINISHED' -and @($st.chunks_available).Count -le $done.Count) { break }
+            if ($st.status -in 'ERROR', 'CANCELLED') { throw "Tenable export $($st.status)." }
+            if (-not $script:TenableNoWait) { Start-Sleep -Seconds 5 }
+        }
+    }
+    if (-not $rows.Count) { throw 'Tenable returned no open findings for these severities.' }
+    $rows | Export-Csv -LiteralPath $OutCsv -NoTypeInformation -Encoding UTF8
+    [pscustomobject]@{ File = $OutCsv; Findings = $rows.Count }
+}
+# Ask Tenable (cloud) to scan the fixed servers again with one of its scans.
+function Get-TenableScans { $s = Get-VulnSettings; if ($s.Tenable.Kind -eq 'sc') { throw 'Rescan from the tool works with Tenable Vulnerability Management (cloud). In Security Center start the scan there.' }
+    $base = if ($s.Tenable.Url) { ([string]$s.Tenable.Url).TrimEnd('/') } else { 'https://cloud.tenable.com' }
+    @((Invoke-TenableApi 'Get' "$base/scans").scans | ForEach-Object { [pscustomobject]@{ Id = [string]$_.id; Name = [string]$_.name; Status = [string]$_.status } }) }
+function Start-TenableRescan([string]$ScanId, [string[]]$Targets) {
+    $s = Get-VulnSettings
+    $base = if ($s.Tenable.Url) { ([string]$s.Tenable.Url).TrimEnd('/') } else { 'https://cloud.tenable.com' }
+    $t = @($Targets | Where-Object { $_ } | Select-Object -Unique)
+    if (-not $t) { throw 'No servers to scan.' }
+    $r = Invoke-TenableApi 'Post' "$base/scans/$ScanId/launch" @{ alt_targets = $t }
+    [pscustomobject]@{ ScanId = $ScanId; Targets = $t.Count; ScanUuid = [string]$r.scan_uuid }
+}
+
+# ---------------------------------------------------------------- 9. tickets in ManageEngine ServiceDesk Plus
+# On-premises: https://sdp.company.local:8080 with a technician API key (header authtoken).
+# Cloud: https://sdpondemand.manageengine.<dc>/app/<portal> with OAuth (Zoho): client ID + client secret + refresh token.
+function Get-SdpHeaders($Settings) {
+    $t = $Settings.Ticket
+    $h = @{ Accept = 'application/vnd.manageengine.sdp.v3+json' }
+    if ($t.Cloud) {
+        $cs = Get-VulnSecret 'sdp-client-secret'; $rt = Get-VulnSecret 'sdp-refresh-token'
+        if (-not $t.ClientId -or -not $cs -or -not $rt) { throw 'ServiceDesk Plus Cloud needs the OAuth client ID, client secret and refresh token (Tickets settings).' }
+        $dc = if ($t.Dc) { [string]$t.Dc } else { 'com' }
+        $tok = Invoke-RestMethod -Method Post -UseBasicParsing -Uri "https://accounts.zoho.$dc/oauth/v2/token" -Body @{ refresh_token = $rt; grant_type = 'refresh_token'; client_id = $t.ClientId; client_secret = $cs }
+        if (-not $tok.access_token) { throw "Zoho did not give an access token ($($tok.error))." }
+        $h['Authorization'] = "Zoho-oauthtoken $($tok.access_token)"
+    } else {
+        $k = Get-VulnSecret 'sdp-key'
+        if (-not $k) { throw 'Set the ServiceDesk Plus technician API key first (Tickets settings).' }
+        $h['authtoken'] = $k
+    }
+    $h
+}
+# The ticket text for one vulnerability (subject, description in HTML, priority from the severity).
+function New-VulnTicketData($Vuln, $Fix, $HostRows = @(), $Due = $null) {
+    $e = { param($t) [Net.WebUtility]::HtmlEncode([string]$t) }
+    $srv = @($HostRows | Where-Object { [string]$_.PluginId -eq [string]$Vuln.PluginId } | ForEach-Object { if ($_.Name) { "$(Get-ShortHostName $_.Name) ($($_.IP))" } else { $_.IP } } | Select-Object -Unique)
+    $desc = "<p><b>Tenable plugin $(& $e $Vuln.PluginId): $(& $e $Vuln.Name)</b></p><p>Severity: $(& $e $Vuln.Severity)$(if ($Vuln.Cvss) { ", CVSS $(& $e $Vuln.Cvss)" })$(if ($Vuln.CveText) { "<br>CVE: $(& $e $Vuln.CveText)" })$(if ($Due -and $Due.Due) { "<br>Due (SLA): $(& $e $Due.Text)" })</p>" +
+        "<p>$(& $e (Remove-HostData ([string]$Vuln.Synopsis)))</p><p><b>Fix:</b> $(& $e $(if ($Fix) { $Fix.Action } else { $Vuln.Solution }))</p>" +
+        $(if ($srv) { "<p><b>Servers ($($srv.Count)):</b><br>$(@($srv | Select-Object -First 200 | ForEach-Object { & $e $_ }) -join '<br>')</p>" } else { '' }) +
+        '<p>Created by Customized Patching Tool.</p>'
+    $prio = switch ($Vuln.Severity) { 'Critical' { 'High' } 'High' { 'High' } 'Medium' { 'Medium' } default { 'Low' } }
+    [pscustomobject]@{ Subject = "Vulnerability $($Vuln.PluginId): $($Vuln.Name)"; Description = $desc; Priority = $prio; Servers = $srv.Count }
+}
+function New-SdpTicket($Data, $Settings = $null) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $t = $Settings.Ticket
+    $base = ([string]$t.Url).TrimEnd('/'); if ($base -notmatch '^https?://') { throw 'Type the ServiceDesk Plus address first (Tickets settings).' }
+    $req = [ordered]@{ subject = $Data.Subject; description = $Data.Description; priority = @{ name = $Data.Priority } }
+    if ($t.Requester) { $req.requester = @{ name = [string]$t.Requester } }
+    if ($t.Group) { $req.group = @{ name = [string]$t.Group } }
+    if ($t.Category) { $req.category = @{ name = [string]$t.Category } }
+    if ($t.Technician) { $req.technician = @{ name = [string]$t.Technician } }
+    $json = @{ request = $req } | ConvertTo-Json -Depth 6 -Compress
+    $h = Get-SdpHeaders $Settings
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    try {
+        $r = Invoke-RestMethod -Method Post -Uri "$base/api/v3/requests" -Headers $h -UseBasicParsing -ContentType 'application/x-www-form-urlencoded' -Body ('input_data=' + [Uri]::EscapeDataString($json))
+    } catch {
+        $msg = $_.Exception.Message
+        try { $sr = New-Object IO.StreamReader($_.Exception.Response.GetResponseStream()); $j = $sr.ReadToEnd() | ConvertFrom-Json; if ($j.response_status.messages) { $msg = (@($j.response_status.messages | ForEach-Object { "$($_.field) $($_.message)".Trim() }) -join '; ') } } catch { }
+        throw "ServiceDesk Plus did not create the request: $msg"
+    }
+    if ($r.response_status -and [string]$r.response_status.status -ne 'success') { throw "ServiceDesk Plus: $(@($r.response_status.messages | ForEach-Object { $_.message }) -join '; ')" }
+    [pscustomobject]@{ Id = [string]$r.request.id; Url = "$base/WorkOrder.do?woMode=viewWO&woID=$($r.request.id)" }
+}
+# Tickets created for each vulnerability (vuln-tickets.json): PluginId -> Id, Url, Created.
+$script:VulnTicketsPath = Join-Path $PSScriptRoot 'vuln-tickets.json'
+function Get-VulnTickets {
+    $t = @{}
+    if (Test-Path -LiteralPath $script:VulnTicketsPath) { try { foreach ($x in (Get-Content -LiteralPath $script:VulnTicketsPath -Raw -Encoding UTF8 | ConvertFrom-Json)) { $t[[string]$x.PluginId] = $x } } catch { } }
+    $t
+}
+function Save-VulnTicket([string]$PluginId, [string]$Id, [string]$Url) {
+    $t = Get-VulnTickets
+    $t[$PluginId] = [pscustomobject]@{ PluginId = $PluginId; Id = $Id; Url = $Url; Created = (ConvertTo-InvariantDate (Get-Date)); By = "$env:USERDOMAIN\$env:USERNAME" }
+    ConvertTo-Json -InputObject @($t.Values) -Depth 3 | Set-Content -LiteralPath $script:VulnTicketsPath -Encoding UTF8
+    $t[$PluginId]
+}
+
+# ---------------------------------------------------------------- 8. maintenance windows (before a deployment)
+# Per device: the maintenance windows of every collection it is in. No window = a required deployment installs at
+# the deadline at any hour; windows = it waits for the next window (unless the deployment ignores them).
+$script:SccmMwRemote = {
+    param($S)   # Names
+    $ErrorActionPreference = 'Stop'
+    $cache = @{}
+    foreach ($n in @($S.Names | Where-Object { $_ } | Select-Object -Unique)) {
+        $d = @(Invoke-CMWmiQuery -Query "SELECT ResourceID, Name FROM SMS_R_System WHERE Name = '$($n -replace "'", "''")'" -Option Fast)[0]
+        if (-not $d) { [pscustomobject]@{ Name = $n; Found = $false; Windows = @() }; continue }
+        $wins = New-Object System.Collections.Generic.List[object]
+        foreach ($m in @(Invoke-CMWmiQuery -Query "SELECT CollectionID FROM SMS_FullCollectionMembership WHERE ResourceID = $($d.ResourceID)" -Option Fast)) {
+            $cid = [string]$m.CollectionID
+            if (-not $cache.ContainsKey($cid)) {
+                $cache[$cid] = @(try { @(Get-CMMaintenanceWindow -CollectionId $cid -ErrorAction Stop) | Where-Object { $_.IsEnabled } | ForEach-Object {
+                    $c = Get-CMCollection -Id $cid
+                    [pscustomobject]@{ Collection = [string]$c.Name; Name = [string]$_.Name; Description = [string]$_.Description; Start = [string]$_.StartTime; Minutes = [int]$_.Duration; Type = [int]$_.ServiceWindowType }
+                } } catch { })
+            }
+            foreach ($w in $cache[$cid]) { $wins.Add($w) }
+        }
+        [pscustomobject]@{ Name = $n; Found = $true; Windows = @($wins) }
+    }
+}
+# Plain text of the check for one device. Type 1 = all deployments, 4 = software updates, 5 = task sequences.
+function Format-VulnMw($Row) {
+    if (-not $Row.Found) { return 'Not found in SCCM' }
+    $w = @($Row.Windows | Where-Object { $_.Type -in 1, 4 })
+    if (-not $w) { return 'No maintenance window: installs at the deadline, any hour' }
+    (@($w | ForEach-Object { "$($_.Description) [$($_.Collection)]" } | Select-Object -Unique) -join '; ')
+}
+
+# ---------------------------------------------------------------- 5. management report (HTML, one file)
+# KPIs, trend of the last 12 scans, top open risks, SLA, exceptions and remediation runs. No host names unless
+# $WithServers; nothing leaves this PC.
+function New-VulnReport([string]$Path, $Settings = $null, $Risk = @{}) {
+    if (-not $Settings) { $Settings = Get-VulnSettings }
+    $e = { param($t) [Net.WebUtility]::HtmlEncode([string]$t) }
+    $idx = @(Get-VulnScanIndex)
+    if (-not $idx) { throw 'No scan recorded yet: import a Tenable report first.' }
+    $last = $idx[-1]; $rows = @(Get-VulnScanRows $last.Id)
+    $first = Get-VulnFirstSeen; $ex = @(Get-VulnExceptions); $state = Read-VulnState; $runs = @(Read-VulnRuns)
+    $vul = @($rows | Group-Object PluginId | ForEach-Object {
+        $r = $_.Group[0]; $d = Get-VulnDue $_.Name $r.Severity $Settings $first $ex
+        $rk = $Risk[[string]$_.Name]
+        [pscustomobject]@{ PluginId = $_.Name; Name = $r.Name; Severity = $r.Severity; Servers = @($_.Group | Where-Object { $_.Host -ne '*' }).Count; Due = $d
+            Kev = [bool]($rk -and $rk.Kev); Fix = $(if ($state.ContainsKey($_.Name)) { [string]$state[$_.Name].Status } else { 'No fix yet' }) }
+    })
+    $bySev = [ordered]@{}; foreach ($s in 'Critical', 'High', 'Medium', 'Low') { $bySev[$s] = @($vul | Where-Object Severity -eq $s).Count }
+    $overdue = @($vul | Where-Object { $_.Due.State -eq 'Overdue' }).Count
+    $cmp = if ($idx.Count -ge 2) { try { Compare-VulnScans $idx[-2].Id $last.Id } catch { $null } } else { $null }
+    $mttr = Get-VulnMttr
+    $active = @($ex | Where-Object { (Get-VulnExceptionState $_) -in 'Active', 'Expires soon' })
+    $kpi = { param($label, $value, $color) "<div class=""k""><div class=""v"" style=""color:$color"">$(& $e $value)</div><div class=""l"">$(& $e $label)</div></div>" }
+    $h = New-Object System.Text.StringBuilder
+    [void]$h.Append("<!doctype html><html><head><meta charset=""utf-8""><title>Vulnerability report</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:24px;color:#222}h1{color:#1F4E79;margin:0}h2{color:#1F4E79;border-bottom:2px solid #1F4E79;padding-bottom:4px;margin-top:28px}.s{color:#666}.ks{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}.k{border:1px solid #ddd;border-radius:8px;padding:12px 16px;min-width:130px}.v{font-size:28px;font-weight:600}.l{color:#555;font-size:13px}table{border-collapse:collapse;font-size:13px;margin-top:8px}th{background:#1F4E79;color:#fff;padding:6px 8px;text-align:left}td{border:1px solid #ddd;padding:5px 8px}</style></head><body>")
+    [void]$h.Append("<h1>Vulnerability report</h1><div class=""s"">Latest scan $(& $e $last.Date) ($(& $e $last.File)), $($idx.Count) scan(s) recorded. Made $(& $e (ConvertTo-InvariantDate (Get-Date))) by Customized Patching Tool.</div><div class=""ks"">")
+    [void]$h.Append((& $kpi 'Critical' $bySev.Critical '#B00020') + (& $kpi 'High' $bySev.High '#D35400') + (& $kpi 'Medium' $bySev.Medium '#B7950B') + (& $kpi 'Low' $bySev.Low '#2E7D32'))
+    [void]$h.Append((& $kpi 'Overdue (SLA)' $overdue $(if ($overdue) { '#B00020' } else { '#2E7D32' })) + (& $kpi 'Exploited (CISA KEV)' @($vul | Where-Object Kev).Count '#B00020'))
+    if ($cmp) { [void]$h.Append((& $kpi 'Fixed since last scan' $cmp.Counts.Fixed '#2E7D32') + (& $kpi 'New since last scan' $cmp.Counts.New '#D35400') + (& $kpi 'Reopened' $cmp.Counts.Reopened '#B00020')) }
+    [void]$h.Append((& $kpi 'Mean days to fix' $(if ($null -ne $mttr) { $mttr } else { '-' }) '#1F4E79') + (& $kpi 'Active exceptions' $active.Count '#555') + '</div>')
+    # trend: findings per scan (stacked by severity), inline SVG
+    $tr = @($idx | Select-Object -Last 12); $max = 1
+    $counts = foreach ($t in $tr) { $g = @{}; foreach ($r in @(Get-VulnScanRows $t.Id)) { $g[[string]$r.Severity] = 1 + [int]$g[[string]$r.Severity] }; $sum = 0; foreach ($v in $g.Values) { $sum += $v }; if ($sum -gt $max) { $max = $sum }; [pscustomobject]@{ Scan = $t; G = $g; Sum = $sum } }
+    $colors = [ordered]@{ Low = '#2E7D32'; Medium = '#B7950B'; High = '#D35400'; Critical = '#B00020' }
+    $bw = 46; $svgW = [Math]::Max(300, @($counts).Count * ($bw + 14) + 20)
+    [void]$h.Append("<h2>Trend (findings per scan)</h2><svg width=""$svgW"" height=""220"" role=""img"" aria-label=""Findings per scan"">")
+    $x = 10
+    foreach ($c in @($counts)) {
+        $y = 180
+        foreach ($s in $colors.Keys) { $n = [int]$c.G[$s]; if (-not $n) { continue }; $hgt = [Math]::Max(1, [int](160 * $n / $max)); $y -= $hgt; [void]$h.Append("<rect x=""$x"" y=""$y"" width=""$bw"" height=""$hgt"" fill=""$($colors[$s])""><title>$s $n</title></rect>") }
+        [void]$h.Append("<text x=""$($x + $bw / 2)"" y=""$($y - 4)"" font-size=""11"" text-anchor=""middle"">$($c.Sum)</text><text x=""$($x + $bw / 2)"" y=""196"" font-size=""10"" text-anchor=""middle"">$(& $e (([string]$c.Scan.Date).Substring(0, [Math]::Min(10, ([string]$c.Scan.Date).Length))))</text>")
+        $x += $bw + 14
+    }
+    [void]$h.Append('</svg><div class="s">Red = Critical, orange = High, yellow = Medium, green = Low.</div>')
+    $top = @($vul | Sort-Object @{ e = { [int]$_.Kev }; Descending = $true }, @{ e = { $script:SeverityRank[[string]$_.Severity] }; Descending = $true }, @{ e = { [int]$_.Servers }; Descending = $true } | Select-Object -First 15)
+    [void]$h.Append('<h2>Top open risks</h2>' + (ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Severity', 'Exploited', 'Servers', 'SLA due', 'Fix') @($top | ForEach-Object { , @($_.PluginId, $_.Name, $_.Severity, $(if ($_.Kev) { 'Yes (CISA KEV)' } else { '' }), $_.Servers, $_.Due.Text, $_.Fix) })))
+    $od = @($vul | Where-Object { $_.Due.State -in 'Overdue', 'Due soon' } | Sort-Object { $_.Due.DaysLeft })
+    if ($od) { [void]$h.Append('<h2>Overdue and due soon</h2>' + (ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Severity', 'State', 'Due') @($od | ForEach-Object { , @($_.PluginId, $_.Name, $_.Severity, $_.Due.State, $_.Due.Text) }))) }
+    if ($ex) { [void]$h.Append('<h2>Exceptions (accepted risk)</h2>' + (ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Reason', 'Approved by', 'Expires', 'State') @($ex | ForEach-Object { , @($_.PluginId, $_.Name, $_.Reason, $_.ApprovedBy, $_.Expires, (Get-VulnExceptionState $_)) }))) }
+    if ($runs) { [void]$h.Append('<h2>Remediation runs</h2>' + (ConvertTo-VulnHtmlTable @('Plugin', 'Vulnerability', 'Fix', 'Servers', 'Status', 'Started') @($runs | Sort-Object Created -Descending | Select-Object -First 30 | ForEach-Object { , @($_.PluginId, $_.Name, $_.FixType, @($_.Devices).Count, $_.Status, $_.Created) }))) }
+    [void]$h.Append("<h2>SLA rules</h2><div>Critical $($Settings.Sla.Critical) days, High $($Settings.Sla.High), Medium $($Settings.Sla.Medium), Low $($Settings.Sla.Low), counted from the first scan that found the vulnerability.</div></body></html>")
+    Set-Content -LiteralPath $Path -Value $h.ToString() -Encoding UTF8
+    [pscustomobject]@{ File = $Path; Open = @($vul).Count; Overdue = $overdue }
 }

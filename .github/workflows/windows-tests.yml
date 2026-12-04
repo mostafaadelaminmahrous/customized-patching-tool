@@ -16,6 +16,11 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Tenable.ps1
 
+      - name: SCCM Run Scripts, script library and hardening pick-list (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Scripts.ps1
+
       - name: Version scan feature (offline, Windows PowerShell 5.1)
         if: always()
         shell: cmd

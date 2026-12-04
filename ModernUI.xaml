@@ -213,6 +213,7 @@
             <RadioButton x:Name="NavMembers" Style="{StaticResource Nav}" Tag="&#xE716;" Content="Collection members"/>
             <TextBlock Text="VULNERABILITIES" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavVuln" Style="{StaticResource Nav}" Tag="&#xE83D;" Content="Tenable remediation"/>
+            <RadioButton x:Name="NavScripts" Style="{StaticResource Nav}" Tag="&#xE943;" Content="SCCM Run Scripts"/>
             <TextBlock Text="AUTOMATION" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavSchedule" Style="{StaticResource Nav}" Tag="&#xE823;" Content="Schedule and alerts"/>
           </StackPanel>
