@@ -113,6 +113,14 @@ function Set-ModernTheme([Windows.Forms.Control]$Root) {
     if (-not $Root) { return }
     try { Set-ModernControl $Root } catch { }
 }
+function Set-ThemeButtonState([Windows.Forms.Button]$b) {
+    $t = $script:ThemeButtons[$b]; if (-not $t) { return }
+    $a = Get-ThemeAccent
+    if (-not $b.Enabled) { $b.BackColor = [Drawing.Color]::FromArgb(243, 244, 246); $b.ForeColor = [Drawing.Color]::FromArgb(160, 166, 173); $b.FlatAppearance.BorderColor = [Drawing.Color]::FromArgb(225, 228, 232) }
+    elseif ($t.Primary) { $b.BackColor = $a; $b.ForeColor = [Drawing.Color]::White; $b.FlatAppearance.BorderColor = $a }
+    else { $b.BackColor = [Drawing.Color]::White; $b.ForeColor = $t.Fore; $b.FlatAppearance.BorderColor = $script:ThemeLine }
+}
+$script:ThemeButtons = @{}
 function Set-ModernControl([Windows.Forms.Control]$c) {
     if (-not $script:ThemeDone.Add($c)) { return }
     $acc = Get-ThemeAccent
@@ -120,19 +128,17 @@ function Set-ModernControl([Windows.Forms.Control]$c) {
     if ($c -is [Windows.Forms.Form] -or $c -is [Windows.Forms.TabPage] -or ($c -is [Windows.Forms.Panel] -and -not ($c -is [Windows.Forms.TableLayoutPanel] -and $false)) -or $c -is [Windows.Forms.GroupBox] -or $c -is [Windows.Forms.SplitContainer] -or $c -is [Windows.Forms.SplitterPanel]) {
         if ($c.BackColor.ToArgb() -eq $sysBack.ToArgb() -or $c -is [Windows.Forms.TabPage] -or $c -is [Windows.Forms.GroupBox]) { $c.BackColor = [Drawing.Color]::White }
         if ($c -is [Windows.Forms.TabPage]) { $c.UseVisualStyleBackColor = $false }
-        if ($c -is [Windows.Forms.GroupBox]) { $c.ForeColor = $acc }
     }
     $plainBack = { param($x) $x.BackColor.ToArgb() -in @($sysBack.ToArgb(), [Drawing.Color]::White.ToArgb(), [Drawing.SystemColors]::ButtonFace.ToArgb()) }
     if ($c -is [Windows.Forms.Button] -and ($c.FlatStyle -ne 'Flat' -or ($c.Font.Bold -and (& $plainBack $c)))) {
+        $primary = $c.Font.Bold -and (& $plainBack $c)
         $c.FlatStyle = 'Flat'; $c.UseVisualStyleBackColor = $false
-        if ($c.Font.Bold -and (& $plainBack $c)) {
-            $c.FlatAppearance.BorderColor = $acc; $c.FlatAppearance.MouseOverBackColor = [Drawing.ControlPaint]::Light($acc, 0.25)
-            # Main button: brand color; grey while it cannot be used (dark text on the brand color is unreadable).
-            $paint = { param($b) $a = Get-ThemeAccent; if ($b.Enabled) { $b.BackColor = $a; $b.ForeColor = [Drawing.Color]::White; $b.FlatAppearance.BorderColor = $a } else { $b.BackColor = [Drawing.Color]::FromArgb(233, 236, 239); $b.FlatAppearance.BorderColor = $script:ThemeLine } }
-            & $paint $c
-            $c.Add_EnabledChanged({ param($b) try { $a = Get-ThemeAccent; if ($b.Enabled) { $b.BackColor = $a; $b.ForeColor = [Drawing.Color]::White; $b.FlatAppearance.BorderColor = $a } else { $b.BackColor = [Drawing.Color]::FromArgb(233, 236, 239); $b.FlatAppearance.BorderColor = $script:ThemeLine } } catch { } })
-        }
-        else { $c.BackColor = [Drawing.Color]::White; if ($c.ForeColor.ToArgb() -eq [Drawing.SystemColors]::ControlText.ToArgb()) { $c.ForeColor = $script:ThemeText }; $c.FlatAppearance.BorderColor = $script:ThemeLine; $c.FlatAppearance.MouseOverBackColor = $script:ThemeHover }
+        $fore = if ($primary) { [Drawing.Color]::White } elseif ($c.ForeColor.ToArgb() -eq [Drawing.SystemColors]::ControlText.ToArgb()) { $script:ThemeText } else { $c.ForeColor }
+        $c.FlatAppearance.MouseOverBackColor = $(if ($primary) { [Drawing.ControlPaint]::Light($acc, 0.25) } else { $script:ThemeHover })
+        # Remember the colors; a button that cannot be used shows grey (the default disabled look is lost when flat).
+        $script:ThemeButtons[$c] = @{ Primary = $primary; Fore = $fore }
+        Set-ThemeButtonState $c
+        $c.Add_EnabledChanged({ param($b) try { Set-ThemeButtonState $b } catch { } })
         $c.FlatAppearance.MouseDownBackColor = $script:ThemeSoft
     } elseif ($c -is [Windows.Forms.CheckBox] -or $c -is [Windows.Forms.RadioButton]) {
         if ($c.Appearance -ne 'Button' -and $c.BackColor.ToArgb() -eq $sysBack.ToArgb()) { $c.BackColor = [Drawing.Color]::Transparent }
