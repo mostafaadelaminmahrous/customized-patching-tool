@@ -18,7 +18,8 @@
     or on its own with CustomizedPatchingTool-ClientHealth.cmd.
 #>
 # -HostPage: build the section inside a tab page / panel of the main window instead of its own window.
-param($HostPage = $null)
+# -PortsOnly: only the port check (SCCM servers to agents), as its own small tool (SccmToAgentPortChecker.cmd).
+param($HostPage = $null, [switch]$PortsOnly)
 trap {
     if ($HostPage -and -not $script:ChWindowStarted) { break }
     if ($script:ChWindowStarted) {
@@ -88,8 +89,8 @@ if ($HostPage) {
     $chRootCtl = $HostPage
 } else {
     . (Join-Path $PSScriptRoot 'Branding.ps1')
-    Enter-SingleInstance 'ClientHealth'
-    $chForm = New-Object Windows.Forms.Form -Property @{ Text = 'Customized Patching Tool - SCCM client health'; Size = New-Object Drawing.Size(1240, 800); StartPosition = 'CenterScreen'; Font = New-Object Drawing.Font('Segoe UI', 9); MinimumSize = New-Object Drawing.Size(1000, 600) }
+    Enter-SingleInstance $(if ($PortsOnly) { 'AgentPorts' } else { 'ClientHealth' })
+    $chForm = New-Object Windows.Forms.Form -Property @{ Text = $(if ($PortsOnly) { 'SCCM to Agent Port Checker' } else { 'Customized Patching Tool - SCCM agent health' }); Size = New-Object Drawing.Size(1240, 800); StartPosition = 'CenterScreen'; Font = New-Object Drawing.Font('Segoe UI', 9); MinimumSize = New-Object Drawing.Size(1000, 600) }
     $chRootCtl = New-Object Windows.Forms.Panel -Property @{ Location = '0,0'; Size = $chForm.ClientSize; Anchor = $ALL }
     $chForm.Controls.Add($chRootCtl)
 }
@@ -102,6 +103,7 @@ $tabHealth = New-Object Windows.Forms.TabPage -Property @{ Text = 'Live check (s
 $tabPorts = New-Object Windows.Forms.TabPage -Property @{ Text = 'Port check (SCCM server to clients)'; UseVisualStyleBackColor = $true }
 $chTabs.TabPages.AddRange(@($tabAgents, $tabHealth, $tabPorts))
 # Opens a tab by name: Agents, Live or Ports (the main window's menu uses it).
+if ($PortsOnly) { $chTabs.TabPages.Remove($tabAgents); $chTabs.TabPages.Remove($tabHealth); $tabPorts.Text = 'SCCM servers to agents: port check' }
 function Select-ChTab([string]$Name) { $chTabs.SelectedTab = switch ($Name) { 'Ports' { $tabPorts } 'Live' { $tabHealth } default { $tabAgents } } }
 # Controls go on a panel of a fixed design size (1212 x 670), so their anchors are measured
 # against the right size; the panels fill the tab pages at the end.
@@ -691,7 +693,7 @@ function Show-ChSample($HealthItems, $PortRows, $Ports, $AgentRaw = $null) {
 
 $script:ChWindowStarted = $true
 if (-not $HostPage) {
-    Set-Branding $chForm 'SCCM client health'
+    Set-Branding $chForm $(if ($PortsOnly) { 'SCCM to Agent Port Checker' } else { 'SCCM agent health' })
     $chForm.Add_FormClosing({ Save-ChState; Stop-ChPool; if ($script:PtSync) { $script:PtSync.Cancel = $true }; $script:AgTimer.Stop() })
     & $fit
     if ($env:SPT_TEST -eq 'clienthealth') { return }

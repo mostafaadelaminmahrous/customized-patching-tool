@@ -242,6 +242,20 @@ try {
 } catch {
     $script:fail++; Say "FAIL  section GUI: $($_.Exception.Message) at $($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber)"
 } finally { try { $f.Close() } catch { } }
+
+# 8. The standalone SCCM to Agent Port Checker (same window, port check only).
+try {
+    $env:SPT_TEST = 'clienthealth'
+    $m2 = New-Module -Name TestAgentPorts -ArgumentList (Join-Path $root 'ClientHealth-GUI.ps1') -ScriptBlock { param($Path) . $Path -PortsOnly }
+    $f2 = & $m2 { $chForm }
+    Check 'agent port checker: only the port check tab' ((& $m2 { $chTabs.TabPages.Count }) -eq 1 -and (& $m2 { $chTabs.TabPages[0] -eq $tabPorts }))
+    Check 'agent port checker: own title' ($f2.Text -eq 'SCCM to Agent Port Checker') $f2.Text
+    & $m2 { $ptTxtServer.Text = "CM01`r`n10.10.1.21`r`nDP02.contoso.local"; $ptTxtHosts.Text = "WS-FIN-014`r`n10.20.5.22" }
+    Check 'agent port checker: several SCCM servers' (@(ConvertTo-HostList (& $m2 { $ptTxtServer.Text })).Count -eq 3)
+    $f2.StartPosition = 'Manual'; $f2.Location = New-Object Drawing.Point(-3000, 0); $f2.Show(); [Windows.Forms.Application]::DoEvents()
+    Save-Shot $f2 'agent-portchecker-window.png'
+    $f2.Close()
+} catch { $script:fail++; Say "FAIL  agent port checker: $($_.Exception.Message)" } finally { $env:SPT_TEST = '' }
 $listener.Stop()
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 

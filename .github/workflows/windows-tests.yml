@@ -45,7 +45,7 @@ jobs:
         if: always()
         shell: pwsh
         run: |
-          foreach ($n in 'publish-main.png','publish-connection.png','publish-preflight.png','clienthealth-agents.png','clienthealth-ports.png','modern-health.png') {
+          foreach ($n in 'publish-main.png','publish-connection.png','publish-preflight.png','clienthealth-agents.png','clienthealth-ports.png','modern-health.png','agent-portchecker-window.png') {
             $p = Join-Path 'tests/results' $n
             if (Test-Path $p) { Write-Output "=====BEGIN $n"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($p)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Output "B64:$_" }; Write-Output "=====END $n" }
           }
