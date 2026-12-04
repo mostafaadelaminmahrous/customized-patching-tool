@@ -23,7 +23,7 @@ function Get-WpfCut($Win) {
     while ($stack.Count) {
         $e = $stack.Pop()
         if ($e -is [Windows.UIElement] -and -not $e.IsVisible) { continue }
-        if ($e -is [Windows.Controls.DataGrid] -or $e -is [Windows.Controls.ScrollBar]) { continue }
+        if ($e -is [Windows.Controls.DataGrid] -or $e -is [Windows.Controls.Primitives.ScrollBar]) { continue }
         $inf = New-Object Windows.Size([double]::PositiveInfinity, [double]::PositiveInfinity)
         if ($e -is [Windows.Controls.TextBlock] -and $e.ActualWidth -gt 0 -and $e.Text) {
             $name = "TextBlock[$($e.Text.Substring(0, [Math]::Min(40, $e.Text.Length)))]"

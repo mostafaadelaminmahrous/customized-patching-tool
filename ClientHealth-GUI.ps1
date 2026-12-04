@@ -177,7 +177,7 @@ if ($PortsOnly -and -not $HostPage) {
     </DataTemplate>
   </Window.Resources>
 
-  <Grid>
+  <Grid Background="#F5F6F8">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Border Grid.Row="0" Background="{DynamicResource Accent}" Padding="20,12">
       <Grid>
@@ -199,8 +199,10 @@ if ($PortsOnly -and -not $HostPage) {
       </Grid>
     </Border>
 
-    <Grid Grid.Row="1" Margin="16,14,16,12">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="350"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <!-- the body fills the window; on a very small screen it keeps a usable size and scrolls -->
+    <ScrollViewer Grid.Row="1" x:Name="BodyScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+    <Grid Margin="16,14,16,12" MinWidth="920" MinHeight="480" Width="{Binding ViewportWidth, ElementName=BodyScroll}" Height="{Binding ViewportHeight, ElementName=BodyScroll}">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="330"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <!-- left: what to check -->
       <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
@@ -288,6 +290,8 @@ if ($PortsOnly -and -not $HostPage) {
         </Grid>
       </Border>
     </Grid>
+    </ScrollViewer>
+
 
     <Border Grid.Row="2" Background="#EDEFF2" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,5">
       <Grid>
@@ -361,9 +365,9 @@ if ($PortsOnly -and -not $HostPage) {
         $g = $El.Results; $g.Columns.Clear()
         $multi = @($script:PtRows | ForEach-Object From | Select-Object -Unique).Count -gt 1
         if ($multi) { $g.Columns.Add((New-ApTextColumn 'From SCCM server' 'From' 130 110)) }
-        $g.Columns.Add((New-ApTextColumn 'Agent' 'Name' '*' 130)); $g.Columns.Add((New-ApTextColumn 'IP' 'IP' 108 108))
-        foreach ($p in $script:PtPorts) { $g.Columns.Add((New-ApPillColumn $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { [string]$p.Port }) $p.Key 74 "$($p.Label) - $($p.Name): $($p.Purpose)")) }
-        $rc = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = 'Result'; CellTemplate = $chWin.Resources['ResultPill']; MinWidth = 150; SortMemberPath = 'Pill' }
+        $g.Columns.Add((New-ApTextColumn 'Agent' 'Name' '*' 120)); $g.Columns.Add((New-ApTextColumn 'IP' 'IP' 100 100))
+        foreach ($p in $script:PtPorts) { $g.Columns.Add((New-ApPillColumn $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { [string]$p.Port }) $p.Key 62 "$($p.Label) - $($p.Name): $($p.Purpose)")) }
+        $rc = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = 'Result'; CellTemplate = $chWin.Resources['ResultPill']; MinWidth = 130; SortMemberPath = 'Pill' }
         $rc.Width = New-Object Windows.Controls.DataGridLength(1, 'Star'); $g.Columns.Add($rc)
         $items = foreach ($r in @($script:PtRows | Sort-Object Name, From)) {
             $v = Get-PortScanVerdict $r $script:PtPorts

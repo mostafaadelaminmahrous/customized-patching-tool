@@ -384,7 +384,7 @@ $soft = '#{0:X2}{1:X2}{2:X2}' -f [int](255 - (255 - $ac.R) * 0.12), [int](255 - 
     </DataTemplate>
   </Window.Resources>
 
-  <Grid>
+  <Grid Background="#F5F6F8">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
     <!-- header -->
@@ -409,7 +409,9 @@ $soft = '#{0:X2}{1:X2}{2:X2}' -f [int](255 - (255 - $ac.R) * 0.12), [int](255 - 
     </Border>
 
     <!-- body -->
-    <Grid Grid.Row="1" Margin="16,14,16,12">
+    <!-- the body fills the window; on a very small screen it keeps a usable size and scrolls -->
+    <ScrollViewer Grid.Row="1" x:Name="BodyScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+    <Grid Margin="16,14,16,12" MinWidth="860" MinHeight="560" Width="{Binding ViewportWidth, ElementName=BodyScroll}" Height="{Binding ViewportHeight, ElementName=BodyScroll}">
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
       <Grid Grid.Row="0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="*" MinWidth="320"/><ColumnDefinition Width="14"/><ColumnDefinition Width="1.25*" MinWidth="400"/></Grid.ColumnDefinitions>
@@ -453,7 +455,7 @@ $soft = '#{0:X2}{1:X2}{2:X2}' -f [int](255 - (255 - $ac.R) * 0.12), [int](255 - 
       <!-- 3. results -->
       <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,14,0,0" Padding="16,14,16,12">
         <Grid>
-          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="150"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
           <Grid Grid.Row="0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
             <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
@@ -496,6 +498,8 @@ $soft = '#{0:X2}{1:X2}{2:X2}' -f [int](255 - (255 - $ac.R) * 0.12), [int](255 - 
         </Grid>
       </Border>
     </Grid>
+    </ScrollViewer>
+
 
     <!-- footer -->
     <Border Grid.Row="2" Background="#EDEFF2" BorderBrush="{StaticResource Line}" BorderThickness="0,1,0,0" Padding="14,5">
