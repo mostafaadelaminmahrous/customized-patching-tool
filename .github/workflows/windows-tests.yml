@@ -71,12 +71,12 @@ jobs:
           Write-Host ("display scale 125%: " + [T.S]::SystemParametersInfo(0x9F, 1, [IntPtr]::Zero, 1))
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 125
           $r125 = $LASTEXITCODE
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 125 -DpiAware -NoFail -Print 'classic-1|classic-6|tenable-1-window$|tenable-1-window-tab2|sccm-1'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 125 -DpiAware -NoFail -Print 'classic-6|tenable-1-window$|tenable-1-window-tab2|tenable-2-settings$|scripts-1-window$|sccm-2|classic-7-health-tab1'
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckers.ps1 -Tag 125 -NoFail -Print
           Write-Host ("display scale 150%: " + [T.S]::SystemParametersInfo(0x9F, 2, [IntPtr]::Zero, 1))
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 150
           $r150 = $LASTEXITCODE
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 150 -DpiAware -NoFail -Print 'classic-1|classic-6|tenable-1-window$|tenable-1-window-tab2|sccm-1'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 150 -DpiAware -NoFail -Print 'classic-6|tenable-1-window$|tenable-1-window-tab2|tenable-2-settings$|scripts-1-window$|sccm-2|classic-7-health-tab1'
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckers.ps1 -Tag 150 -NoFail -Print
           [void][T.S]::SystemParametersInfo(0x9F, 0, [IntPtr]::Zero, 1)
           if ($r100 -or $r125 -or $r150) { Write-Host "layout problems: 100% exit $r100, 125% exit $r125, 150% exit $r150"; exit 1 }
