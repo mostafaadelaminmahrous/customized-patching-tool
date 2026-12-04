@@ -1,6 +1,8 @@
 ﻿# Test-PublishLayout.ps1 - the redesigned "Publish to SCCM" screen (no SCCM needed).
 # Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1
 # Writes tests\results\publish-results.txt and screenshots tests\results\publish-*.png.
+# -DpiAware: like inside the modern window (125% / 150% displays). -Print: screenshots as text in the log (CI).
+param([switch]$DpiAware, [string]$Tag = '', [switch]$Print)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $PSScriptRoot 'results'
@@ -14,11 +16,23 @@ function Check([string]$Name, [bool]$Ok, [string]$Detail = '') {
 Say "PowerShell $($PSVersionTable.PSVersion) on $([Environment]::OSVersion.VersionString)"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
+if ($DpiAware) { Add-Type -Namespace PL -Name Dpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; [void][PL.Dpi]::SetProcessDPIAware() }
+$gr = [Drawing.Graphics]::FromHwnd([IntPtr]::Zero); $uiScale = $gr.DpiX / 96; $gr.Dispose()
+$pre = if ($Tag) { "publish-$Tag-" } else { 'publish-' }
+Say "DPI aware: $([bool]$DpiAware); scale $uiScale"
 function Save-Shot($ctl, [string]$name) {
     $bmp = New-Object Drawing.Bitmap($ctl.Width, $ctl.Height)
     $ctl.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $ctl.Width, $ctl.Height)))
+    $name = $name -replace '^publish-', $pre
     $p = Join-Path $out $name; $bmp.Save($p, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
     Say "screenshot $p"
+    if ($Print) {
+        $b = New-Object Drawing.Bitmap($p); $ms = New-Object IO.MemoryStream
+        $jp = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+        $ep = New-Object Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]75)
+        $b.Save($ms, $jp, $ep); $b.Dispose(); $s64 = [Convert]::ToBase64String($ms.ToArray())
+        Write-Host "IMG-BEGIN $name"; for ($i = 0; $i -lt $s64.Length; $i += 4000) { Write-Host ("IMG " + $s64.Substring($i, [Math]::Min(4000, $s64.Length - $i))) }; Write-Host 'IMG-END'
+    }
 }
 # Visible children of a container that overlap each other (segmented buttons share a 1 px border).
 function Get-Overlaps($parent) {
@@ -78,6 +92,16 @@ try {
     $btnPublish.Enabled = $false; Check 'Run follows the busy state' (-not $btnRun.Enabled); $btnPublish.Enabled = $true
     Save-Shot $host1 'publish-main.png'
 
+    # A short window (like the main window with its progress panel open): the 1/2/3 buttons, Pre-flight, Cancel, Save and Run stay visible.
+    $host1.ClientSize = New-Object Drawing.Size([int](1100 * $uiScale), [int](640 * $uiScale)); [Windows.Forms.Application]::DoEvents()
+    $pageRect = $page.RectangleToScreen($page.ClientRectangle)
+    $hidden = @(foreach ($c in @($script:OptButtons) + @($btnPre, $btnCancel, $btnSave, $btnRun)) { $r2 = $c.RectangleToScreen($c.ClientRectangle); if ($r2.Bottom -gt $pageRect.Bottom -or $r2.Top -lt $pageRect.Top -or $r2.Right -gt $pageRect.Right) { "'$($c.Text)'" } })
+    Check 'short window: the 1/2/3, Pre-flight, Cancel, Save and Run buttons are visible' (-not $hidden.Count) ($hidden -join ', ')
+    $ov = @(Get-Overlaps $form); Check 'short window: no visible controls overlap' (-not $ov.Count) ($ov -join ' | ')
+    Check 'short window: the grid still shows rows' ($grid.Height -ge 150) "$($grid.Height)"
+    Save-Shot $host1 'publish-short.png'
+    $host1.Size = New-Object Drawing.Size(1100, 920); [Windows.Forms.Application]::DoEvents()
+
     # Row details window.
     $script:RowDialogProbe = { param($dlg, $boxes) $boxes['AppName'].Text = 'Renamed App'; $boxes['Supersede'].Checked = $false; 'OK' }
     Show-RowDetails $tr[4]
@@ -92,6 +116,10 @@ try {
         $c2 = @(Get-Clipped $pnlConn); Check 'connection window: button texts fit' (-not $c2.Count) ($c2 -join ' | ')
         $outside = @($pnlConn.Controls | Where-Object { $_.Right -gt $dlg.ClientSize.Width -or $_.Bottom -gt $dlg.ClientSize.Height } | ForEach-Object Text)
         Check 'connection window: everything inside' (-not $outside.Count) ($outside -join ', ')
+        $labels = @($pnlConn.Controls | Where-Object { $_ -is [Windows.Forms.Label] -and $_.Left -lt 20 -and $_.Visible })
+        $under = @(foreach ($l in $labels) { foreach ($c in @($pnlConn.Controls | Where-Object { $_.Visible -and $_ -ne $l -and $_ -isnot [Windows.Forms.Label] })) { if ($l.Bounds.IntersectsWith($c.Bounds)) { "'$($l.Text)' under $($c.GetType().Name)" } } })
+        Check 'connection window: every label is left of its box' (-not $under.Count) ($under -join ' | ')
+        Check 'connection window: modern look' ($dlg.BackColor.ToArgb() -eq [Drawing.Color]::White.ToArgb() -and $btnTest.FlatStyle -eq 'Flat') "$($dlg.BackColor) / $($btnTest.FlatStyle)"
         Save-Shot $dlg 'publish-connection.png'
         $dlg.Close()
     }

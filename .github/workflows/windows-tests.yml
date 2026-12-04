@@ -44,7 +44,7 @@ jobs:
       - name: Publish to SCCM screen layout (offline, Windows PowerShell 5.1)
         if: always()
         shell: cmd
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1 -Tag 100 -Print
 
       - name: Layout - nothing cut or overlapping at 100%, 125% and 150% (classic window, dialogs, port checkers)
         if: always()
@@ -71,15 +71,19 @@ jobs:
           Write-Host ("display scale 125%: " + [T.S]::SystemParametersInfo(0x9F, 1, [IntPtr]::Zero, 1))
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 125
           $r125 = $LASTEXITCODE
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 125 -DpiAware -NoFail -Print 'classic-6|tenable-1-window$|tenable-1-window-tab2|tenable-2-settings$|scripts-1-window$|sccm-2|classic-7-health-tab1'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 125 -DpiAware -NoFail -Print 'sccm-3|tenable-1-window$|scripts-1-window$'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1 -Tag 125-aware -DpiAware -Print
+          $p125 = $LASTEXITCODE
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckers.ps1 -Tag 125 -NoFail -Print
           Write-Host ("display scale 150%: " + [T.S]::SystemParametersInfo(0x9F, 2, [IntPtr]::Zero, 1))
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 150
           $r150 = $LASTEXITCODE
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 150 -DpiAware -NoFail -Print 'classic-6|tenable-1-window$|tenable-1-window-tab2|tenable-2-settings$|scripts-1-window$|sccm-2|classic-7-health-tab1'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 150 -DpiAware -NoFail -Print 'sccm-3|tenable-1-window$|scripts-1-window$'
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1 -Tag 150-aware -DpiAware -Print
+          $p150 = $LASTEXITCODE
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckers.ps1 -Tag 150 -NoFail -Print
           [void][T.S]::SystemParametersInfo(0x9F, 0, [IntPtr]::Zero, 1)
-          if ($r100 -or $r125 -or $r150) { Write-Host "layout problems: 100% exit $r100, 125% exit $r125, 150% exit $r150"; exit 1 }
+          if ($r100 -or $r125 -or $r150 -or $p125 -or $p150) { Write-Host "layout problems: 100% exit $r100, 125% exit $r125, 150% exit $r150, publish 125/150 aware exit $p125/$p150"; exit 1 }
 
       - name: Upload results and screenshots
         if: always()
