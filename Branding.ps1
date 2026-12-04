@@ -170,7 +170,7 @@ function Set-ModernControl([Windows.Forms.Control]$c) {
         $c.Padding = New-Object Drawing.Point([Math]::Max($c.Padding.X, 10), [Math]::Max($c.Padding.Y, 4))
     }
     if (-not ($c -is [Windows.Forms.DataGridView] -or $c -is [Windows.Forms.ListView] -or $c -is [Windows.Forms.ComboBox] -or $c -is [Windows.Forms.NumericUpDown] -or $c -is [Windows.Forms.TextBoxBase])) {
-        foreach ($k in @($c.Controls)) { Set-ModernControl $k }
+        foreach ($k in @($c.Controls)) { try { Set-ModernControl $k } catch { } }
         if (-not $script:ThemeHooked.Contains($c)) { [void]$script:ThemeHooked.Add($c); $c.Add_ControlAdded({ param($s, $e) try { Set-ModernControl $e.Control } catch { } }) }
     }
 }
