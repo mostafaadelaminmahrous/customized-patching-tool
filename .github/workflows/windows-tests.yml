@@ -65,36 +65,16 @@ jobs:
           $dm = New-Object T.S+DEVMODE; $dm.dmSize = [Runtime.InteropServices.Marshal]::SizeOf($dm)
           [void][T.S]::EnumDisplaySettings($null, -1, [ref]$dm)
           if ($dm.dmPelsWidth -lt 1920) { $dm.dmPelsWidth = 1920; $dm.dmPelsHeight = 1080; $dm.dmFields = 0x180000; Write-Host ("ChangeDisplaySettings 1920x1080: " + [T.S]::ChangeDisplaySettings([ref]$dm, 0)) }
-          # the files as they were before the layout fixes, for before/after screenshots
-          git fetch -q --depth=1 origin claude/project-thread-59a57w; New-Item -ItemType Directory -Force "$env:TEMP\old" | Out-Null
-          foreach ($f in 'Branding.ps1','PatchingTool-GUI.ps1','MainDialogs-GUI.ps1','SccmExtras-GUI.ps1','Tenable-GUI.ps1','Scripts-GUI.ps1','SccmPublisher-GUI.ps1','ClientHealth-GUI.ps1','SccmPortChecker.ps1') { cmd /c "git show FETCH_HEAD:$f > ""$env:TEMP\old\$f""" }
-          Get-ChildItem "$env:TEMP\old" | ForEach-Object { Write-Host "old file $($_.Name) $($_.Length) bytes" }
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag before100 -UseDir "$env:TEMP\old"
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 100
           $r100 = $LASTEXITCODE
           Write-Host ("display scale 125%: " + [T.S]::SystemParametersInfo(0x9F, 1, [IntPtr]::Zero, 1))
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag before125 -UseDir "$env:TEMP\old"
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 125
           $r125 = $LASTEXITCODE
           Write-Host ("display scale 150%: " + [T.S]::SystemParametersInfo(0x9F, 2, [IntPtr]::Zero, 1))
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag before150 -UseDir "$env:TEMP\old"
           powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Layout.ps1 -Tag 150
           $r150 = $LASTEXITCODE
           [void][T.S]::SystemParametersInfo(0x9F, 0, [IntPtr]::Zero, 1)
-          if ($r100 -or $r125 -or $r150) { Write-Host "::warning::layout problems: 100% exit $r100, 125% exit $r125, 150% exit $r150" }; exit 0
-
-      - name: TEMP print screenshots
-        if: always()
-        shell: powershell
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          foreach ($f in Get-ChildItem tests -Recurse -Include 'layout-*.png', 'modern-*.png') {
-            $img = [Drawing.Image]::FromFile($f.FullName); $ms = New-Object IO.MemoryStream
-            $enc = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
-            $ep = New-Object Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]85)
-            $img.Save($ms, $enc, $ep); $b = [Convert]::ToBase64String($ms.ToArray()); $n = $f.Name
-            Write-Host "IMG-BEGIN $n"; for ($i = 0; $i -lt $b.Length; $i += 2000) { Write-Host ("IMG " + $b.Substring($i, [Math]::Min(2000, $b.Length - $i))) }; Write-Host "IMG-END $n"
-          }
+          if ($r100 -or $r125 -or $r150) { Write-Host "layout problems: 100% exit $r100, 125% exit $r125, 150% exit $r150"; exit 1 }
 
       - name: Upload results and screenshots
         if: always()
