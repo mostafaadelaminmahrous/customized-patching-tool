@@ -624,7 +624,7 @@ foreach ($n in $script:PathNotes) { Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [WARN]
 $mainTabs = New-Object Windows.Forms.TabControl -Property @{ Location = '0,0'; Padding = New-Object Drawing.Point(22, 6) }
 $pageDl = New-Object Windows.Forms.TabPage -Property @{ Text = '1. Download (patching tool)'; UseVisualStyleBackColor = $true }
 $pageSccm = New-Object Windows.Forms.TabPage -Property @{ Text = '2. Publish to SCCM'; UseVisualStyleBackColor = $true }
-$pageHealth = New-Object Windows.Forms.TabPage -Property @{ Text = '3. SCCM client health'; UseVisualStyleBackColor = $true }
+$pageHealth = New-Object Windows.Forms.TabPage -Property @{ Text = '3. SCCM agent health'; UseVisualStyleBackColor = $true }
 $mainTabs.TabPages.AddRange(@($pageDl, $pageSccm, $pageHealth))
 $dlSize = $form.ClientSize
 $existing = @($form.Controls)

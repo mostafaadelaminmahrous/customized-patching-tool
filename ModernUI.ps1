@@ -287,7 +287,7 @@ $El.SetClassic.Add_Click({
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
     NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'
-    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
+    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
 function Show-Page([string]$Nav) {
@@ -300,7 +300,8 @@ function Show-Page([string]$Nav) {
         'NavDashboard' { Update-Dashboard }
         'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { } } }
         'NavSettings' { $El.SetMsg.Text = '' }
-        'NavHealth' { Initialize-Health }
+        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents' }
+        'NavHealthPorts' { Initialize-Health; Select-HealthTab 'Ports' }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
     }
     Update-SccmBadge
@@ -329,14 +330,24 @@ function Initialize-Sccm {
         return $false
     }
 }
-# SCCM client health (agent health + port check): built the first time its page is opened.
+# SCCM agent health (all agents from SCCM, live check, port check): built the first time its page is opened.
+# "Agent health" and its sub-item "Port check" in the menu open the same page on another tab.
 $script:HealthModule = $null
+function Select-HealthTab([string]$Name) {
+    if (-not $script:HealthModule) { return }
+    try { & $script:HealthModule { param($n) Select-ChTab $n } $Name } catch { }
+}
 function Initialize-Health {
     if ($null -ne $script:HealthModule) { return }
     try {
         $panel = New-Object Windows.Forms.Panel -Property @{ Dock = 'Fill'; BackColor = [Drawing.Color]::White }
         $El.HealthHost.Child = $panel
         $script:HealthModule = New-Module -Name CptHealthModern -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $panel -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
+        # Opening the Port check tab by hand lights up its menu item (and back).
+        & $script:HealthModule { param($h) $chTabs.Add_SelectedIndexChanged($h) } {
+            $n = if ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2) { 'NavHealthPorts' } else { 'NavHealth' }
+            if ($script:CurrentNav -in 'NavHealth', 'NavHealthPorts' -and $script:CurrentNav -ne $n) { $script:CurrentNav = $n; $El[$n].IsChecked = $true }
+        }
     } catch {
         $script:HealthModule = $false
         $El.HealthHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'

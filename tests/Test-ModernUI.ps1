@@ -91,7 +91,13 @@ $script:ModernProbe = {
     }
     Show-Page 'NavHealth'
     Check 'client health: the section is hosted in the window' ([bool]$script:HealthModule -and $El.HealthHost.Child.Controls.Count -gt 0)
+    Check 'agent health: opens on the All agents tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 0)
     Save-ModernShot 'modern-health.png' | Out-Null
+    Show-Page 'NavHealthPorts'
+    Check 'agent health: the Port check menu item opens the port tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2 -and $El.NavHealthPorts.IsChecked)
+    Save-ModernShot 'modern-health-ports.png' | Out-Null
+    & $script:HealthModule { $chTabs.SelectedIndex = 0 }
+    Check 'agent health: picking the first tab by hand lights Agent health' ($script:CurrentNav -eq 'NavHealth' -and $El.NavHealth.IsChecked)
     Show-Page 'NavSettings'
     Check 'settings: folders filled' ($El.SetTarget.Text -and $El.SetOffice.Text)
     Save-ModernShot 'modern-settings.png' | Out-Null

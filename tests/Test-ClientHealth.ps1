@@ -149,6 +149,37 @@ try {
 } catch { $script:fail++; Say "FAIL  port checker window: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)" }
 $env:SPT_TEST = ''; $env:SPT_SHOT = ''
 
+
+# 6b. All agents from SCCM: verdicts from SMS_CombinedDeviceResources + SMS_CH_ClientSummary rows.
+$now = Get-Date '2026-12-04 12:00'
+$dev = @(
+    [pscustomobject]@{ ResourceID = 1; Name = 'WS-OK-01'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 1; ClientVersion = '5.0.9132.1000'; LastActiveTime = $now.AddHours(-2); LastPolicyRequest = $now.AddHours(-3); LastHardwareScan = $now.AddDays(-2); CNIsOnline = $true; LastMPServerName = 'CM01.contoso.local'; DeviceOS = 'Microsoft Windows NT Workstation 10.0' }
+    [pscustomobject]@{ ResourceID = 2; Name = 'WS-NOAGENT'; IsClient = 0; ClientActiveStatus = $null; ClientCheckPass = $null; ClientVersion = ''; DeviceOS = '' }
+    [pscustomobject]@{ ResourceID = 3; Name = 'WS-INACTIVE'; IsClient = 1; ClientActiveStatus = 0; ClientCheckPass = 1; ClientVersion = '5.0.9132.1000'; LastActiveTime = $now.AddDays(-40); LastPolicyRequest = $now.AddDays(-40); LastHardwareScan = $now.AddDays(-41); CNIsOnline = $false }
+    [pscustomobject]@{ ResourceID = 4; Name = 'SRV-CHKFAIL'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 2; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = $now.AddHours(-5); LastHardwareScan = $now.AddDays(-1) }
+    [pscustomobject]@{ ResourceID = 5; Name = 'WS-OLDVER'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 1; ClientVersion = '5.0.9068.1008'; LastPolicyRequest = $now.AddHours(-5); LastHardwareScan = $now.AddDays(-1) }
+    [pscustomobject]@{ ResourceID = 6; Name = 'WS-STALE'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 1; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = $now.AddDays(-12); LastHardwareScan = $now.AddDays(-30) }
+    [pscustomobject]@{ ResourceID = 7; Name = 'WS-EVALFAIL'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = $null; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = '2026-12-04 08:00:00'; LastHardwareScan = $now.AddDays(-1) }
+)
+$sum = @([pscustomobject]@{ ResourceID = 7; LastHealthEvaluationResult = 3; ClientStateDescription = 'Active/Fail' })
+$ar = @(ConvertTo-SccmAgentRows ([pscustomobject]@{ Devices = $dev; Summary = $sum }) @{ PolicyDays = 7; InventoryDays = 14; Now = $now })
+$by = @{}; foreach ($r in $ar) { $by[$r.Name] = $r }
+Check 'agents: healthy' ($by['WS-OK-01'].Level -eq 'Ok' -and $by['WS-OK-01'].Status -eq 'Healthy' -and $by['WS-OK-01'].Online -eq 'Yes') "$($by['WS-OK-01'].Status)"
+Check 'agents: no agent' ($by['WS-NOAGENT'].Level -eq 'Bad' -and $by['WS-NOAGENT'].Status -eq 'No agent' -and $by['WS-NOAGENT'].Active -eq '-') "$($by['WS-NOAGENT'].Status)"
+Check 'agents: inactive (+ stale)' ($by['WS-INACTIVE'].Status -eq 'Inactive' -and $by['WS-INACTIVE'].Level -eq 'Bad' -and @($by['WS-INACTIVE'].Issues).Count -ge 2) "$(@($by['WS-INACTIVE'].Issues | ForEach-Object Status) -join ',')"
+Check 'agents: client check failed' ($by['SRV-CHKFAIL'].Status -eq 'Health check failed' -and $by['SRV-CHKFAIL'].ClientCheck -eq 'Failed') "$($by['SRV-CHKFAIL'].Status)"
+Check 'agents: ccmeval failed from the health summary' ($by['WS-EVALFAIL'].Status -eq 'Health check failed' -and $by['WS-EVALFAIL'].HealthState -eq 'Active/Fail') "$($by['WS-EVALFAIL'].Status)"
+Check 'agents: old version against the newest in the site' ($by['WS-OLDVER'].Status -eq 'Old agent version' -and $by['WS-OLDVER'].Level -eq 'Warn') "$($by['WS-OLDVER'].Status)"
+Check 'agents: stale policy and inventory' ((@($by['WS-STALE'].Issues | ForEach-Object Status) -join ',') -eq 'Stale policy,Stale inventory') "$(@($by['WS-STALE'].Issues | ForEach-Object Status) -join ',')"
+$cnt = Get-SccmAgentCounts $ar
+Check 'agents: counts' ($cnt.Total -eq 7 -and $cnt.Healthy -eq 1 -and $cnt.NoAgent -eq 1 -and $cnt.Inactive -eq 1 -and $cnt.CheckFailed -eq 2 -and $cnt.OldVersion -eq 1) ($cnt | Out-String)
+$ah = New-AgentHtml $ar 'site PS1 (CM01)' 'Contoso' '#1F4E79'
+Check 'agents: html report' ($ah -match 'SCCM agent health report' -and $ah -match 'WS-NOAGENT' -and $ah -match 'Healthy 1')
+[IO.File]::WriteAllText((Join-Path $out 'sample-agent-health.html'), $ah)
+Check 'agents: csv rows' (@(ConvertTo-AgentCsvRows $ar).Count -eq 7)
+try { Get-SccmAgentRaw '' | Out-Null; Check 'agents: empty server refused' $false } catch { Check 'agents: empty server refused' ($_.Exception.Message -match 'site server') $_.Exception.Message }
+$agentRaw = [pscustomobject]@{ Server = 'CM01'; SiteCode = 'PS1'; Collection = ''; Devices = $dev; Summary = $sum }
+
 # 7. The client health section, built inside a window like the main window does, with sample data.
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [Windows.Forms.Application]::EnableVisualStyles()
@@ -172,8 +203,20 @@ try {
         [pscustomobject]@{ Host = 'WS-SAL-031'; Name = 'WS-SAL-031'; IP = '10.20.3.31'; Resolved = $true; Problem = ''; From = 'CM01'; FromIP = '10.10.1.20'; Ports = @{ '445' = @{ Status = 'Closed' }; '135' = @{ Status = 'Closed' }; 'RPC' = @{ Status = 'Closed' }; '2701' = @{ Status = 'Closed' }; '3389' = @{ Status = 'Closed' }; '5985' = @{ Status = 'Closed' }; 'Ping' = @{ Status = 'Closed' } } }
     )
     $dp = @($srv | Where-Object Default)
-    & $m { param($a, $b, $c) Show-ChSample $a $b $c } $items.ToArray() $prow $dp
+    & $m { param($a, $b, $c, $d) Show-ChSample $a $b $c $d } $items.ToArray() $prow $dp $agentRaw
     [Windows.Forms.Application]::DoEvents()
+    $ag = & $m { $agGrid }
+    Check 'agents tab opens first' ((& $m { $chTabs.SelectedIndex }) -eq 0)
+    Check 'agents grid: problems only by default (6 of 7), problems first in red' ($ag.Rows.Count -eq 6 -and $ag.Rows[0].Cells['Status'].Style.BackColor.ToArgb() -eq [Drawing.Color]::FromArgb(196, 43, 28).ToArgb()) "$($ag.Rows.Count)"
+    Save-Shot $f 'clienthealth-agents.png'
+    & $m { $agChkProblems.Checked = $false }; [Windows.Forms.Application]::DoEvents()
+    Check 'agents grid: all 7 when problems only is off' ($ag.Rows.Count -eq 7)
+    & $m { $agTxtFind.Text = 'SRV' }; [Windows.Forms.Application]::DoEvents()
+    Check 'agents grid: find filters' ($ag.Rows.Count -eq 1) "$($ag.Rows.Count)"
+    & $m { $agTxtFind.Text = ''; $agBtnPorts.PerformClick() }; [Windows.Forms.Application]::DoEvents()
+    Check 'agents: "Port check these" fills the port tab with the problem machines' ((& $m { $chTabs.SelectedIndex }) -eq 2 -and (@(ConvertTo-HostList (& $m { $ptTxtHosts.Text })).Count -eq 6))
+    & $m { Select-ChTab 'Live' }; [Windows.Forms.Application]::DoEvents()
+    Check 'Select-ChTab Live' ((& $m { $chTabs.SelectedIndex }) -eq 1)
     $hg = & $m { $chGrid }; $pgd = & $m { $ptGrid }; $tt = & $m { $ptTxtTicket.Text }
     Check 'health grid: one row per machine' ($hg.Rows.Count -eq $cases.Count) "$($hg.Rows.Count)"
     Check 'health grid: broken first, red status' ($hg.Rows[0].Cells['Status'].Style.BackColor.ToArgb() -eq [Drawing.Color]::FromArgb(196, 43, 28).ToArgb()) "$($hg.Rows[0].Cells['Status'].Value)"

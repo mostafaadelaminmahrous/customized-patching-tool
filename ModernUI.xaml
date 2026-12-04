@@ -213,8 +213,9 @@
             <RadioButton x:Name="NavMembers" Style="{StaticResource Nav}" Tag="&#xE716;" Content="Collection members"/>
             <TextBlock Text="VULNERABILITIES" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavVuln" Style="{StaticResource Nav}" Tag="&#xE83D;" Content="Tenable remediation"/>
-            <TextBlock Text="CLIENT HEALTH" Style="{StaticResource NavGroup}"/>
-            <RadioButton x:Name="NavHealth" Style="{StaticResource Nav}" Tag="&#xE95E;" Content="SCCM client health"/>
+            <TextBlock Text="SCCM AGENT HEALTH" Style="{StaticResource NavGroup}"/>
+            <RadioButton x:Name="NavHealth" Style="{StaticResource Nav}" Tag="&#xE95E;" Content="Agent health"/>
+            <RadioButton x:Name="NavHealthPorts" Style="{StaticResource Nav}" Tag="&#xE968;" Content="Port check" Margin="30,1,8,1"/>
             <TextBlock Text="AUTOMATION" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavSchedule" Style="{StaticResource Nav}" Tag="&#xE823;" Content="Schedule and alerts"/>
           </StackPanel>
@@ -455,8 +456,8 @@
       <Grid x:Name="PageHealth" Visibility="Collapsed">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <StackPanel Margin="28,22,28,10">
-          <TextBlock Text="SCCM client health" Style="{StaticResource H1}"/>
-          <TextBlock Text="Check the SCCM agent on a list of machines, and check from the SCCM server that the ports SCCM needs to reach each client are open. Closed ports turn red, with a report for the security team." Style="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+          <TextBlock x:Name="HealthTitle" Text="SCCM agent health" Style="{StaticResource H1}"/>
+          <TextBlock Text="Read from SCCM the health of every agent (no agent, inactive, health check failed, stale, old version), check machines live and repair them, and check from the SCCM server that the ports SCCM needs to reach each client are open." Style="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
         </StackPanel>
         <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
           <wfi:WindowsFormsHost x:Name="HealthHost"/>
