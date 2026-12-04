@@ -979,7 +979,7 @@ $script:TickBody = {
     while ($s.LogQueue.TryDequeue([ref]$line)) { Add-LogLine $line }
     if ($s.Steps -gt 0 -and $El.RunOverall.Maximum -ne $s.Steps) { $El.RunOverall.Maximum = $s.Steps }
     $El.RunOverall.Value = [Math]::Min($s.Step, $El.RunOverall.Maximum)
-    $El.RunOverallText.Text = if ($script:RunKind -eq 'Cve') { "Overall: step $($s.Step) of $($s.Steps)$(if ($s.Where) { "  ·  now: $($s.Where)" })" } elseif ($script:RunKind -eq 'WinUpd') { "Overall: $($s.Step) of $($s.Steps) done" } else { "Overall: $($s.Step) of $($s.Steps) applications done" }
+    $El.RunOverallText.Text = if ($script:RunKind -eq 'Cve') { "Overall: step $($s.Step) of $($s.Steps)$(if ($s.Where) { "  -  now: $($s.Where)" })" } elseif ($script:RunKind -eq 'WinUpd') { "Overall: $($s.Step) of $($s.Steps) done" } else { "Overall: $($s.Step) of $($s.Steps) applications done" }
     $now = [DateTime]::Now; $elapsed = ($now - $script:lastTick).TotalSeconds
     if ($elapsed -ge 1) { $delta = $s.Bytes - $script:lastBytes; $script:speed = if ($delta -gt 0) { $delta / $elapsed } else { 0 }; $script:lastBytes = $s.Bytes; $script:lastTick = $now }
     $speedText = if ($script:speed -gt 0) { " at $(Format-Size $script:speed)/s" } else { '' }
