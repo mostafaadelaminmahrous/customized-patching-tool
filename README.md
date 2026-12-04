@@ -123,13 +123,21 @@ Click **Publish to SCCM...** in the main window (or `Start-SccmPublisher.cmd`).
 
 ## Modern window (new look)
 
-Start `CustomizedPatchingTool-Modern.cmd` for the modern window: a sidebar on the left and one page per task.
+The modern window is the main window: `CustomizedPatchingTool.exe`, `CustomizedPatchingTool.cmd` and the Start menu shortcut open it (so does `CustomizedPatchingTool-Modern.cmd`). The classic window opens from Settings > "Open the classic window", with `PatchingTool-GUI.ps1 -Classic`, or by itself when WPF is missing.
+The window has a sidebar on the left and one page per task.
 
 - **Dashboard**: what needs attention (new versions, failed downloads, waiting or held pilots), counts from the last 30 days of reports, the schedule and recent activity. "Check for updates" checks the ticked applications and then the Windows updates.
 - **Windows updates** and **Third-party apps**: the same downloads as the classic window, with filters (severity, exploited now, search), tick boxes and a progress panel at the bottom.
 - **Publish to SCCM**: the SCCM screen itself, inside the window.
-- **Version scan, Deployment status, Pilot rollouts, Collection members, Tenable remediation, Schedule and alerts**: a page each, with the steps and a button that opens the tool's window for it.
+- **Version scan, Deployment status, Pilot rollouts, Collection members, Tenable remediation, SCCM Run Scripts, Schedule and alerts**: a page each, with the steps and a button that opens the tool's window for it.
+- **SCCM agent health > Agent health**: reads every agent's health from SCCM itself (no agent, inactive, health check failed, stale policy or inventory, old version, blocked) with a suggested fix, filters and CSV/HTML export; a live check of selected machines; send the problem machines to the port check.
+- **SCCM agent health > Port check**: from one or more SCCM servers (IP or name, one per line) to a list of agents: the ports SCCM needs (445, 135, RPC 49152-65535, 2701, 3389, 5985...). Closed ports turn red, with a ticket text and an HTML report for the security team.
 - **Settings**: folders, light or dark look (or same as Windows), company name, brand color and logo. "Open the classic window" switches back.
+
+**The three tools**
+1. `SccmPortChecker.cmd`: run on a client. Enter one or more SCCM servers; it tests every port from the client to SCCM and writes the report for the security team.
+2. `SccmToAgentPortChecker.cmd`: the SCCM to agent port check as its own small window. A list of SCCM servers, a list of agents (paste or import), then Check ports.
+3. The main tool (above), installed with the MSI, with all sections including both checks.
 
 Both windows use the same settings files, so you can switch at any time (one of them open at a time). The look is saved in `modern-ui.json`. The footer "Developed by Mostafa Adel Amin" is always shown.
 
@@ -296,6 +304,49 @@ internet access is needed (Microsoft lookup and the AI options are extras). Noth
    **Add the remaining servers** puts the servers waiting after the pilot into the same collection.
    Export the table as CSV, and run a new Tenable scan to confirm.
 
+4. **Track** (vulnerability management): every import is kept as a scan. Compare two scans (fixed, new,
+   still open, reopened), SLA due dates per severity (overdue in red, e-mail alerts before and after the due
+   date), risk exceptions with an expiry date, owners per team (from server name or IP patterns), tickets in
+   **ManageEngine ServiceDesk Plus**, a management report (HTML, no IPs), and **Import from Tenable API**
+   (Tenable.io or Tenable.sc, keys stored encrypted for your Windows account). Settings: **Settings...** on the
+   Track tab. Tab 2 also shows the maintenance window of each server and warns before deploying outside one.
+
+   **Find fix** searches in this order: offline (your library, templates, KBs), free open sources (Microsoft,
+   NVD, CISA KEV, Tenable plugin page, web search), free AI (Gemini, OpenRouter, Groq free keys, or Ollama),
+   then the API you set in **AI settings**. Every fix also gets a **rollback** script (tab *Rollback* next to
+   *Fix*), and **Roll back the selected fix(es)** in tab 3 deploys it. **Run as SCCM script...** sends the
+   reviewed fix to the SCCM Run Scripts window for an instant run.
+
+## SCCM Run Scripts (scripts library)
+
+**SCCM Run Scripts** (modern window: *Vulnerabilities > SCCM Run Scripts*) manages scripts for SCCM
+*Software Library > Scripts*:
+
+1. **Library and run**: about 390 built-in scripts in four groups, plus yours (*My scripts*):
+   - *Vulnerability fix*: named exactly as Tenable publishes the plugin (plugin IDs where they are certain,
+     plus the names Qualys, Rapid7 and OpenVAS use), for example SMB, TLS/SSL ciphers, SSH (Windows OpenSSH),
+     IIS headers and methods, SNMP, Netlogon, Kerberos, protocol-handler workarounds and out-of-support software;
+   - *CIS hardening*: CIS Microsoft Windows Server benchmark settings, worded like the Tenable compliance
+     checks ("Ensure '...' is set to '...'"): security options, administrative templates, audit policy
+     (by subcategory GUID, any Windows language) and services;
+   - *Diagnostics* (read-only) and *Maintenance* (SCCM client actions, cleanup, restart scheduling...).
+   Every script that changes something has **detection, fix and rollback**; the fix saves the old values on
+   the server (`%ProgramData%\CustomizedPatchingTool\rollback`). Edit any script (a built-in one becomes your
+   copy), **New script**, **Import** a `.ps1` or a script pack, **Export**, **Versions...** (every save is a
+   version). Parameters of a script are read from its `param()` block and filled in the grid.
+   **Check scripts**, **Test on this PC** (detection or read-only scripts only), then **Publish only** or
+   **Publish and run** (create + approve in SCCM, run on one device first, then a collection). Optional
+   code-signing with your certificate.
+2. **Describe a problem**: the same search order as Find fix (library, free sources, free AI, your API)
+   builds detection, fix and rollback scripts. Server names and IPs are removed first.
+3. **Results**: exit code and output per device from SCCM, **Export CSV**, and **Why did it fail? (AI)**
+   explains a failure and puts a corrected script in the editor for review.
+4. **Hardening pick-list (CIS)**: tick only the settings you want (filter by level and member server /
+   domain controller), **Check the ticked settings on this PC**, then **Make one script** of them: one SCCM
+   script with detection, fix and rollback.
+
+Your scripts are in `script-library\` (versions in `script-library\versions\`), the run history in `script-runs.json`.
+
 ## Reports and alerts
 
 Main window > **Settings** > **Reports and alerts...**: e-mail (SMTP server, port, SSL, optional credential
@@ -346,6 +397,7 @@ Interrupted downloads resume where they stopped. Your original `Configuration.xm
 - `SccmPublisher-GUI.ps1` / `Start-SccmPublisher.cmd` – the SCCM window
 - `SccmCore.ps1` – SCCM engine (how each product is packaged, detection, remote steps)
 - `SccmExtras.ps1` / `SccmExtras-GUI.ps1` – collection members, deployment status, pilot rollouts, clean-up, Windows updates to SCCM
-- `TenableCore.ps1` / `Tenable-GUI.ps1` – vulnerabilities from Tenable: fixes, collections per vulnerability, before/after
+- `TenableCore.ps1` / `Tenable-GUI.ps1` – vulnerabilities from Tenable: fixes, collections per vulnerability, before/after, tracking
+- `ScriptsCore.ps1` / `Scripts-GUI.ps1` / `ScriptLibrary.ps1` – SCCM Run Scripts: the script library, hardening pick-list, publish and results
 - `NotifyCore.ps1` – run reports, e-mail and Teams alerts
 - `Sign-Tool.ps1` – signs the tool with your code-signing certificate

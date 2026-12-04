@@ -287,7 +287,7 @@ $El.SetClassic.Add_Click({
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
     NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'
-    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
+    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
 function Show-Page([string]$Nav) {
@@ -300,6 +300,8 @@ function Show-Page([string]$Nav) {
         'NavDashboard' { Update-Dashboard }
         'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { } } }
         'NavSettings' { $El.SetMsg.Text = '' }
+        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents' }
+        'NavHealthPorts' { Initialize-Health; Select-HealthTab 'Ports' }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
     }
     Update-SccmBadge
@@ -326,6 +328,30 @@ function Initialize-Sccm {
         $El.SccmHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
             Text = "The SCCM screen could not be loaded here:`n$($script:SccmError)`n`nYou can still open it on its own with Start-SccmPublisher.cmd." }
         return $false
+    }
+}
+# SCCM agent health (all agents from SCCM, live check, port check): built the first time its page is opened.
+# "Agent health" and its sub-item "Port check" in the menu open the same page on another tab.
+$script:HealthModule = $null
+function Select-HealthTab([string]$Name) {
+    if (-not $script:HealthModule) { return }
+    try { & $script:HealthModule { param($n) Select-ChTab $n } $Name } catch { }
+}
+function Initialize-Health {
+    if ($null -ne $script:HealthModule) { return }
+    try {
+        $panel = New-Object Windows.Forms.Panel -Property @{ Dock = 'Fill'; BackColor = [Drawing.Color]::White }
+        $El.HealthHost.Child = $panel
+        $script:HealthModule = New-Module -Name CptHealthModern -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $panel -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
+        # Opening the Port check tab by hand lights up its menu item (and back).
+        & $script:HealthModule { param($h) $chTabs.Add_SelectedIndexChanged($h) } {
+            $n = if ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2) { 'NavHealthPorts' } else { 'NavHealth' }
+            if ($script:CurrentNav -in 'NavHealth', 'NavHealthPorts' -and $script:CurrentNav -ne $n) { $script:CurrentNav = $n; $El[$n].IsChecked = $true }
+        }
+    } catch {
+        $script:HealthModule = $false
+        $El.HealthHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
+            Text = "The SCCM client health section could not be loaded here:`n$($_.Exception.Message)`n`nYou can still open it on its own with CustomizedPatchingTool-ClientHealth.cmd." }
     }
 }
 function Invoke-Sccm([scriptblock]$Block, [object[]]$ArgList = @()) {
@@ -390,7 +416,10 @@ $script:ToolPages = [ordered]@{
         Steps = @('Connect and load the lists on the Publish to SCCM page.', 'Pick the collection, paste the names (one per line, or from a text file).', 'Click Add or Remove. The result shows each name: added, already a member, or not found in SCCM.') }
     NavVuln = @{ Title = 'Tenable remediation'; Sub = 'Import a Tenable report, review a fix for each vulnerability (built-in templates, your fix library, Microsoft lookup, an AI chat or AI with an API key), approve it, then remediate through SCCM with a pilot first. Host names and IP addresses never leave this PC.'
         Buttons = @(@('AI settings...', { Invoke-Sccm { Show-AiSettingsDialog }; Show-ToolPage 'NavVuln' }, $false), @('Open Tenable remediation...', { Invoke-Sccm { Show-VulnerabilitiesDialog }; Show-ToolPage 'NavVuln' }, $true))
-        Steps = @('Tab 1: import the Tenable CSV. Only the vulnerability texts are used; the IP addresses stay on this PC.', 'For each vulnerability, read the detection and fix scripts, test the detection on this PC, then Approve fix (or Reject).', 'No fix yet? Microsoft lookup (CVE), Copy prompt for ChatGPT, Gemini, Claude or Copilot in the browser, or Ask AI with a key.', 'Tab 2: import the Excel list of affected servers, make a collection per vulnerability and run the fix on a pilot first, then on all.', 'Before and after: the detection runs again and shows what is fixed.') }
+        Steps = @('Tab 1: import the Tenable CSV. Only the vulnerability texts are used; the IP addresses stay on this PC.', 'For each vulnerability, read the detection and fix scripts, test the detection on this PC, then Approve fix (or Reject).', 'No fix yet? Find fix looks in free sources first (Microsoft, NVD, CISA, Tenable, web search), then free AI, then your AI API. Exploited vulnerabilities (CISA KEV) are listed first.', 'Tab 2: import the Excel list of affected servers, make a collection per vulnerability and run the fix on a pilot first, then on all.', 'Before and after: the detection runs again and shows what is fixed.') }
+    NavScripts = @{ Title = 'SCCM Run Scripts'; Sub = 'A library of scripts (vulnerability fixes named like Tenable, CIS hardening settings, diagnostics and maintenance) plus your own. Each has detection, fix and rollback. Check and test it here, then publish it to SCCM Run Scripts and run it on one device first, then a collection.'
+        Buttons = @(@('Describe a problem...', { Invoke-Sccm { Show-RunScriptsDialog @{ Tab = 1 } }; Show-ToolPage 'NavScripts' }, $false), @('Hardening pick-list...', { Invoke-Sccm { Show-RunScriptsDialog @{ Tab = 3 } }; Show-ToolPage 'NavScripts' }, $false), @('Open SCCM Run Scripts...', { Invoke-Sccm { Show-RunScriptsDialog }; Show-ToolPage 'NavScripts' }, $true))
+        Steps = @('Find a script in the library, or add your own (My scripts). Every script has detection, fix and rollback.', 'Check scripts and Test on this PC. The tool warns about risky commands and missing parts.', 'Publish to SCCM (create and approve), run on one device first, then on a collection.', 'Results: exit code and output per device, export to CSV, and AI explains a failure and suggests a corrected script.', 'Describe a problem: the library is searched first, then free sources, free AI and your AI API build the scripts.', 'Hardening pick-list: tick only the CIS settings you want; they become one script with detection, fix and rollback.') }
     NavSchedule = @{ Title = 'Schedule and alerts'; Sub = 'Run the tool unattended (daily, weekly or once): download what is new, optionally publish it to SCCM, write a report and send it by email or Teams.'
         Buttons = @(@('Open reports folder', { Open-Folder (Get-ReportsFolder) }, $false), @('Reports and alerts...', { Show-NotifyDialog; Show-ToolPage 'NavSchedule' }, $false), @('Change schedule...', { Show-ScheduleDialog; Show-ToolPage 'NavSchedule' }, $true))
         Steps = @('The schedule downloads the products ticked on the Third-party apps page (and the Windows updates if you tick that).', 'With "publish to SCCM", new versions are published with the SCCM screen''s saved settings.', 'Every run writes a report (HTML and CSV) to the Reports folder and sends the alerts set up in Reports and alerts.') }
@@ -422,6 +451,12 @@ function Show-ToolPage([string]$Nav) {
                 Set-Pill $o $v.Severity $(switch -Regex ($v.Severity) { 'Critical|High' { 'bad' } 'Medium' { 'warn' } default { 'none' } }) -Sev
                 Set-Pill $o $v.Status $(if ($v.Status -eq 'Approved') { 'good' } elseif ($v.Status -eq 'Rejected') { 'none' } else { 'warn' }); $o }
             $table = @('Reviewed vulnerabilities', @(@('Plugin', 'Id', 80), @('Vulnerability', 'Name', '*'), @('Severity', 'sev', 110), @('Status', 'pill', 110), @('By', 'By', 230)), @($rows))
+        }
+        'NavScripts' {
+            $user = @(Get-ChildItem -LiteralPath (Join-Path $Root 'script-library') -Filter *.json -ErrorAction SilentlyContinue).Count
+            $all = '-'; if ($script:SccmModule) { try { $all = & $script:SccmModule { @(Get-ScriptLibrary).Count } } catch { } }
+            $runs = @(try { (Get-Content -LiteralPath (Join-Path $Root 'script-runs.json') -Raw -ErrorAction Stop | ConvertFrom-Json) } catch { })
+            $cards = @(@('Scripts in the library', $all, 'built-in and yours'), @('Your scripts', $user, 'saved with versions'), @('Runs in SCCM', $runs.Count, 'see Results'))
         }
         'NavSchedule' {
             $sch = $null; try { $sch = Get-ToolSchedule $Root } catch { }
@@ -884,7 +919,7 @@ Update-Dashboard
 
 # ---------------------------------------------------------------- requests from the SCCM console
 $script:ConsolePages = @{ Dashboard = 'NavDashboard'; WinUpd = 'NavWinUpd'; Apps = 'NavApps'; Publish = 'NavPublish'; Scan = 'NavScan'; Status = 'NavStatus'
-    Pilot = 'NavPilot'; Members = 'NavMembers'; Vuln = 'NavVuln'; Schedule = 'NavSchedule'; Settings = 'NavSettings' }
+    Pilot = 'NavPilot'; Members = 'NavMembers'; Vuln = 'NavVuln'; Scripts = 'NavScripts'; Schedule = 'NavSchedule'; Settings = 'NavSettings' }
 function Invoke-ConsoleRequest($Req) {
     if (-not $Req) { return }
     $nav = $script:ConsolePages[[string]$Req.Page]
@@ -909,7 +944,7 @@ function Invoke-ConsoleRequest($Req) {
         Show-Page 'NavPublish'
         $what = @{ Scan = 'Version scan'; Members = 'Collection members' }[$kind]
         Show-Toast 'Connecting to SCCM' "$what opens when the SCCM lists are loaded." 'info'
-        & $script:SccmModule { param($r) $script:PendingConsole = $r; $btnTest.PerformClick() } $Req
+        & $script:SccmModule { param($r) $script:PendingConsole = $r; Invoke-ButtonClick $btnTest } $Req
     }
 }
 $script:ConsoleTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromSeconds(1) }
@@ -940,6 +975,14 @@ function Save-ModernShot([string]$Name) {
             $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($sub, [int]$pt.X, [int]$pt.Y, $pw, $ph); $g.Dispose(); $sub.Dispose()
         }
     }
+    if ($El.PageHealth.Visibility -eq 'Visible' -and $El.HealthHost.Child) {
+        $pt = $El.HealthHost.TransformToAncestor($c).Transform((New-Object Windows.Point(0, 0)))
+        $pw = [int]$El.HealthHost.ActualWidth; $ph = [int]$El.HealthHost.ActualHeight
+        if ($pw -gt 0 -and $ph -gt 0) {
+            $sub = New-Object Drawing.Bitmap($pw, $ph); $El.HealthHost.Child.DrawToBitmap($sub, (New-Object Drawing.Rectangle(0, 0, $pw, $ph)))
+            $g = [Drawing.Graphics]::FromImage($bmp); $g.DrawImage($sub, [int]$pt.X, [int]$pt.Y, $pw, $ph); $g.Dispose(); $sub.Dispose()
+        }
+    }
     $p = Join-Path $Probe $Name; $bmp.Save($p, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $ms.Dispose()
     $p
 }
@@ -963,5 +1006,5 @@ $win.Add_ContentRendered({ $script:ConsoleTimer.Start(); if ($script:ConsoleReq)
 [void]$win.ShowDialog()
 if ($script:OpenClassic) {
     try { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } catch { }
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $Root 'PatchingTool-GUI.ps1')`""
+    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $Root 'PatchingTool-GUI.ps1')`" -Classic"
 }

@@ -5,6 +5,7 @@
     from official vendor sources, with progress bars and a log. The work runs in the background,
     so the window stays responsive. Settings are remembered in settings.json.
 #>
+param([switch]$Classic)   # the modern window is the main window; -Classic opens this one
 # If anything stops the window from opening, say why (message box + startup-error.log) instead of closing silently.
 trap {
     # After the window is open, an error must never open message box after message box: log it once and carry on.
@@ -21,6 +22,14 @@ trap {
     exit 1
 }
 . (Join-Path $PSScriptRoot 'StartupCheck.ps1')
+
+# The modern window (ModernUI.ps1) is the main window. This classic window opens with -Classic
+# (Settings > Open classic window), or by itself when the modern window cannot start (no WPF).
+if (-not $Classic) {
+    $global:LASTEXITCODE = 0
+    & (Join-Path $PSScriptRoot 'ModernUI.ps1')
+    if ($LASTEXITCODE -eq 0) { exit 0 }
+}
 
 $Root = $PSScriptRoot
 $CorePath = Join-Path $Root 'PatchingCore.ps1'
@@ -624,7 +633,8 @@ foreach ($n in $script:PathNotes) { Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [WARN]
 $mainTabs = New-Object Windows.Forms.TabControl -Property @{ Location = '0,0'; Padding = New-Object Drawing.Point(22, 6) }
 $pageDl = New-Object Windows.Forms.TabPage -Property @{ Text = '1. Download (patching tool)'; UseVisualStyleBackColor = $true }
 $pageSccm = New-Object Windows.Forms.TabPage -Property @{ Text = '2. Publish to SCCM'; UseVisualStyleBackColor = $true }
-$mainTabs.TabPages.AddRange(@($pageDl, $pageSccm))
+$pageHealth = New-Object Windows.Forms.TabPage -Property @{ Text = '3. SCCM agent health'; UseVisualStyleBackColor = $true }
+$mainTabs.TabPages.AddRange(@($pageDl, $pageSccm, $pageHealth))
 $dlSize = $form.ClientSize
 $existing = @($form.Controls)
 $form.SuspendLayout()
@@ -655,13 +665,25 @@ try {
 if ($script:SccmModule) { & $script:SccmModule { param($h) $script:SyncHook = $h } { Save-Settings } }
 # The SCCM tab's "Windows updates to SCCM..." button reads the list from the Windows page here.
 if ($script:SccmModule) { & $script:SccmModule { param($h) $script:GetWinItemsHook = $h } { , @(@($script:WinItems), (Get-WinSelection).Month) } }
+# Tab 3 (ClientHealth-GUI.ps1: agent health + port check) is built the first time it is opened.
+$script:HealthModule = $null
+$mainTabs.Add_SelectedIndexChanged({
+    if ($mainTabs.SelectedTab -ne $pageHealth -or $script:HealthModule) { return }
+    try {
+        $script:HealthModule = New-Module -Name CptHealthTab -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $pageHealth -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
+    } catch {
+        $script:HealthModule = $false
+        $pageHealth.Controls.Add((New-Object Windows.Forms.Label -Property @{ Location = '20,20'; Size = '1000,200'; ForeColor = 'Red'
+            Text = "The SCCM client health section could not be loaded here:`n$($_.Exception.Message)`n`nYou can still open it on its own with CustomizedPatchingTool-ClientHealth.cmd." }))
+    }
+})
 # Keep the two tabs in step: same installers folder, and apps added on tab 1 show up on tab 2.
 $mainTabs.Add_SelectedIndexChanged({
     if (-not $script:SccmModule) { return }
     if ($mainTabs.SelectedTab -eq $pageSccm) {
         Save-Settings
         & $script:SccmModule { Sync-FromDownloads }   # same as the tab's "Sync with download tab" button
-    } else {
+    } elseif ($mainTabs.SelectedTab -eq $pageDl) {
         $p = @(& $script:SccmModule { try { Save-Cfg } catch { }; $txtDl.Text; $txtLogDir.Text })
         if ($p[0] -and $p[0] -ne $txtTarget.Text) { $txtTarget.Text = $p[0] }
         if ($p.Count -gt 1 -and $p[1] -ne $txtLogDir.Text) { $txtLogDir.Text = $p[1] }

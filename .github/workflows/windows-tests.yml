@@ -16,6 +16,11 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Tenable.ps1
 
+      - name: SCCM Run Scripts, script library and hardening pick-list (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Scripts.ps1
+
       - name: Version scan feature (offline, Windows PowerShell 5.1)
         if: always()
         shell: cmd
@@ -31,9 +36,20 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ConsoleExtension.ps1
 
+      - name: SCCM client health and port checker (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ClientHealth.ps1
+
+      - name: Publish to SCCM screen layout (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PublishLayout.ps1
+
       - name: Upload results and screenshots
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: test-results
           path: tests/results
+
