@@ -253,6 +253,16 @@ function Get-SccmLists($Session) {
     }
 }
 
+# The software update products of the site (the products list of the software update point):
+# Name, Vendor and whether the site syncs it. For the Windows updates page's product picker.
+function Get-SccmUpdateProducts($Session) {
+    Invoke-Sccm $Session {
+        @(Get-CMSoftwareUpdateCategory -TypeName 'Product' -Fast -ErrorAction Stop | ForEach-Object {
+            [pscustomobject]@{ Name = [string]$_.LocalizedCategoryInstanceName; Subscribed = [bool]$_.IsSubscribed }
+        } | Sort-Object Name -Unique)
+    }
+}
+
 # Creates everything in SCCM for one new version. Runs on the SCCM server; returns log lines.
 $script:SccmPublishRemote = {
     param($S)
@@ -575,6 +585,8 @@ function Start-SccmRun {
         if ($Action -eq 'Test') {
             Set-Status 'Loading collections, applications and distribution point groups'
             $Sync.Lists = Get-SccmLists $session
+            try { $Sync.UpdateProducts = @(Get-SccmUpdateProducts $session); Write-Log "Loaded $($Sync.UpdateProducts.Count) software update products" 'OK' }
+            catch { Write-Log "Software update products not read: $($_.Exception.Message)" 'WARN' }
             Write-Log ("Loaded {0} collections, {1} applications, {2} distribution point groups" -f `
                 $Sync.Lists.Collections.Count, $Sync.Lists.Apps.Count, $Sync.Lists.DPGroups.Count) 'OK'
             $Sync.Step = 1

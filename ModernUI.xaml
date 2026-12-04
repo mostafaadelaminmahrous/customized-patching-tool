@@ -211,10 +211,13 @@
             <RadioButton x:Name="NavApps" Style="{StaticResource Nav}" Tag="&#xE71D;" Content="Third-party apps"/>
             <TextBlock Text="SCCM" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavPublish" Style="{StaticResource Nav}" Tag="&#xE898;" Content="Publish to SCCM"/>
+            <TextBlock Text="SCCM TOOLS" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavScan" Style="{StaticResource Nav}" Tag="&#xE721;" Content="Version scan"/>
             <RadioButton x:Name="NavStatus" Style="{StaticResource Nav}" Tag="&#xE9D9;" Content="Deployment status"/>
             <RadioButton x:Name="NavPilot" Style="{StaticResource Nav}" Tag="&#xE7C1;" Content="Pilot rollouts"/>
             <RadioButton x:Name="NavMembers" Style="{StaticResource Nav}" Tag="&#xE716;" Content="Collection members"/>
+            <RadioButton x:Name="NavWinToSccm" Style="{StaticResource Nav}" Tag="&#xE7F8;" Content="Windows updates to SCCM"/>
+            <RadioButton x:Name="NavSccmLog" Style="{StaticResource Nav}" Tag="&#xE81C;" Content="Sync and SCCM log"/>
             <TextBlock Text="VULNERABILITIES" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavVuln" Style="{StaticResource Nav}" Tag="&#xE83D;" Content="Tenable remediation"/>
             <RadioButton x:Name="NavScripts" Style="{StaticResource Nav}" Tag="&#xE943;" Content="SCCM Run Scripts"/>
@@ -313,13 +316,21 @@
         </StackPanel>
         <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,12" Padding="12">
           <DockPanel>
-            <Button x:Name="WinCheck" DockPanel.Dock="Right" Content="Check for updates" Style="{StaticResource Primary}" VerticalAlignment="Top"/>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+              <Button x:Name="WinSave" Content="Save settings" ToolTip="Keep these choices (months, versions, types, products, columns, filter) for the next start"/>
+              <Button x:Name="WinCheck" Content="Check for updates" Style="{StaticResource Primary}"/>
+            </StackPanel>
             <WrapPanel>
-              <ComboBox x:Name="WinMonth" Width="250" Margin="0,0,8,0" VerticalContentAlignment="Center"/>
-              <TextBox x:Name="WinFind" Width="190" Margin="0,0,8,0" ToolTip="Search KB or title"/>
-              <ToggleButton x:Name="WinOsBtn" Content="Windows versions" Padding="12,5" Margin="0,0,8,0"/>
-              <ToggleButton x:Name="WinTypesBtn" Content="Update types" Padding="12,5" Margin="0,0,8,0"/>
-              <ToggleButton x:Name="WinProdBtn" Content="Server products" Padding="12,5" Margin="0,0,8,0"/>
+              <ToggleButton x:Name="WinMonthBtn" Content="Patch Tuesday" Padding="12,5" Margin="0,0,8,6"/>
+              <ToggleButton x:Name="WinOsBtn" Content="Windows versions" Padding="12,5" Margin="0,0,8,6"/>
+              <ToggleButton x:Name="WinTypesBtn" Content="Update types" Padding="12,5" Margin="0,0,8,6"/>
+              <ToggleButton x:Name="WinProdBtn" Content="Products" Padding="12,5" Margin="0,0,8,6"/>
+              <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}" Margin="0,0,8,6" Width="210">
+                <DockPanel>
+                  <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                  <TextBox x:Name="WinFind" BorderThickness="0" Background="Transparent" ToolTip="Search the list: KB, title, product or CVE"/>
+                </DockPanel>
+              </Border>
             </WrapPanel>
           </DockPanel>
         </Border>
@@ -329,28 +340,67 @@
         <Popup x:Name="WinTypesPop" PlacementTarget="{Binding ElementName=WinTypesBtn}" StaysOpen="False" AllowsTransparency="True">
           <Border Style="{StaticResource Card}" Padding="12"><StackPanel x:Name="WinTypesList"/></Border>
         </Popup>
-        <Popup x:Name="WinProdPop" PlacementTarget="{Binding ElementName=WinProdBtn}" StaysOpen="False" AllowsTransparency="True">
-          <Border Style="{StaticResource Card}" Padding="12"><WrapPanel x:Name="WinProdList" MaxWidth="720"/></Border>
+        <Popup x:Name="WinMonthPop" PlacementTarget="{Binding ElementName=WinMonthBtn}" StaysOpen="False" AllowsTransparency="True">
+          <Border Style="{StaticResource Card}" Padding="12"><StackPanel>
+            <TextBlock Text="Tick one or more months" Style="{StaticResource Sub}" FontSize="12" Margin="0,0,0,6"/>
+            <StackPanel x:Name="WinMonthList"/>
+          </StackPanel></Border>
         </Popup>
-        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,12">
+        <Popup x:Name="WinProdPop" PlacementTarget="{Binding ElementName=WinProdBtn}" StaysOpen="False" AllowsTransparency="True">
+          <Border Style="{StaticResource Card}" Padding="12" Width="760">
+            <DockPanel>
+              <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Margin="0,0,0,10">
+                <DockPanel>
+                  <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                  <TextBox x:Name="WinProdFind" BorderThickness="0" Background="Transparent" ToolTip="Find a product by name"/>
+                </DockPanel>
+              </Border>
+              <ScrollViewer MaxHeight="460" VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                  <WrapPanel x:Name="WinProdList"/>
+                  <DockPanel Margin="0,10,0,6">
+                    <Button x:Name="WinProdLoad" DockPanel.Dock="Right" Content="Load from SCCM" Margin="8,0,0,0" ToolTip="Reads the products list of your software update point (Publish to SCCM connection)"/>
+                    <StackPanel>
+                      <TextBlock Text="Products of your SCCM software update point" Style="{StaticResource H2}" FontSize="14"/>
+                      <TextBlock x:Name="WinCatInfo" Style="{StaticResource Sub}" FontSize="12"/>
+                    </StackPanel>
+                  </DockPanel>
+                  <CheckBox x:Name="WinCatSyncedOnly" Content="Only products the site synchronizes" IsChecked="True" Margin="0,0,0,6"/>
+                  <WrapPanel x:Name="WinCatList"/>
+                </StackPanel>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
+        </Popup>
+        <Popup x:Name="WinColsPop" PlacementTarget="{Binding ElementName=WinColsBtn}" StaysOpen="False" AllowsTransparency="True">
+          <Border Style="{StaticResource Card}" Padding="12"><StackPanel>
+            <TextBlock Text="Columns to show (drag a column edge to change its width)" Style="{StaticResource Sub}" FontSize="12" Margin="0,0,0,6"/>
+            <StackPanel x:Name="WinColsList"/>
+          </StackPanel></Border>
+        </Popup>
+        <DockPanel Grid.Row="2" Margin="0,0,0,12">
+          <ToggleButton x:Name="WinColsBtn" DockPanel.Dock="Right" Content="Columns" Padding="12,4"/>
+          <StackPanel Orientation="Horizontal">
           <RadioButton x:Name="SevAll" Style="{StaticResource Chip}" GroupName="sev" Content="All" IsChecked="True"/>
           <RadioButton x:Name="SevCritical" Style="{StaticResource Chip}" GroupName="sev" Content="Critical"/>
           <RadioButton x:Name="SevImportant" Style="{StaticResource Chip}" GroupName="sev" Content="Important"/>
           <RadioButton x:Name="SevOther" Style="{StaticResource Chip}" GroupName="sev" Content="Moderate / other"/>
           <RadioButton x:Name="SevExploited" Style="{StaticResource Chip}" GroupName="sev" Content="Exploited now"/>
-        </StackPanel>
+          </StackPanel>
+        </DockPanel>
         <Border Grid.Row="3" Style="{StaticResource Card}" Padding="0">
           <Grid>
             <DataGrid x:Name="WinGrid">
               <DataGrid.Columns>
                 <DataGridTemplateColumn Width="44" MinWidth="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="WinPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
-                <DataGridTextColumn Header="KB" Binding="{Binding Key}" Width="100" MinWidth="100" FontWeight="SemiBold"/>
+                <DataGridTextColumn Header="KB" Binding="{Binding Key}" Width="100" MinWidth="70" FontWeight="SemiBold"/>
                 <DataGridTextColumn Header="Title" Binding="{Binding Title}" Width="*" MinWidth="150"/>
-                <DataGridTemplateColumn Header="Severity" Width="120" MinWidth="120" CellTemplate="{StaticResource SevPill}"/>
-                <DataGridTextColumn Header="CVEs" Binding="{Binding Cves}" Width="110" MinWidth="110"/>
-                <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="170" MinWidth="170"/>
-                <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="80" MinWidth="80"/>
-                <DataGridTemplateColumn Header="Status" Width="150" MinWidth="150" CellTemplate="{StaticResource StatusPill}"/>
+                <DataGridTemplateColumn Header="Severity" Width="120" MinWidth="100" CellTemplate="{StaticResource SevPill}" SortMemberPath="Sev"/>
+                <DataGridTextColumn Header="CVEs" Binding="{Binding Cves}" Width="190" MinWidth="110"/>
+                <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="190" MinWidth="110"/>
+                <DataGridTextColumn Header="Month" Binding="{Binding MonthText}" Width="90" MinWidth="70" Visibility="Collapsed"/>
+                <DataGridTextColumn Header="Size" Binding="{Binding SizeText}" Width="80" MinWidth="60"/>
+                <DataGridTemplateColumn Header="Status" Width="150" MinWidth="110" CellTemplate="{StaticResource StatusPill}" SortMemberPath="Pill"/>
               </DataGrid.Columns>
             </DataGrid>
             <TextBlock x:Name="WinEmpty" Text="Pick the Windows versions, update types and month, then click Check for updates." Style="{StaticResource Sub}" HorizontalAlignment="Center" Margin="0,80,0,0"/>
@@ -378,6 +428,7 @@
         <DockPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
             <Button x:Name="AppsSites" Content="Sites to allow"/>
+            <Button x:Name="AppsSave" Content="Save settings" ToolTip="Keep the ticked applications, the options below and the open tab for the next start"/>
             <Button x:Name="AppsCheck" Content="Check for updates"/>
           </StackPanel>
           <StackPanel>
@@ -389,6 +440,7 @@
           <RadioButton x:Name="TabStd" Style="{StaticResource Tab}" GroupName="appstab" IsChecked="True" Content="Standard apps"/>
           <RadioButton x:Name="TabList" Style="{StaticResource Tab}" GroupName="appstab" Content="From your Windows app list"/>
           <RadioButton x:Name="TabAdded" Style="{StaticResource Tab}" GroupName="appstab" Content="Added by you"/>
+          <Button x:Name="AppsAddNew" Content="+ Add application" Style="{StaticResource Link}" VerticalAlignment="Center" Margin="10,0,0,6" ToolTip="Pick an application installed on your Windows PCs and add it to your list"/>
         </StackPanel>
         <Border Grid.Row="2" Style="{StaticResource Card}" Padding="0">
           <Grid>
@@ -425,7 +477,11 @@
                 </DataGrid.Columns>
               </DataGrid>
             </DockPanel>
-            <TextBlock x:Name="AddedEmpty" Visibility="Collapsed" Text="Nothing added yet. Open 'From your Windows app list', select applications and click Add selected." Style="{StaticResource Sub}" HorizontalAlignment="Center" Margin="0,80,0,0"/>
+            <StackPanel x:Name="AddedEmpty" Visibility="Collapsed" HorizontalAlignment="Center" Margin="0,70,0,0" MaxWidth="560">
+              <TextBlock Text="Your own applications" Style="{StaticResource H2}" HorizontalAlignment="Center"/>
+              <TextBlock Text="Add any application that is not in the standard list: search it in the Windows app list (more than 9,000 applications with their official download), tick it and click Add selected. It then appears here and is downloaded like the standard apps." Style="{StaticResource Sub}" TextAlignment="Center" Margin="0,6,0,14"/>
+              <Button x:Name="AddedAddBtn" Content="+ Add application" Style="{StaticResource Primary}" HorizontalAlignment="Center"/>
+            </StackPanel>
           </Grid>
         </Border>
         <Border Grid.Row="3" Style="{StaticResource Card}" Margin="0,12,0,0" Padding="14,10">

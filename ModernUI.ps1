@@ -109,7 +109,10 @@ foreach ($p in @(@('TargetFolder', (Join-Path $Root 'Downloads')), @('OfficeConf
     $settings.($p[0]) = $r.Path
 }
 $Pref = [pscustomobject]@{ Theme = 'Light' }
-if (Test-Path -LiteralPath $PrefFile) { try { $s = Get-Content -LiteralPath $PrefFile -Raw | ConvertFrom-Json; if ($s.Theme) { $Pref.Theme = [string]$s.Theme } } catch { } }
+# Also keeps this window's own choices (months, columns, filters, open tabs) for the next start.
+if (Test-Path -LiteralPath $PrefFile) { try { $s = Get-Content -LiteralPath $PrefFile -Raw | ConvertFrom-Json; foreach ($p in $s.PSObject.Properties) { $Pref | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value -Force } } catch { } }
+function Get-PrefValue([string]$Name, $Default) { if ($Pref.PSObject.Properties[$Name] -and $null -ne $Pref.$Name) { $Pref.$Name } else { $Default } }
+function Set-PrefValue([string]$Name, $Value) { $Pref | Add-Member -NotePropertyName $Name -NotePropertyValue $Value -Force }
 
 # ---------------------------------------------------------------- window
 $xamlText = [IO.File]::ReadAllText((Join-Path $Root 'ModernUI.xaml'))
@@ -287,7 +290,7 @@ $El.SetClassic.Add_Click({
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
     NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'
-    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
+    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavWinToSccm = 'PageTool'; NavSccmLog = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
 function Show-Page([string]$Nav) {
@@ -321,6 +324,8 @@ function Initialize-Sccm {
         # Dialogs from the SCCM screen open over this window.
         & $script:SccmModule { param($o) $script:ModernOwner = $o; Set-Item function:script:Get-OwnerForm { $script:ModernOwner } } (Get-OwnerForm)
         & $script:SccmModule { param($h) $script:SyncHook = $h } { Save-Settings }
+        # Its tools are in the menu on the left here (SCCM TOOLS), so the screen's own Tools button is hidden.
+        & $script:SccmModule { if ($btnTools) { $btnTools.Visible = $false } }
         & $script:SccmModule { param($h) $script:GetWinItemsHook = $h } { , @(@($script:WinItems), (Get-WinSelection).Month) }
         return $true
     } catch {
@@ -416,6 +421,12 @@ $script:ToolPages = [ordered]@{
     NavMembers = @{ Title = 'Collection members'; Sub = 'Paste a list of server or PC names to add them to a collection, or remove them. Names that SCCM does not know are listed.'
         Buttons = @(, @('Open collection members...', { Invoke-Sccm { Show-CollectionMembersDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page.', 'Pick the collection, paste the names (one per line, or from a text file).', 'Click Add or Remove. The result shows each name: added, already a member, or not found in SCCM.') }
+    NavWinToSccm = @{ Title = 'Windows updates to SCCM'; Sub = 'Put the Windows updates you downloaded into SCCM: a software update group for the month, a deployment package with the files, and a deployment to your collections.'
+        Buttons = @(@('Windows updates page', { Show-Page 'NavWinUpd' }, $false), @('Open Windows updates to SCCM...', { Invoke-Sccm { param($i, $m) Show-WinUpdPublishDialog $i $m } (@(, @($script:WinItems)) + @((Get-WinSelection).Month)) }, $true))
+        Steps = @('On the Windows updates page, check and download the updates of the month(s) you want.', 'Connect on the Publish to SCCM page (once per session).', 'Open Windows updates to SCCM: pick the updates, the package source folder and the collection, with the dates and restart options.', 'The tool creates the software update group and the deployment package, distributes it and deploys it.') }
+    NavSccmLog = @{ Title = 'Sync and SCCM log'; Sub = 'Bring the downloaded versions into the Publish to SCCM list, and read the log of the SCCM work.'
+        Buttons = @(@('Open log', { Invoke-Sccm { Invoke-ButtonClick $btnLog } }, $false), @('Sync with the download tab', { Invoke-Sccm { Invoke-ButtonClick $btnSync }; Show-Toast 'Synced' 'The Publish to SCCM list now shows what is in the downloads folder.' 'good' }, $true))
+        Steps = @('Sync with the download tab: the Publish to SCCM list is filled from the downloads folder (done automatically each time you open Publish to SCCM).', 'Open log: the log file of the last SCCM run (connection, packages, deployments).') }
     NavVuln = @{ Title = 'Tenable remediation'; Sub = 'Import a Tenable report, review a fix for each vulnerability (built-in templates, your fix library, Microsoft lookup, an AI chat or AI with an API key), approve it, then remediate through SCCM with a pilot first. Host names and IP addresses never leave this PC.'
         Buttons = @(@('AI settings...', { Invoke-Sccm { Show-AiSettingsDialog }; Show-ToolPage 'NavVuln' }, $false), @('Open Tenable remediation...', { Invoke-Sccm { Show-VulnerabilitiesDialog }; Show-ToolPage 'NavVuln' }, $true))
         Steps = @('Tab 1: import the Tenable CSV. Only the vulnerability texts are used; the IP addresses stay on this PC.', 'For each vulnerability, read the detection and fix scripts, test the detection on this PC, then Approve fix (or Reject).', 'No fix yet? Find fix looks in free sources first (Microsoft, NVD, CISA, Tenable, web search), then free AI, then your AI API. Exploited vulnerabilities (CISA KEV) are listed first.', 'Tab 2: import the Excel list of affected servers, make a collection per vulnerability and run the fix on a pilot first, then on all.', 'Before and after: the detection runs again and shows what is fixed.') }
@@ -482,10 +493,17 @@ function Show-ToolPage([string]$Nav) {
 
 # ---------------------------------------------------------------- Windows updates page
 $latestMonth = Get-LatestPatchMonth
-$script:MonthValues = @($latestMonth) + @(1..3 | ForEach-Object { $latestMonth.AddMonths(-$_) })
-[void]$El.WinMonth.Items.Add("Latest (Patch Tuesday $((Get-PatchTuesday $latestMonth).ToString('yyyy-MM-dd')))")
-foreach ($m in $script:MonthValues | Select-Object -Skip 1) { [void]$El.WinMonth.Items.Add($m.ToString('MMMM yyyy')) }
-$El.WinMonth.SelectedIndex = 0
+$script:MonthValues = @($latestMonth) + @(1..5 | ForEach-Object { $latestMonth.AddMonths(-$_) })
+# Patch Tuesday: one or more months (0 = the latest), kept as "months back" so "latest" stays the latest.
+$script:WinMonthChecks = @()
+$savedMonths = @(Get-PrefValue 'WinMonths' @(0) | ForEach-Object { [int]$_ })
+for ($i = 0; $i -lt $script:MonthValues.Count; $i++) {
+    $m = $script:MonthValues[$i]
+    $txt = if ($i -eq 0) { "Latest: $($m.ToString('MMMM yyyy')) (Patch Tuesday $((Get-PatchTuesday $m).ToString('yyyy-MM-dd')))" } else { "$($m.ToString('MMMM yyyy')) (Patch Tuesday $((Get-PatchTuesday $m).ToString('yyyy-MM-dd')))" }
+    $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $txt; Margin = '0,3'; IsChecked = ($savedMonths -contains $i); Tag = $i }
+    [void]$El.WinMonthList.Children.Add($cb); $script:WinMonthChecks += $cb
+}
+if (-not @($script:WinMonthChecks | Where-Object IsChecked).Count) { $script:WinMonthChecks[0].IsChecked = $true }
 $script:WinOsChecks = [ordered]@{}; $script:WinTypeChecks = [ordered]@{}; $script:WinProdChecks = [ordered]@{}
 foreach ($k in $script:WinUpdOS.Keys) { $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $script:WinUpdOS[$k].Label; Margin = '0,3'; IsChecked = (@($settings.WinOS) -contains $k) }; [void]$El.WinOsList.Children.Add($cb); $script:WinOsChecks[$k] = $cb }
 foreach ($k in $script:WinUpdTypes.Keys) { $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $script:WinUpdTypes[$k]; Margin = '0,3'; IsChecked = (@($settings.WinTypes) -contains $k) }; [void]$El.WinTypesList.Children.Add($cb); $script:WinTypeChecks[$k] = $cb }
@@ -495,12 +513,51 @@ foreach ($g in $script:WinUpdProducts.Keys) {
     foreach ($k in $script:WinUpdProducts[$g].Keys) { $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $script:WinUpdProducts[$g][$k]; Margin = '0,2'; IsChecked = (@($settings.WinProducts) -contains $k) }; [void]$sp.Children.Add($cb); $script:WinProdChecks[$k] = $cb }
     [void]$El.WinProdList.Children.Add($sp)
 }
+# Every product of the SCCM software update point (read when the Publish to SCCM screen connects,
+# kept in sccm-products.json): a ticked one is looked up by name in the Microsoft Update Catalog.
+$script:WinCatChecks = [ordered]@{}
+$script:WinCatSaved = @(Get-PrefValue 'WinCatalog' @())
+function Show-WinCatalog {
+    $El.WinCatList.Children.Clear(); $script:WinCatChecks = [ordered]@{}
+    $f = Join-Path $Root 'sccm-products.json'; $all = @()
+    if (Test-Path -LiteralPath $f) { try { $all = @(Get-Content -LiteralPath $f -Raw | ConvertFrom-Json) } catch { } }
+    $q = $El.WinProdFind.Text.Trim()
+    $shown = @($all | Where-Object { $_.Name -and ((-not $El.WinCatSyncedOnly.IsChecked) -or $_.Subscribed -or $script:WinCatSaved -contains $_.Name) -and (-not $q -or $_.Name -like "*$q*") })
+    foreach ($p in $shown | Select-Object -First 400) {
+        $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $p.Name; Width = 235; Margin = '0,2,0,2'; IsChecked = ($script:WinCatSaved -contains $p.Name); ToolTip = $p.Name }
+        $cb.Add_Click({ param($s) $n = [string]$s.Content; if ($s.IsChecked) { $script:WinCatSaved = @($script:WinCatSaved + $n | Select-Object -Unique) } else { $script:WinCatSaved = @($script:WinCatSaved | Where-Object { $_ -ne $n }) }; Update-FilterButtons })
+        [void]$El.WinCatList.Children.Add($cb); $script:WinCatChecks[$p.Name] = $cb
+    }
+    $El.WinCatInfo.Text = if (-not $all.Count) { 'Not loaded yet: connect on the Publish to SCCM page (or click Load from SCCM).' }
+        else { "$($all.Count) products in SCCM, $(@($all | Where-Object Subscribed).Count) synchronized$(if ($q) { ", $($shown.Count) match '$q'" })$(if ($shown.Count -gt 400) { ' (first 400 shown, type to narrow)' })" }
+}
+# Search: built-in products and SCCM products whose name contains the text.
+function Update-ProductFind {
+    $q = $El.WinProdFind.Text.Trim()
+    foreach ($sp in $El.WinProdList.Children) {
+        $any = $false
+        foreach ($c in @($sp.Children | Select-Object -Skip 1)) { $hit = (-not $q) -or ([string]$c.Content -like "*$q*") -or ([string]$sp.Children[0].Text -like "*$q*"); $c.Visibility = if ($hit) { 'Visible' } else { 'Collapsed' }; if ($hit) { $any = $true } }
+        $sp.Visibility = if ($any) { 'Visible' } else { 'Collapsed' }
+    }
+    Show-WinCatalog
+}
+$El.WinProdFind.Add_TextChanged({ Update-ProductFind })
+$El.WinCatSyncedOnly.Add_Click({ Show-WinCatalog })
+$El.WinProdLoad.Add_Click({
+    $El.WinProdPop.IsOpen = $false
+    Show-Toast 'Loading from SCCM' 'Connecting on the Publish to SCCM page; the products list is read with the collections. Open Products again when it is connected.' 'info'
+    Show-Page 'NavPublish'
+    Invoke-Sccm { if (Test-Inputs $false) { Start-Background 'Test' @() } }
+})
+Show-WinCatalog
 function Update-FilterButtons {
+    $mc = @($script:WinMonthChecks | Where-Object IsChecked)
+    $El.WinMonthBtn.Content = if ($mc.Count -eq 1 -and $mc[0].Tag -eq 0) { "Patch Tuesday: latest ($((Get-PatchTuesday $script:MonthValues[0]).ToString('yyyy-MM-dd')))" } elseif ($mc.Count -eq 1) { "Patch Tuesday: $($script:MonthValues[$mc[0].Tag].ToString('MMMM yyyy'))" } else { "Patch Tuesday ($($mc.Count) months)" }
     $El.WinOsBtn.Content = "Windows versions ($(@($script:WinOsChecks.Values | Where-Object IsChecked).Count))"
     $El.WinTypesBtn.Content = "Update types ($(@($script:WinTypeChecks.Values | Where-Object IsChecked).Count))"
-    $El.WinProdBtn.Content = "Server products ($(@($script:WinProdChecks.Values | Where-Object IsChecked).Count))"
+    $El.WinProdBtn.Content = "Products ($(@($script:WinProdChecks.Values | Where-Object IsChecked).Count + @($script:WinCatSaved).Count))"
 }
-foreach ($pair in @(@('WinOsBtn', 'WinOsPop'), @('WinTypesBtn', 'WinTypesPop'), @('WinProdBtn', 'WinProdPop'))) {
+foreach ($pair in @(@('WinMonthBtn', 'WinMonthPop'), @('WinOsBtn', 'WinOsPop'), @('WinTypesBtn', 'WinTypesPop'), @('WinProdBtn', 'WinProdPop'), @('WinColsBtn', 'WinColsPop'))) {
     $btn = $El[$pair[0]]; $pop = $El[$pair[1]]; $btn.Tag = $pop; $pop.Tag = $btn
     $btn.Add_Click({ param($s) $s.Tag.IsOpen = [bool]$s.IsChecked })
     $pop.Add_Closed({ param($s) $s.Tag.IsChecked = $false; Update-FilterButtons })
@@ -508,17 +565,43 @@ foreach ($pair in @(@('WinOsBtn', 'WinOsPop'), @('WinTypesBtn', 'WinTypesPop'), 
 Update-FilterButtons
 $script:WinItems = @(); $script:WinRows = @()
 function Get-WinSelection {
+    $months = @($script:WinMonthChecks | Where-Object IsChecked | ForEach-Object { $script:MonthValues[[int]$_.Tag] })
+    if (-not $months) { $months = @($script:MonthValues[0]) }
     [pscustomobject]@{
         OS = @($script:WinOsChecks.Keys | Where-Object { $script:WinOsChecks[$_].IsChecked })
         Types = @($script:WinTypeChecks.Keys | Where-Object { $script:WinTypeChecks[$_].IsChecked })
-        Products = @($script:WinProdChecks.Keys | Where-Object { $script:WinProdChecks[$_].IsChecked })
-        Month = $script:MonthValues[[Math]::Max(0, $El.WinMonth.SelectedIndex)]
+        Products = @(@($script:WinProdChecks.Keys | Where-Object { $script:WinProdChecks[$_].IsChecked }) + @($script:WinCatSaved | ForEach-Object { "SCCM:$_" }))
+        Month = $months[0]; Months = $months
     }
 }
+# Columns: show / hide (Columns button) and widths (drag the edge); kept by Save settings.
+$script:WinColChecks = @()
+for ($i = 1; $i -lt $El.WinGrid.Columns.Count; $i++) {
+    $col = $El.WinGrid.Columns[$i]
+    $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = [string]$col.Header; Margin = '0,3'; IsChecked = ($col.Visibility -eq 'Visible'); Tag = $col }
+    $cb.Add_Click({ param($s) $s.Tag.Visibility = if ($s.IsChecked) { 'Visible' } else { 'Collapsed' } })
+    [void]$El.WinColsList.Children.Add($cb); $script:WinColChecks += $cb
+}
+foreach ($c in @(Get-PrefValue 'WinColumns' @())) {
+    $col = @($El.WinGrid.Columns | Where-Object { [string]$_.Header -eq [string]$c.Header })[0]
+    if (-not $col) { continue }
+    $col.Visibility = if ($c.Visible) { 'Visible' } else { 'Collapsed' }
+    if ($c.Width -gt 0 -and [string]$c.Header -ne 'Title') { $col.Width = New-Object Windows.Controls.DataGridLength([double]$c.Width) }
+    foreach ($cb in $script:WinColChecks) { if ($cb.Tag -eq $col) { $cb.IsChecked = [bool]$c.Visible } }
+}
+switch ([string](Get-PrefValue 'WinSeverity' 'SevAll')) { { $_ -in 'SevCritical', 'SevImportant', 'SevOther', 'SevExploited' } { $El[$_].IsChecked = $true } }
+function Save-WinPrefs {
+    Set-PrefValue 'WinMonths' @($script:WinMonthChecks | Where-Object IsChecked | ForEach-Object { [int]$_.Tag })
+    Set-PrefValue 'WinCatalog' @($script:WinCatSaved)
+    Set-PrefValue 'WinSeverity' (@('SevAll', 'SevCritical', 'SevImportant', 'SevOther', 'SevExploited') | Where-Object { $El[$_].IsChecked } | Select-Object -First 1)
+    Set-PrefValue 'WinColumns' @(for ($i = 1; $i -lt $El.WinGrid.Columns.Count; $i++) { $col = $El.WinGrid.Columns[$i]; [pscustomobject]@{ Header = [string]$col.Header; Visible = ($col.Visibility -eq 'Visible'); Width = [int]$col.ActualWidth } })
+    Save-Pref
+}
+$El.WinSave.Add_Click({ Save-Settings; Save-WinPrefs; Show-Toast 'Settings saved' 'The months, Windows versions, update types, products, columns and filter open like this next time.' 'good' })
 function ConvertTo-WinRow($i) {
     $st = if ($i.Result) { [string]$i.Result } elseif ($i.Downloaded) { 'Downloaded' } else { 'New' }
     $cv = @(([string]$i.Cves) -split ',\s*' | Where-Object { $_ })
-    $o = [pscustomobject]@{ Pick = (-not $i.Downloaded -and -not $i.Result); Key = $(if ($i.KB) { $i.KB } else { '-' }); Title = $i.Title; Product = $i.Name
+    $o = [pscustomobject]@{ Pick = (-not $i.Downloaded -and -not $i.Result); Key = $(if ($i.KB) { $i.KB } else { '-' }); Title = $i.Title; Product = $i.Name; MonthText = $(if ($i.Month) { ([datetime]$i.Month).ToString('yyyy-MM') } else { '' })
         Cves = $(if ($cv.Count -gt 1) { "$($cv[0]) +$($cv.Count - 1)" } elseif ($cv) { $cv[0] } else { '' }); SizeText = $(if ($i.Size -gt 0) { '{0:N0} MB' -f ($i.Size / 1MB) } else { '' })
         Severity = [string]$i.Severity; Exploited = [bool]$i.Exploited; Item = $i }
     $sev = if ($i.Exploited) { 'Exploited' } elseif ($i.Severity) { [string]$i.Severity } elseif ($i.SeverityText -and $i.SeverityText -ne '-') { ([string]$i.SeverityText -replace '\s*\(.*$', '') } else { '-' }
@@ -584,7 +667,7 @@ function Start-WinUpd([string]$Action) {
         param($CorePath, $Sync, $Target, $LogFolder, $Action, $Sel, $Items, $Force)
         . $CorePath
         $script:Force = $Force
-        Start-WindowsUpdateRun -Sync $Sync -TargetFolder $Target -LogFolder $LogFolder -Action $Action -OS $Sel.OS -Types $Sel.Types -Products $Sel.Products -Month $Sel.Month -Items $Items
+        Start-WindowsUpdateRun -Sync $Sync -TargetFolder $Target -LogFolder $LogFolder -Action $Action -OS $Sel.OS -Types $Sel.Types -Products $Sel.Products -Month $Sel.Month -Months $Sel.Months -Items $Items
     } @($CorePath, $null, $El.SetTarget.Text, $El.SetLog.Text, $Action, $sel, $items, [bool]$El.WinForce.IsChecked)
 }
 
@@ -659,6 +742,14 @@ function Update-AppsSelection {
     $El.AppsDownload.IsEnabled = $n -gt 0 -and -not $busy; $El.AppsCheck.IsEnabled = $n -gt 0 -and -not $busy
 }
 foreach ($t in 'TabStd', 'TabList', 'TabAdded') { $El[$t].Add_Checked({ Update-AppsTabs }) }
+# "Add application": the Windows app list tab, ready to search.
+foreach ($b in 'AppsAddNew', 'AddedAddBtn') { $El[$b].Add_Click({ $El.TabList.IsChecked = $true; [void]$El.ListFind.Focus() }) }
+$El.AppsSave.Add_Click({
+    Save-Settings
+    Set-PrefValue 'AppsTab' (@('TabStd', 'TabList', 'TabAdded') | Where-Object { $El[$_].IsChecked } | Select-Object -First 1); Save-Pref
+    Show-Toast 'Settings saved' 'The ticked applications, your added applications and the options open like this next time.' 'good'
+})
+switch ([string](Get-PrefValue 'AppsTab' 'TabStd')) { { $_ -in 'TabList', 'TabAdded' } { $El[$_].IsChecked = $true } }
 Register-PickColumn $El.AppsGrid { Update-AppsSelection }
 $El.AppsKeepPrev.IsChecked = [bool]$settings.KeepPrevious
 $El.AppsKeepPrev.ToolTip = 'When a new version is downloaded, the one before it stays in the product folder. Office always keeps only the newest build.'

@@ -696,6 +696,8 @@ $script:TickBody = {
         if ($script:action -eq 'Test') {
             if ($s.Lists) {
                 $script:Lists = $s.Lists
+                # The site's software update products, for the Windows updates page (kept for the next start).
+                if ($s.UpdateProducts) { try { @($s.UpdateProducts) | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $Root 'sccm-products.json') -Encoding UTF8 } catch { } }
                 $cmbDP.Items.Clear(); $cmbDP.Items.AddRange(@($s.Lists.DPGroups))
                 $keep = $cmbFolder.Text; $cmbFolder.Items.Clear(); $cmbFolder.Items.AddRange(@($s.Lists.AppFolders | Where-Object { $_ })); $cmbFolder.Text = $keep
                 Set-ComboItems $colSrc @('(auto)') $s.Lists.Apps
