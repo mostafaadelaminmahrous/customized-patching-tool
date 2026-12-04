@@ -49,7 +49,7 @@ try {
     Check 'main screen: every button text fits' (-not $cl.Count) ($cl -join ' | ')
     Check 'old button rows are hidden, still on the screen' (-not $btnPublish.Visible -and -not $btnVerScan.Visible -and $btnVerScan.Parent -eq $form)
     Check 'connection box moved to its window' (-not $grpConn.Visible -and $txtServer.Parent -eq $pnlConn -and $txtDl.Parent -eq $pnlConn)
-    Check 'Tools menu: 6 tools + sync + log' (@($script:ToolItems).Count -eq 8) "$(@($script:ToolItems).Count)"
+    Check 'Tools menu: 7 tools + sync + log' (@($script:ToolItems).Count -eq 9) "$(@($script:ToolItems).Count)"
     Check 'options 1, 2, 3 keep their numbers' ((@($script:OptButtons | ForEach-Object Text) -join '|') -eq '1 · Create packages only|2 · Create + deploy to collection|3 · Deploy existing package')
 
     # Status column from Downloaded vs In SCCM.

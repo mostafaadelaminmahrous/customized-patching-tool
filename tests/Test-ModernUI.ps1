@@ -35,7 +35,7 @@ $sampleWin = @(
     [pscustomobject]@{ KB = ''; Title = 'Microsoft Defender antivirus definitions'; Name = 'Defender'; Severity = ''; Exploited = $false; Cves = ''; SeverityText = 'Definitions'; Size = 120MB; Downloaded = $false; Result = $null }
 )
 $script:ModernProbe = {
-    Check 'window: 13 pages in the sidebar' (@($script:Pages.Keys).Count -eq 13)
+    Check 'window: 14 pages in the sidebar' (@($script:Pages.Keys).Count -eq 14)
     Check 'window: footer credit is fixed' ($El.FooterCredit.Text -eq 'Developed by Mostafa Adel Amin')
     Check 'window: every named element was found' (-not @($El.Keys | Where-Object { -not $El[$_] })) (@($El.Keys | Where-Object { -not $El[$_] }) -join ', ')
     Check 'window: standard applications listed' (@($script:StdRows).Count -eq @($ProductInfo.Keys).Count -and @($script:StdRows).Count -gt 5)
@@ -84,7 +84,7 @@ $script:ModernProbe = {
     Show-Page 'NavPublish'
     Check 'publish: the SCCM screen is hosted in the window' ([bool]$script:SccmModule -and $script:SccmPanel.Controls.Count -gt 0) $script:SccmError
     Save-ModernShot 'modern-publish.png' | Out-Null
-    foreach ($n in 'NavScan', 'NavStatus', 'NavPilot', 'NavMembers', 'NavVuln', 'NavSchedule') {
+    foreach ($n in 'NavScan', 'NavStatus', 'NavPilot', 'NavMembers', 'NavVuln', 'NavScripts', 'NavSchedule') {
         Show-Page $n
         Check "page $($n.Substring(3)): title, buttons, steps and cards" ($El.ToolTitle.Text -and $El.ToolButtons.Children.Count -ge 1 -and $El.ToolSteps.Children.Count -ge 3 -and $El.ToolCards.Children.Count -eq 3)
         Save-ModernShot "modern-$($n.Substring(3).ToLower()).png" | Out-Null

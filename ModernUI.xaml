@@ -213,6 +213,7 @@
             <RadioButton x:Name="NavMembers" Style="{StaticResource Nav}" Tag="&#xE716;" Content="Collection members"/>
             <TextBlock Text="VULNERABILITIES" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavVuln" Style="{StaticResource Nav}" Tag="&#xE83D;" Content="Tenable remediation"/>
+            <RadioButton x:Name="NavScripts" Style="{StaticResource Nav}" Tag="&#xE943;" Content="SCCM Run Scripts"/>
             <TextBlock Text="SCCM AGENT HEALTH" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavHealth" Style="{StaticResource Nav}" Tag="&#xE95E;" Content="Agent health"/>
             <RadioButton x:Name="NavHealthPorts" Style="{StaticResource Nav}" Tag="&#xE968;" Content="Port check" Margin="30,1,8,1"/>

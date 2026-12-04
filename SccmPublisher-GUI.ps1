@@ -945,6 +945,12 @@ foreach ($t in @(@($btnMembers, 'Collection members...'), @($btnStatus, 'Deploym
     $it.ToolTipText = $tipDl.GetToolTip($t[0])
     $it.Add_Click({ Invoke-ButtonClick $this.Tag })
     [void]$mnuTools.Items.Add($it); $script:ToolItems += $it
+    if ($t[0] -eq $btnVuln -and (Get-Command Show-RunScriptsDialog -ErrorAction SilentlyContinue)) {
+        # SCCM Run Scripts has no old button: it opens straight away (enabled together with the Tenable item).
+        $rs = New-Object Windows.Forms.ToolStripMenuItem('SCCM Run Scripts...'); $rs.Tag = $btnVuln
+        $rs.Add_Click({ Show-RunScriptsDialog })
+        [void]$mnuTools.Items.Add($rs); $script:ToolItems += $rs
+    }
 }
 $mnuTools.Add_Opening({ foreach ($it in $script:ToolItems) { $it.Enabled = $it.Tag.Enabled } })
 $btnTools.Add_Click({ $mnuTools.Show($btnTools, (New-Object Drawing.Point(0, $btnTools.Height))) })
