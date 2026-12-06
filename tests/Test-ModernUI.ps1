@@ -253,12 +253,12 @@ foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', '
     Check "screenshot $p" ((Test-Path $f) -and (Get-Item $f).Length -gt 10KB)
 }
 # The new pages as pictures in the log (to look at without downloading the artifact).
-foreach ($p in 'modern-cve.png', 'modern-scripts.png', 'modern-winupd.png', 'modern-apps.png') {
+foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-apps-list.png', 'modern-cve.png', 'modern-publish.png', 'modern-scan.png', 'modern-status.png', 'modern-pilot.png', 'modern-members.png', 'modern-vuln.png', 'modern-scripts.png', 'modern-schedule.png', 'modern-health.png', 'modern-health-ports.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
     $f = Join-Path $out $p; if (-not (Test-Path $f)) { continue }
     try {
         $b = New-Object Drawing.Bitmap($f); $ms = New-Object IO.MemoryStream
         $jp = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
-        $ep = New-Object Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]80)
+        $ep = New-Object Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]90)
         $b.Save($ms, $jp, $ep); $b.Dispose()
         $s64 = [Convert]::ToBase64String($ms.ToArray()); Write-Host "IMG-BEGIN $($p -replace '\.png$', '.jpg')"
         for ($i = 0; $i -lt $s64.Length; $i += 4000) { Write-Host ("IMG " + $s64.Substring($i, [Math]::Min(4000, $s64.Length - $i))) }
