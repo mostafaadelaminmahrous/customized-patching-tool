@@ -5,6 +5,7 @@
       CustomizedPatchingTool.exe       launcher (main window; /window:sccm, health, sccmports, agentports)
       CustomizedPatchingTool-SCCM.exe  launcher (Publish to SCCM window)
       CptNative.dll                    native helpers (winget index SQLite, DPI) used by the scripts
+      setup\Setup.exe                  modern install wizard, shipped next to the MSI
     Sign them afterwards with Sign-Tool.ps1, together with the scripts.
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File src\Build-Binaries.ps1
@@ -20,9 +21,13 @@ $jobs = @(
     @{ Out = 'CustomizedPatchingTool.exe'; Args = $common + @('/target:winexe', '/r:System.Windows.Forms.dll', (Join-Path $src 'Launcher.cs')) }
     @{ Out = 'CustomizedPatchingTool-SCCM.exe'; Args = $common + @('/target:winexe', '/define:SCCM', '/r:System.Windows.Forms.dll', (Join-Path $src 'Launcher.cs')) }
     @{ Out = 'CptNative.dll'; Args = @('/nologo', '/optimize+', '/platform:anycpu', '/target:library', (Join-Path $src 'CptNative.cs')) }
+    # The modern install wizard; it goes next to the MSI, not into it (see src\Setup.cs).
+    @{ Out = 'setup\Setup.exe'; Args = @('/nologo', '/optimize+', '/platform:anycpu', '/target:winexe', "/win32icon:$(Join-Path $src 'app.ico')", "/win32manifest:$(Join-Path $src 'setup.manifest')",
+        "/lib:$(Join-Path (Split-Path $csc) 'WPF')", '/r:PresentationFramework.dll', '/r:PresentationCore.dll', '/r:WindowsBase.dll', '/r:System.Xaml.dll', '/r:System.Windows.Forms.dll', (Join-Path $src 'Setup.cs')) }
 )
 foreach ($j in $jobs) {
     $out = Join-Path $OutFolder $j.Out
+    New-Item -ItemType Directory -Force -Path (Split-Path $out) | Out-Null
     & $csc @(@("/out:$out") + $j.Args)
     if ($LASTEXITCODE) { throw "Build of $($j.Out) failed." }
     Write-Host ("Built {0,-34} {1,8:N0} bytes" -f $j.Out, (Get-Item $out).Length)
