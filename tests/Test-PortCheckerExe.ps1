@@ -111,6 +111,7 @@ $ours = @($new | Where-Object { $_ -match 'SCCM|Ports|\.ps1$|\.cs$|\.dll$|\.exe$
 if ($new.Count) { Write-Host "new files in TEMP during the run (any process): $($new.Count)"; $new | Select-Object -First 15 | ForEach-Object { Write-Host "  $_" } }
 Check 'nothing of the checkers written to TEMP' ($ours.Count -eq 0) ($ours -join ', ')
 
+foreach ($c in Get-ChildItem $out -Filter 'crash-*.txt') { Write-Host "---- $($c.Name)"; Get-Content $c.FullName | Select-Object -First 25 | ForEach-Object { Write-Host $_ } }
 if ($Print) {
     foreach ($p in Get-ChildItem $out -Filter *.png) { Write-Host "IMG-BEGIN $($p.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($p.FullName)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host "IMG $_" }; Write-Host "IMG-END $($p.Name)" }
 }

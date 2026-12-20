@@ -221,7 +221,7 @@ public static class NetCheck {
         try {
             Task t = c.ConnectAsync(ip, port);
             if (await Task.WhenAny(t, Task.Delay(timeoutMs)) != t) {
-                t.ContinueWith(x => { var e = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+                t.ContinueWith(x => { var e = x.Exception; }, TaskContinuationOptions.OnlyOnFaulted).Wait(0);
                 return new Probe("Closed", "No answer: blocked by a firewall (or the machine is off)");
             }
             if (t.IsFaulted) {
@@ -370,6 +370,13 @@ public static class Ui {
 
     // Its own taskbar group and icon (not the main tool's, not a script host's).
     public static void SetAppId(string suffix) { try { SetCurrentProcessExplicitAppUserModelID("MostafaAdelAmin.CustomizedPatchingTool." + suffix); } catch { } }
+
+    // Any error that would end the program: shown in a message (or, in tests, written to the test folder).
+    public static void Crash(Exception ex, Args a, string name) {
+        string text = name + " stopped: " + ex.GetBaseException().Message + "\n\n" + ex;
+        if (a.Has("test")) { try { File.WriteAllText(Path.Combine(a.Get("test", "."), "crash-" + name + ".txt"), text); } catch { } return; }
+        try { MessageBox.Show(text, name, MessageBoxButton.OK, MessageBoxImage.Error); } catch { }
+    }
 
     public static bool Motion = true;   // off when Windows "Show animations" is off, or for pictures in tests
 

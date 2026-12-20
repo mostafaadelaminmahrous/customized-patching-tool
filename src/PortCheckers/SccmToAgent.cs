@@ -246,9 +246,12 @@ public static class Program {
         Ui.SetAppId("SccmPorts");
         Ui.Motion = SystemParameters.ClientAreaAnimation && !a.Has("test");
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
-        var w = new MainWindow(a, hosts);
-        app.Run(w);
-        return w.ExitCode;
+        app.DispatcherUnhandledException += (s, e) => { e.Handled = true; Ui.Crash(e.Exception, a, "SccmToAgentPortChecker"); app.Shutdown(4); };
+        try {
+            var w = new MainWindow(a, hosts);
+            app.Run(w);
+            return w.ExitCode;
+        } catch (Exception ex) { Ui.Crash(ex, a, "SccmToAgentPortChecker"); return 4; }
     }
 
     static int Cli(Args a, List<string> hosts) {
