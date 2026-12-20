@@ -29,6 +29,10 @@ try {
     $psArgs = @(Get-CptPowerShellArgs -NonInteractive -Bypass $w.Bypass) + @('-File', $w.Path)
     $o = & powershell.exe @psArgs
     Check 'work script runs' ("$o" -eq 'hello from work') "$o"
+    # Taskbar identity: the tool's own AppUserModelID and icon, not PowerShell's
+    $idScript = "`$env:CPT_DATA='$env:CPT_DATA'; . '$root\ToolHost.ps1'; Add-Type -AssemblyName PresentationFramework; `$w = New-Object Windows.Window; Set-CptWindowIdentity `$w; 'AUMID=' + [CptShell.App]::CurrentAppId(); 'ICON=' + [bool]`$w.Icon"
+    $idOut = (& powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -Command $idScript 2>&1) -join ' '
+    Check 'taskbar identity is the tool, not PowerShell' ($idOut -match 'AUMID=MostafaAdelAmin\.CustomizedPatchingTool' -and $idOut -match 'ICON=True') $idOut
 
     # 2. Old saved files are copied to the data folder once (settings next to the scripts of an older copy).
     $old = Join-Path $tmp 'oldtool'; New-Item -ItemType Directory -Force -Path (Join-Path $old 'fix-library'), (Join-Path $old 'Downloads') | Out-Null

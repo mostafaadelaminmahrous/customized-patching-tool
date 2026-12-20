@@ -26,6 +26,12 @@ namespace CptShell {
     // The tool's own taskbar identity (otherwise its windows are grouped with powershell.exe, with PowerShell's icon).
     public static class App {
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int GetCurrentProcessExplicitAppUserModelID(out IntPtr appId);
+        [DllImport("ole32.dll")] static extern void CoTaskMemFree(IntPtr p);
+        public static string CurrentAppId() {
+            IntPtr p; if (GetCurrentProcessExplicitAppUserModelID(out p) != 0) return null;
+            try { return Marshal.PtrToStringUni(p); } finally { CoTaskMemFree(p); }
+        }
     }
 }
 

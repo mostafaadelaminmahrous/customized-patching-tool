@@ -74,6 +74,7 @@ class SetupWindow : Window {
     readonly Grid content = new Grid();
     readonly StackPanel buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
     readonly string msiPath, version, productCode, upgradeCode;
+    public static bool ScreensOnly;
     readonly string installedCode, installedVersion, oldFolder;
     string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CustomizedPatchingTool");
     bool shortcuts = true, consoleMenu, openTool = true, cancel, busy;
@@ -227,7 +228,7 @@ class SetupWindow : Window {
         list.Children.Add(Item("\u2713", Ok, "Your settings stay in C:\\ProgramData\\CustomizedPatchingTool"));
         if (installedCode != null) list.Children.Add(Item("\u2192", Accent, "Replaces version " + installedVersion + (oldFolder.Length > 0 ? " in " + oldFolder : "") + "; your settings are kept"));
         page.Children.Add(Card(list));
-        if (msiPath == null) page.Children.Add(new TextBlock { Text = "The installer package (CustomizedPatchingTool*.msi) is missing: keep it in the same folder as Setup.exe.", Foreground = Bad, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 14, 0, 0) });
+        if (msiPath == null && !ScreensOnly) page.Children.Add(new TextBlock { Text = "The installer package (CustomizedPatchingTool*.msi) is missing: keep it in the same folder as Setup.exe.", Foreground = Bad, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 14, 0, 0) });
         Btn("Cancel", false, (s, e) => Close());
         Btn("Next", true, (s, e) => Show(1)).IsEnabled = msiPath != null;
     }
@@ -451,8 +452,9 @@ static class Program {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         string msi = Directory.GetFiles(dir, "CustomizedPatchingTool*.msi").OrderByDescending(f => File.GetLastWriteTimeUtc(f)).FirstOrDefault();
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+        SetupWindow.ScreensOnly = args.Length == 2 && args[0].Equals("/screens", StringComparison.OrdinalIgnoreCase);
         var w = new SetupWindow(msi);
-        if (args.Length == 2 && args[0].Equals("/screens", StringComparison.OrdinalIgnoreCase)) {
+        if (SetupWindow.ScreensOnly) {
             w.WindowStartupLocation = WindowStartupLocation.Manual; w.Left = -3000; w.Top = 0; w.ShowInTaskbar = false; w.Show();
             w.SaveScreens(args[1]);
             w.Close();
