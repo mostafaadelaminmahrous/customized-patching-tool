@@ -136,13 +136,15 @@ function Start-CptWindow([string]$Script, [string[]]$ScriptArgs = @()) {
 function Get-CptStartupLog { Join-Path (Get-CptDataFolder) 'startup-error.log' }
 
 # The tool's own icon and taskbar identity for a window (otherwise Windows shows PowerShell's icon and groups the
-# window with PowerShell). The ID matches the Start menu shortcuts the MSI creates.
+# window with PowerShell). Each window kind has its own ID (main, Sccm, Health, SccmPorts, AgentPorts), the same
+# as its Start menu shortcut in the MSI, so a window pinned to the taskbar starts that same window again.
 $script:CptAppId = 'MostafaAdelAmin.CustomizedPatchingTool'
-function Set-CptWindowIdentity($Window) {
+function Get-CptAppId([string]$Kind = '') { if ($Kind) { "$script:CptAppId.$Kind" } else { $script:CptAppId } }
+function Set-CptWindowIdentity($Window, [string]$Kind = '') {
     try {
         $dll = Join-Path $PSScriptRoot 'CptNative.dll'
         if (-not ('CptShell.App' -as [type]) -and (Test-Path -LiteralPath $dll)) { Add-Type -Path $dll }
-        if ('CptShell.App' -as [type]) { [void][CptShell.App]::SetCurrentProcessExplicitAppUserModelID($script:CptAppId) }
+        if ('CptShell.App' -as [type]) { [void][CptShell.App]::SetCurrentProcessExplicitAppUserModelID((Get-CptAppId $Kind)) }
     } catch { }
     $exe = Join-Path $PSScriptRoot 'CustomizedPatchingTool.exe'
     if (-not $Window -or -not (Test-Path -LiteralPath $exe)) { return }

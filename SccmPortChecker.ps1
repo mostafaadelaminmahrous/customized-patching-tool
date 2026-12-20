@@ -666,9 +666,9 @@ if ($env:SPT_TEST -eq 'portchecker') {
         } catch { $global:SptPortChecker = [pscustomobject]@{ Error = $_.Exception.Message; Rows = @(); ClosedRed = 0 } }
         $win.Close()
     })
-    if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win }   # tool icon in the taskbar
+    if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win 'AgentPorts' }   # tool icon in the taskbar
     [void]$win.ShowDialog()
     return
 }
-if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win }   # tool icon in the taskbar
+if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win 'AgentPorts' }   # tool icon in the taskbar
 [void]$win.ShowDialog()

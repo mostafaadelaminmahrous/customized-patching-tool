@@ -148,6 +148,19 @@ try {
     $script:fail++; Say "FAIL  GUI: $($_.Exception.Message) at $($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber)"
 } finally { try { $host1.Close() } catch { } }
 
+# A branded window taller than the screen: it must open scrolled to the top (the top row was hidden under the header).
+try {
+    $tall = New-Object Windows.Forms.Form -Property @{ ClientSize = New-Object Drawing.Size(600, 2400); StartPosition = 'Manual'; Location = New-Object Drawing.Point(-3000, 0); ShowInTaskbar = $false }
+    $topLbl = New-Object Windows.Forms.Label -Property @{ Text = 'Profile'; Location = '10,10'; AutoSize = $true }
+    $lowBox = New-Object Windows.Forms.TextBox -Property @{ Location = '10,300'; Width = 200 }
+    $tall.Controls.AddRange(@($topLbl, $lowBox)); $tall.ActiveControl = $lowBox
+    Set-Branding $tall 'Scroll test'
+    $tall.Show(); [Windows.Forms.Application]::DoEvents()
+    $pnl = @($tall.Controls | Where-Object { $_ -is [Windows.Forms.Panel] -and $_.AutoScroll })[0]
+    Check 'branded window opens scrolled to the top' ($pnl.AutoScrollPosition.Y -eq 0 -and $topLbl.Top -ge 0) "scroll $($pnl.AutoScrollPosition) label top $($topLbl.Top)"
+    $tall.Close()
+} catch { $script:fail++; Say "FAIL  scroll test: $($_.Exception.Message)" }
+
 Say ''
 Say $(if ($fail) { "RESULT: $fail check(s) failed" } else { 'RESULT: all checks passed' })
 $log | Set-Content -LiteralPath (Join-Path $out 'publish-results.txt') -Encoding UTF8

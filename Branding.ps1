@@ -239,6 +239,13 @@ function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [script
     if ($f -gt 1.01) { $content.AutoScrollMinSize = New-Object Drawing.Size([int]($cw * $f), [int]($ch * $f)) }
     # Fit small screens: the content panel scrolls instead of the window being cut off.
     Set-FitToScreen $Form
+    # When the screen is smaller than the window's content, the content panel scrolls. Windows Forms scrolls it to
+    # the control that gets the focus first, which hid the top row under the header: start at the top instead.
+    $Form.Add_Shown({ param($s, $e)
+        foreach ($p in @($s.Controls | Where-Object { $_ -is [Windows.Forms.Panel] -and $_.AutoScroll })) {
+            if ($p.ContainsFocus) { $s.ActiveControl = $null }
+            $p.AutoScrollPosition = New-Object Drawing.Point(0, 0)
+        } })
     [void]$script:BrandForms.Add($state)
     Update-Branding $state
 }
