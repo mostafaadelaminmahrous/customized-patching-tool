@@ -355,11 +355,27 @@ URL). Send after scheduled runs, optionally after manual runs too, optionally on
 **Send test** checks the settings. The HTML report is attached/linked; the CSV can be attached.
 **Open the reports folder** shows all reports.
 
-## Code-signing
+## Install folder, saved files and code-signing
 
-`Sign-Tool.ps1` signs all scripts and programs with your company's code-signing certificate, so IT can use
-the execution policy AllSigned instead of Bypass. `Sign-Tool.ps1 -Verify` shows the signature of each file.
-Sign again after every update of the tool (any change breaks the signature).
+The MSI installs the tool to `C:\Program Files\CustomizedPatchingTool` (only administrators can change files
+there, which keeps the signed files as they were signed). Everything the tool saves while it runs (settings,
+SCCM profiles, saved sign-ins, branding, libraries, generated scripts, the startup error log) is in
+`C:\ProgramData\CustomizedPatchingTool`. The first time, the saved files of an older install
+(`C:\CustomizedPatchingTool`) are copied there; the Downloads folder stays where it was.
+
+`Sign-Tool.ps1` signs the scripts, the launchers (.exe) and `CptNative.dll` with your company's code-signing
+certificate; `Sign-Tool.ps1 -Msi <file.msi>` signs the MSI (built from the signed files) with signtool.exe.
+`Sign-Tool.ps1 -Verify` shows the signature of each file. Sign again after every update (any change breaks
+the signature). The .cmd launchers cannot be signed; the Start menu uses the signed `CustomizedPatchingTool.exe`.
+
+Launch mode (how the tool starts PowerShell), per PC: `Sign-Tool.ps1 -LaunchMode Auto|Signed|Bypass`
+- **Auto** (default): no `-ExecutionPolicy Bypass` when the tool is signed and the execution policy is AllSigned,
+  RemoteSigned or Unrestricted; otherwise Bypass, as before (unsigned copies, labs).
+- **Signed**: never Bypass. **Bypass**: always Bypass.
+
+A signed file that was changed afterwards is not started (except in Bypass mode). The tool no longer compiles
+C# while it runs (the helpers are in `CptNative.dll`, built from `src\` with `src\Build-Binaries.ps1`) and
+no longer hides its console window: the launcher starts PowerShell without one.
 
 ## When something fails
 
@@ -400,4 +416,6 @@ Interrupted downloads resume where they stopped. Your original `Configuration.xm
 - `TenableCore.ps1` / `Tenable-GUI.ps1` – vulnerabilities from Tenable: fixes, collections per vulnerability, before/after, tracking
 - `ScriptsCore.ps1` / `Scripts-GUI.ps1` / `ScriptLibrary.ps1` – SCCM Run Scripts: the script library, hardening pick-list, publish and results
 - `NotifyCore.ps1` – run reports, e-mail and Teams alerts
-- `Sign-Tool.ps1` – signs the tool with your code-signing certificate
+- `Sign-Tool.ps1` – signs the tool (and the MSI) with your code-signing certificate; sets the launch mode
+- `ToolHost.ps1` – launch mode, the saved-files folder in ProgramData, scripts the tool writes and runs
+- `CustomizedPatchingTool.exe` / `CustomizedPatchingTool-SCCM.exe` / `CptNative.dll` – launchers and native helpers, built from `src\`
