@@ -51,7 +51,7 @@ try {
     Set-UserPolicy RemoteSigned
     $env:CPT_LAUNCHER_NOUI = Join-Path $tmp 'launcher-messages.txt'
     $exe = Join-Path $signed 'CustomizedPatchingTool.exe'
-    function Start-Launcher([string[]]$a = @()) { Remove-Item $probe -ErrorAction SilentlyContinue; $p = Start-Process $exe -ArgumentList $a -Wait -PassThru; $p.ExitCode }
+    function Start-Launcher([string[]]$a = @()) { Remove-Item $probe -ErrorAction SilentlyContinue; $sp = @{ FilePath = $exe; Wait = $true; PassThru = $true }; if ($a) { $sp.ArgumentList = $a }; (Start-Process @sp).ExitCode }
 
     $code = Start-Launcher @('-Classic')
     $t = if (Test-Path $probe) { Get-Content $probe -Raw } else { '' }

@@ -4,6 +4,8 @@
 # -DpiAware: like inside the modern window (125% / 150% displays). -Print: screenshots as text in the log (CI).
 param([switch]$DpiAware, [string]$Tag = '', [switch]$Print)
 $ErrorActionPreference = 'Stop'
+# Saved files of this test run go to a temporary folder, not this PC's %ProgramData%\CustomizedPatchingTool.
+$env:CPT_DATA = Join-Path $env:TEMP ("cpt-data-" + [IO.Path]::GetFileNameWithoutExtension($PSCommandPath) + "-$PID")
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $PSScriptRoot 'results'
 New-Item -ItemType Directory -Force -Path $out | Out-Null

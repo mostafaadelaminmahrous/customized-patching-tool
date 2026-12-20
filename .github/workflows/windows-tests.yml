@@ -30,6 +30,7 @@ jobs:
           }
 
       - name: Tenable feature (offline, Windows PowerShell 5.1)
+        if: always()
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Tenable.ps1
 
