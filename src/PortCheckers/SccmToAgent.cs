@@ -666,7 +666,7 @@ public sealed class MainWindow : Window {
             <Button x:Name='BtnClear' Grid.Column='1' Content='Clear' Margin='8,0,0,0'/>
             <TextBlock x:Name='CountText' Grid.Column='2' Style='{DynamicResource SubText}' TextWrapping='NoWrap' HorizontalAlignment='Right' VerticalAlignment='Center'/>
           </Grid>
-          <TextBox x:Name='HostBox' Style='{DynamicResource Field}' AcceptsReturn='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
+          <TextBox x:Name='HostBox' Style='{DynamicResource FieldBox}' AcceptsReturn='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
         </DockPanel>
       </Border>
       <Border x:Name='CardPorts' Grid.Row='1' Style='{DynamicResource Card}' Margin='0,14,0,0'>
@@ -749,7 +749,7 @@ public sealed class MainWindow : Window {
             <TextBlock x:Name='SavedText' Grid.Column='2' Style='{DynamicResource SubText}' TextWrapping='NoWrap' TextTrimming='CharacterEllipsis' VerticalAlignment='Center' Margin='4,0,0,0'
                        Text='Reports are saved in a Reports folder next to the checker (or on the Desktop).'/>
           </Grid>
-          <TextBox x:Name='TicketBox' Style='{DynamicResource Field}' IsReadOnly='True' FontSize='12' Background='#F8FAFC' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
+          <TextBox x:Name='TicketBox' Style='{DynamicResource FieldBox}' IsReadOnly='True' FontSize='12' Background='#F8FAFC' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
         </DockPanel>
       </Border>
     </Grid>

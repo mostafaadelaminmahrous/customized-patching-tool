@@ -588,7 +588,7 @@ public sealed class MainWindow : Window {
             <Button x:Name='BtnClear' Grid.Column='1' Content='Clear' Margin='8,0,0,0'/>
             <TextBlock x:Name='CountText' Grid.Column='2' Style='{DynamicResource SubText}' TextWrapping='NoWrap' HorizontalAlignment='Right' VerticalAlignment='Center'/>
           </Grid>
-          <TextBox x:Name='ServerBox' Style='{DynamicResource Field}' AcceptsReturn='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
+          <TextBox x:Name='ServerBox' Style='{DynamicResource FieldBox}' AcceptsReturn='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
         </DockPanel>
       </Border>
       <Border x:Name='CardPorts' Grid.Row='1' Style='{DynamicResource Card}' Margin='0,14,0,0'>

@@ -660,7 +660,7 @@ public static class Ui {
       </ControlTemplate>
     </Setter.Value></Setter>
   </Style>
-  <Style x:Key='Field' TargetType='TextBox'>
+  <Style x:Key='FieldBox' TargetType='TextBox'>
     <Setter Property='BorderBrush' Value='{DynamicResource Field}'/><Setter Property='BorderThickness' Value='1'/><Setter Property='Background' Value='White'/>
     <Setter Property='Padding' Value='6,5'/><Setter Property='FontFamily' Value='{DynamicResource Mono}'/><Setter Property='FontSize' Value='13'/>
     <Setter Property='Template'><Setter.Value>
