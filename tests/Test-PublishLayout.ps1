@@ -152,7 +152,7 @@ try {
 try {
     $tall = New-Object Windows.Forms.Form -Property @{ ClientSize = New-Object Drawing.Size(600, 2400); StartPosition = 'Manual'; Location = New-Object Drawing.Point(-3000, 0); ShowInTaskbar = $false }
     $topLbl = New-Object Windows.Forms.Label -Property @{ Text = 'Profile'; Location = '10,10'; AutoSize = $true }
-    $lowBox = New-Object Windows.Forms.TextBox -Property @{ Location = '10,300'; Width = 200 }
+    $lowBox = New-Object Windows.Forms.TextBox -Property @{ Location = '10,2000'; Width = 200 }
     $tall.Controls.AddRange(@($topLbl, $lowBox)); $tall.ActiveControl = $lowBox
     Set-Branding $tall 'Scroll test'
     $tall.Show(); [Windows.Forms.Application]::DoEvents()
