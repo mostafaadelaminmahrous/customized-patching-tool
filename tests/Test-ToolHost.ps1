@@ -11,6 +11,8 @@ function Say([string]$t) { $log.Add($t); Write-Host $t }
 function Check([string]$Name, [bool]$Ok, [string]$Detail = '') { if ($Ok) { Say "PASS  $Name" } else { $script:fail++; Say "FAIL  $Name  $Detail" } }
 $cert = $null; $oldPolicy = Get-ExecutionPolicy -Scope CurrentUser
 try {
+    # (Set-ExecutionPolicy reports a 'Security error' because this test's own process runs with Bypass; the setting is saved anyway.)
+    function Set-UserPolicy([string]$P) { try { Set-ExecutionPolicy -Scope CurrentUser $P -Force -ErrorAction Stop } catch { } }
     # 1. ToolHost.ps1 in an unsigned copy: Auto = Bypass; the mode file switches it.
     $env:CPT_DATA = Join-Path $tmp 'data'
     . (Join-Path $root 'ToolHost.ps1')
@@ -46,7 +48,7 @@ try {
     # A stand-in window script: writes how it was started.
     $probe = Join-Path $tmp 'probe.txt'
     Set-Content (Join-Path $signed 'PatchingTool-GUI.ps1') "param([switch]`$Classic)`r`nSet-Content -LiteralPath '$probe' -Value ([Environment]::CommandLine + ' | MODE=' + `$env:CPT_LAUNCH_MODE + ' | CLASSIC=' + `$Classic)" -Encoding UTF8
-    Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force
+    Set-UserPolicy RemoteSigned
     $env:CPT_LAUNCHER_NOUI = Join-Path $tmp 'launcher-messages.txt'
     $exe = Join-Path $signed 'CustomizedPatchingTool.exe'
     function Start-Launcher([string[]]$a = @()) { Remove-Item $probe -ErrorAction SilentlyContinue; $p = Start-Process $exe -ArgumentList $a -Wait -PassThru; $p.ExitCode }
@@ -63,11 +65,11 @@ try {
     $r = & powershell.exe -NoProfile -Command "`$env:CPT_DATA = '$env:CPT_DATA'; . '$signed\ToolHost.ps1'; Test-CptUseBypass; (Get-CptSigningCert).Thumbprint"
     Check 'ToolHost, signed: no Bypass and finds the signing certificate' ($r[0] -eq 'False' -and $r[1] -eq $cert.Thumbprint) ($r -join ' ')
 
-    Set-ExecutionPolicy -Scope CurrentUser Restricted -Force
+    Set-UserPolicy Restricted
     $code = Start-Launcher
     $t = if (Test-Path $probe) { Get-Content $probe -Raw } else { '' }
     Check 'launcher, signed but policy Restricted: Auto falls back to Bypass' ($code -eq 0 -and $t -match 'MODE=Bypass') "exit $code $t"
-    Set-ExecutionPolicy -Scope CurrentUser RemoteSigned -Force
+    Set-UserPolicy RemoteSigned
 
     Add-Content (Join-Path $signed 'PatchingTool-GUI.ps1') '# changed after signing'
     $code = Start-Launcher
@@ -80,7 +82,7 @@ try {
 } catch {
     $fail++; Say "FAIL  unexpected error: $($_.Exception.Message) at line $($_.InvocationInfo.ScriptLineNumber)"
 } finally {
-    try { Set-ExecutionPolicy -Scope CurrentUser $oldPolicy -Force } catch { }
+    try { Set-ExecutionPolicy -Scope CurrentUser $oldPolicy -Force -ErrorAction Stop } catch { }
     if ($cert) {
         foreach ($s in 'Root', 'TrustedPublisher') { $null = & certutil.exe -delstore $s $cert.Thumbprint 2>&1 }
         Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
