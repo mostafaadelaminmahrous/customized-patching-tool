@@ -8,7 +8,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File "%~dp0SccmPublisher
 if errorlevel 1 (
     echo.
     echo The window could not start. The reason is shown above and saved in:
-    echo   "%~dp0startup-error.log"
+    echo   "%ProgramData%\CustomizedPatchingTool\startup-error.log"
     echo.
     powershell.exe -NoProfile -Command "Get-ExecutionPolicy -List | Format-Table -AutoSize"
     pause

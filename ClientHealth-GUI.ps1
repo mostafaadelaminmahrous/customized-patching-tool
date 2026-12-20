@@ -23,12 +23,12 @@ param($HostPage = $null, [switch]$PortsOnly)
 trap {
     if ($HostPage -and -not $script:ChWindowStarted) { break }
     if ($script:ChWindowStarted) {
-        try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value ("{0:yyyy-MM-dd HH:mm:ss} client health error: {1}" -f (Get-Date), $_.Exception.Message) } catch { }
+        try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value ("{0:yyyy-MM-dd HH:mm:ss} client health error: {1}" -f (Get-Date), $_.Exception.Message) } catch { }
         try { Set-ChStatus "Error: $($_.Exception.Message)" 'Bad' } catch { }
         continue
     }
     $info = "{0:yyyy-MM-dd HH:mm:ss} ClientHealth-GUI could not start: {1}`r`n  at {2}" -f (Get-Date), $_.Exception.Message, $_.InvocationInfo.PositionMessage
-    try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value $info } catch { }
+    try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value $info } catch { }
     Write-Host $info -ForegroundColor Red
     try { Add-Type -AssemblyName System.Windows.Forms; [void][Windows.Forms.MessageBox]::Show($info, 'SCCM client health could not start', 'OK', 'Error') } catch { }
     exit 1
@@ -40,16 +40,20 @@ $script:ChCore = Join-Path $PSScriptRoot 'ClientHealthCore.ps1'
 
 # ---------------------------------------------------------------- defaults from the SCCM screen's settings
 $script:ChDefaults = [pscustomobject]@{ Server = ''; SiteCode = '' }
-foreach ($f in @((Join-Path $PSScriptRoot "sccm-settings.$env:COMPUTERNAME.json"), (Join-Path $PSScriptRoot 'sccm-settings.json'))) {
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
+foreach ($f in @((Join-Path $script:CptData "sccm-settings.$env:COMPUTERNAME.json"), (Join-Path $script:CptData 'sccm-settings.json'))) {
     if (Test-Path -LiteralPath $f) {
         try { $s = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; $script:ChDefaults.Server = [string]$s.Server; $script:ChDefaults.SiteCode = [string]$s.SiteCode } catch { }
         break
     }
 }
-if (-not $script:ChDefaults.Server -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'sccm-profiles.json'))) {
-    try { $p = @((Get-Content -LiteralPath (Join-Path $PSScriptRoot 'sccm-profiles.json') -Raw | ConvertFrom-Json).Profiles)[0]; if ($p) { $script:ChDefaults.Server = [string]$p.Server; $script:ChDefaults.SiteCode = [string]$p.SiteCode } } catch { }
+if (-not $script:ChDefaults.Server -and (Test-Path -LiteralPath (Join-Path $script:CptData 'sccm-profiles.json'))) {
+    try { $p = @((Get-Content -LiteralPath (Join-Path $script:CptData 'sccm-profiles.json') -Raw | ConvertFrom-Json).Profiles)[0]; if ($p) { $script:ChDefaults.Server = [string]$p.Server; $script:ChDefaults.SiteCode = [string]$p.SiteCode } } catch { }
 }
-$script:ChStateFile = Join-Path $PSScriptRoot "client-health.$env:COMPUTERNAME.json"
+$script:ChStateFile = Join-Path $script:CptData "client-health.$env:COMPUTERNAME.json"
 $script:ChState = [pscustomobject]@{ AgServer = $script:ChDefaults.Server; AgSite = $script:ChDefaults.SiteCode; AgCollection = ''; AgPolicyDays = 7; AgInvDays = 14; HealthHosts = ''; PortHosts = ''; SiteCode = $script:ChDefaults.SiteCode; PolicyDays = 7; FromServer = $true; Server = $script:ChDefaults.Server; Ports = @($script:ServerToClientPorts | Where-Object Default | ForEach-Object Key); TimeoutMs = 2000 }
 if (Test-Path -LiteralPath $script:ChStateFile) {
     try { $s = Get-Content -LiteralPath $script:ChStateFile -Raw | ConvertFrom-Json; foreach ($p in $s.PSObject.Properties) { $script:ChState | Add-Member -NotePropertyName $p.Name -NotePropertyValue $p.Value -Force } } catch { }
@@ -73,7 +77,7 @@ if ($PortsOnly -and -not $HostPage) {
     Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
     Enter-SingleInstance 'AgentPorts'
     $apBrand = [pscustomobject]@{ Company = ''; Color = '#1F4E79' }
-    $bf = Join-Path $PSScriptRoot 'branding.json'
+    $bf = Join-Path $script:CptData 'branding.json'
     if (Test-Path -LiteralPath $bf) { try { $s = Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json; if ($s.Company) { $apBrand.Company = [string]$s.Company }; if ([string]$s.Color -match '^#[0-9A-Fa-f]{6}$') { $apBrand.Color = [string]$s.Color } } catch { } }
     $ac = [Drawing.ColorTranslator]::FromHtml($apBrand.Color)
     $onAccent = if ((0.299 * $ac.R + 0.587 * $ac.G + 0.114 * $ac.B) / 255 -gt 0.6) { '#1B1F24' } else { '#FFFFFF' }

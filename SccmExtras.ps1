@@ -13,7 +13,11 @@
 # or with PowerShell remoting to the server, exactly like publishing.
 
 $script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback', 'VulnMwCheck', 'RunScript', 'RunScriptStatus')
-$script:RolloutsPath = Join-Path $PSScriptRoot 'rollouts.json'
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
+$script:RolloutsPath = Join-Path $script:CptData 'rollouts.json'
 
 # ---------------------------------------------------------------- device names
 # Turns pasted text into a clean list of device names: one per line or separated by commas, semicolons,

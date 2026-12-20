@@ -24,10 +24,9 @@ param(
 # The script's own folder. $PSScriptRoot can be empty when started from a network share, so fall back.
 $here = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Definition }
 $here = $here -replace '^(Microsoft\.PowerShell\.Core\\)?FileSystem::', ''
-if (-not $TargetFolder) { $TargetFolder = Join-Path $here 'Downloads' }
-if (-not $OfficeConfig) { $OfficeConfig = Join-Path $here 'Configuration.xml' }
-
 . (Join-Path $here 'PatchingCore.ps1')
+if (-not $TargetFolder) { $TargetFolder = Join-Path $script:CptData 'Downloads' }
+if (-not $OfficeConfig) { $OfficeConfig = Join-Path $script:CptData 'Configuration.xml' }
 $script:Echo = $true
 # "-Products Edge,7Zip" arrives as one text when started with powershell.exe -File (scheduled tasks).
 $Products = @($Products | ForEach-Object { $_ -split '[,; ]+' } | Where-Object { $_ })

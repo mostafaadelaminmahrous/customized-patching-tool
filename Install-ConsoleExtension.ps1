@@ -25,6 +25,8 @@
 #>
 param([switch]$Uninstall, [string]$ConsolePath = '', [string]$ToolPath = $PSScriptRoot, [switch]$Quiet)
 $ErrorActionPreference = 'Stop'
+$th = Join-Path $ToolPath 'ToolHost.ps1'
+if (Test-Path -LiteralPath $th) { . $th }
 
 # Console node GUIDs (the right-click menu of the selected item).
 $script:ConsoleNodes = [ordered]@{
@@ -54,7 +56,9 @@ function ConvertTo-XmlText([string]$s) { [Security.SecurityElement]::Escape($s) 
 function New-ActionXml([string]$Name, [string]$Description, [string]$ToolArgs) {
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $script = Join-Path $script:ToolFolder 'ModernUI.ps1'
-    $params = "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$script`" $ToolArgs".Trim()
+    # -ExecutionPolicy Bypass only for an unsigned tool (or launch mode Bypass), see ToolHost.ps1.
+    $bypass = if (Get-Command Test-CptUseBypass -ErrorAction SilentlyContinue) { Test-CptUseBypass } else { $true }
+    $params = ("-NoProfile " + $(if ($bypass) { '-ExecutionPolicy Bypass ' } else { '' }) + "-STA -WindowStyle Hidden -File `"$script`" $ToolArgs").Trim()
 @"
     <ActionDescription Class="Executable" DisplayName="$(ConvertTo-XmlText $Name)" MnemonicDisplayName="$(ConvertTo-XmlText $Name)" Description="$(ConvertTo-XmlText $Description)">
       <ShowOn>

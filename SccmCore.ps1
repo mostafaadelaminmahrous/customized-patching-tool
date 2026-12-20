@@ -35,14 +35,18 @@ $script:SccmProducts = [ordered]@{
 # Saved credential: Export-Clixml encrypts the password with Windows DPAPI, so only the same
 # Windows user on the same PC can read it back. The password is never stored as plain text.
 # The file name includes the computer and user, so a copied tool folder keeps one per person/PC.
-$script:SccmCredentialPath = Join-Path $PSScriptRoot ("sccm-credential.{0}.{1}.xml" -f $env:COMPUTERNAME, $env:USERNAME)
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
+$script:SccmCredentialPath = Join-Path $script:CptData ("sccm-credential.{0}.{1}.xml" -f $env:COMPUTERNAME, $env:USERNAME)
 $script:SccmCredentialProblem = $null
 # One saved account per server profile (each SCCM server can be in another domain).
 # A profile without its own file falls back to the older single file.
 $script:SccmCredentialLegacy = $script:SccmCredentialPath
 function Set-SccmCredentialProfile([string]$ProfileName) {
     $safe = ($ProfileName -replace '[^\w\.\-]', '_')
-    $script:SccmCredentialPath = if ($safe) { Join-Path $PSScriptRoot ("sccm-credential.{0}.{1}.{2}.xml" -f $env:COMPUTERNAME, $env:USERNAME, $safe) } else { $script:SccmCredentialLegacy }
+    $script:SccmCredentialPath = if ($safe) { Join-Path $script:CptData ("sccm-credential.{0}.{1}.{2}.xml" -f $env:COMPUTERNAME, $env:USERNAME, $safe) } else { $script:SccmCredentialLegacy }
     $script:SccmCredentialRead = if ((Test-Path $script:SccmCredentialPath) -or -not $safe) { $script:SccmCredentialPath } else { $script:SccmCredentialLegacy }
 }
 $script:SccmCredentialRead = $script:SccmCredentialPath

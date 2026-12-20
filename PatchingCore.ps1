@@ -15,6 +15,10 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
 
 # Every product the tool knows: key (also the subfolder name) and the description shown in the window.
 $script:ProductCatalog = [ordered]@{
@@ -331,7 +335,8 @@ function Set-ToolSchedule {
           [bool]$Publish, [string]$User, [securestring]$Password, [bool]$WindowsUpdates = $false)
     $name = Get-ToolTaskName $Root
     $script = Join-Path $Root 'Run-Scheduled.ps1'
-    $argText = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script`"" + $(if ($Publish) { ' -Publish' } else { '' }) + $(if ($WindowsUpdates) { ' -WindowsUpdates' } else { '' })
+    # -ExecutionPolicy Bypass only when the tool is not signed (or the launch mode is Bypass), see ToolHost.ps1.
+    $argText = (ConvertTo-CptArgumentString (@(Get-CptPowerShellArgs -Hidden) + @('-File', $script))) + $(if ($Publish) { ' -Publish' } else { '' }) + $(if ($WindowsUpdates) { ' -WindowsUpdates' } else { '' })
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $argText
     $trigger = switch ($Kind) {
         'Once'   { New-ScheduledTaskTrigger -Once -At $At }

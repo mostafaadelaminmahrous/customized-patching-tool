@@ -10,13 +10,13 @@ param([switch]$Classic)   # the modern window is the main window; -Classic opens
 trap {
     # After the window is open, an error must never open message box after message box: log it once and carry on.
     if ($script:WindowStarted) {
-        try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value ("{0:yyyy-MM-dd HH:mm:ss} error while running: {1}" -f (Get-Date), $_.Exception.Message) } catch { }
+        try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value ("{0:yyyy-MM-dd HH:mm:ss} error while running: {1}" -f (Get-Date), $_.Exception.Message) } catch { }
         try { Add-LogLine ("{0:yyyy-MM-dd HH:mm:ss} [ERROR] {1}" -f (Get-Date), $_.Exception.Message) } catch { }
         continue
     }
     $info = "{0:yyyy-MM-dd HH:mm:ss} PatchingTool-GUI could not start: {1}`r`n  at {2}`r`n  PowerShell {3}, language mode {4}, {5}`r`n" -f (Get-Date), $_.Exception.Message,
         $_.InvocationInfo.PositionMessage, $PSVersionTable.PSVersion, $ExecutionContext.SessionState.LanguageMode, [Environment]::OSVersion.VersionString
-    try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value $info } catch { }
+    try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value $info } catch { }
     Write-Host $info -ForegroundColor Red
     try { [void][Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); [void][Windows.Forms.MessageBox]::Show($info, 'Customized Patching Tool could not start', 'OK', 'Error') } catch { }
     exit 1
@@ -37,15 +37,15 @@ $CorePath = Join-Path $Root 'PatchingCore.ps1'
 . (Join-Path $PSScriptRoot 'Branding.ps1')   # company name, logo, color, fixed footer
 $Root = ConvertTo-PlainPath $Root   # \\server\share form when started from a network share
 Enter-SingleInstance 'Main'
-$SettingsFile = Get-SettingsFile $Root 'settings'   # settings.<COMPUTERNAME>.json, see PatchingCore.ps1
+$SettingsFile = Get-SettingsFile $script:CptData 'settings'   # settings.<COMPUTERNAME>.json, see PatchingCore.ps1
 
 $ProductInfo = $script:ProductCatalog   # defined in PatchingCore.ps1
 
 # ---------------------------------------------------------------- settings
 # Every location defaults to the tool's own folder, so a copied tool works on any machine.
 $settings = [pscustomobject]@{
-    TargetFolder = Join-Path $Root 'Downloads'
-    OfficeConfig = Join-Path $Root 'Configuration.xml'
+    TargetFolder = Join-Path $script:CptData 'Downloads'
+    OfficeConfig = Join-Path $script:CptData 'Configuration.xml'
     LogFolder    = ''
     Products     = @($ProductInfo.Keys)
     Catalog      = @()      # winget ids added under More applications
@@ -62,7 +62,7 @@ if ($SettingsFile.Load) {
 }
 # Settings copied from another computer may point to a drive this machine does not have.
 $script:PathNotes = @()
-foreach ($p in @(@('TargetFolder', (Join-Path $Root 'Downloads')), @('OfficeConfig', (Join-Path $Root 'Configuration.xml')), @('LogFolder', ''))) {
+foreach ($p in @(@('TargetFolder', (Join-Path $script:CptData 'Downloads')), @('OfficeConfig', (Join-Path $script:CptData 'Configuration.xml')), @('LogFolder', ''))) {
     $r = Resolve-SavedPath $settings.($p[0]) $p[1]
     if ($r.Changed) { $script:PathNotes += "$($settings.($p[0])) does not exist on this computer, using $(if ($r.Path) { $r.Path } else { 'the default' }) instead." }
     $settings.($p[0]) = $r.Path
@@ -331,7 +331,7 @@ $btnSites.Add_Click({
     $lines = @('Customized Patching Tool - sites to allow for "More applications" (HTTPS, port 443)', '',
                'cdn.winget.microsoft.com   (Microsoft winget catalog: latest versions and checksums)', '') +
              @($script:Added | ForEach-Object { $e = $catalog[$_.WingetId]; '{0,-45} {1}' -f $e.Name, $e.DownloadHost })
-    $file = Join-Path ([IO.Path]::GetTempPath()) 'SimplePatchingTool_SitesToAllow.txt'
+    $file = Join-Path (Get-CptDataFolder 'work') 'SimplePatchingTool_SitesToAllow.txt'
     $lines | Set-Content -Path $file -Encoding UTF8
     Start-Process notepad.exe $file
 })
@@ -469,7 +469,7 @@ $btnSchedule.Add_Click({ Show-ScheduleDialog })
 $btnSccm.Add_Click({
     Save-Settings   # the SCCM window uses the same installers folder (shared setting)
     if ($script:SccmModule) { $mainTabs.SelectedTab = $pageSccm; return }   # one console: just open tab 2
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $Root 'SccmPublisher-GUI.ps1')`""
+    Start-CptWindow 'SccmPublisher-GUI.ps1'   # through the signed launcher when installed
 })
 $btnLog.Add_Click({ if ($script:sync.LogFile -and (Test-Path $script:sync.LogFile)) { Start-Process notepad.exe $script:sync.LogFile } })
 $btnCancel.Add_Click({
@@ -497,7 +497,7 @@ function Start-Run([bool]$CheckOnly) {
     # Installers downloaded earlier into another folder (for example before the folder was changed):
     # offer to move them here, so nothing is downloaded twice.
     $target = (ConvertTo-PlainPath $txtTarget.Text).TrimEnd('\')
-    $found = Find-ExistingDownloads $target @($Root, (Join-Path $Root 'Downloads'), (Split-Path $target -Parent), (Join-Path $target 'Downloads'))
+    $found = Find-ExistingDownloads $target @($Root, (Join-Path $script:CptData 'Downloads'), (Split-Path $target -Parent), (Join-Path $target 'Downloads'))
     if ($found) {
         $list = ($found.Products | ForEach-Object { "  $_" }) -join "`n"
         $a = [Windows.Forms.MessageBox]::Show("Installers downloaded earlier were found in another folder:`n$($found.Folder)`n`n$list`n`nMove them to the installers folder`n$target`nso they are not downloaded again?",
@@ -731,6 +731,5 @@ $menuSettings = New-Object Windows.Forms.ContextMenuStrip
 $btnSettings.Add_Click({ $menuSettings.Show($btnSettings, (New-Object Drawing.Point(0, $btnSettings.Height))) })
 $tip.SetToolTip($btnSettings, 'Branding, reports and alerts')
 Set-BrandButton $btnStart; Set-BrandButton $btnCheck
-Hide-ConsoleWindow
 $script:WindowStarted = $true
 [void]$form.ShowDialog()

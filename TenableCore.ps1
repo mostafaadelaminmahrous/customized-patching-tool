@@ -13,8 +13,12 @@
 #
 # Nothing runs on a server before the admin approves the fix of that vulnerability.
 
-$script:VulnStatePath = Join-Path $PSScriptRoot 'vulnerabilities.json'
-$script:VulnRunsPath = Join-Path $PSScriptRoot 'remediation.json'
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
+$script:VulnStatePath = Join-Path $script:CptData 'vulnerabilities.json'
+$script:VulnRunsPath = Join-Path $script:CptData 'remediation.json'
 
 # ---------------------------------------------------------------- small helpers
 function Get-FirstField($Row, [string[]]$Names) {
@@ -1046,7 +1050,7 @@ function Invoke-ClaudeVulnFix($Vuln, [string]$ApiKey, [string]$Model = 'claude-o
 # ---------------------------------------------------------------- stage 1: your own fix library (no API)
 # fix-library\*.json in the tool folder: one fix per file, saved from an approved fix or imported from a colleague.
 # Find-VulnFix checks it first. Imported fixes still need Approve like every other fix.
-$script:VulnLibraryPath = Join-Path $PSScriptRoot 'fix-library'
+$script:VulnLibraryPath = Join-Path $script:CptData 'fix-library'
 $script:VulnLibraryCache = $null; $script:VulnLibraryStamp = ''
 function Get-VulnLibrary {
     if (-not (Test-Path -LiteralPath $script:VulnLibraryPath)) { return @() }
@@ -1915,9 +1919,9 @@ function Get-VulnFixSourceName($Fix) {
 # ================================================================ vulnerability management (scan history, SLA, exceptions, ...)
 # Everything below stays on this PC (tool folder). Host names and IP addresses are never sent to the internet:
 # only to your own SCCM, your own SMTP server, your own Tenable and your own ManageEngine ServiceDesk Plus.
-$script:VulnScansDir = Join-Path $PSScriptRoot 'scans'
-$script:VulnExceptionsPath = Join-Path $PSScriptRoot 'vuln-exceptions.json'
-$script:VulnSettingsPath = Join-Path $PSScriptRoot 'vuln-settings.json'
+$script:VulnScansDir = Join-Path $script:CptData 'scans'
+$script:VulnExceptionsPath = Join-Path $script:CptData 'vuln-exceptions.json'
+$script:VulnSettingsPath = Join-Path $script:CptData 'vuln-settings.json'
 function Get-InvariantDate([string]$Text) { try { [datetime]::Parse($Text, [Globalization.CultureInfo]::InvariantCulture) } catch { $null } }
 function ConvertTo-InvariantDate([datetime]$Date, [string]$Format = 'yyyy-MM-dd HH:mm') { $Date.ToString($Format, [Globalization.CultureInfo]::InvariantCulture) }
 
@@ -2351,7 +2355,7 @@ function New-SdpTicket($Data, $Settings = $null) {
     [pscustomobject]@{ Id = [string]$r.request.id; Url = "$base/WorkOrder.do?woMode=viewWO&woID=$($r.request.id)" }
 }
 # Tickets created for each vulnerability (vuln-tickets.json): PluginId -> Id, Url, Created.
-$script:VulnTicketsPath = Join-Path $PSScriptRoot 'vuln-tickets.json'
+$script:VulnTicketsPath = Join-Path $script:CptData 'vuln-tickets.json'
 function Get-VulnTickets {
     $t = @{}
     if (Test-Path -LiteralPath $script:VulnTicketsPath) { try { foreach ($x in (Get-Content -LiteralPath $script:VulnTicketsPath -Raw -Encoding UTF8 | ConvertFrom-Json)) { $t[[string]$x.PluginId] = $x } } catch { } }
@@ -2638,7 +2642,7 @@ function Start-CveLookupRun([hashtable]$Sync, [string[]]$Cves, [string]$TargetFo
     $script:Sync = $Sync; $script:TargetFolder = $TargetFolder
     $out = New-Object System.Collections.Generic.List[object]; $items = New-Object System.Collections.Generic.List[object]
     try {
-        $logDir = if ($LogFolder) { $LogFolder } elseif ($TargetFolder) { Join-Path $TargetFolder 'Logs' } else { Join-Path $env:TEMP 'CustomizedPatchingTool' }
+        $logDir = if ($LogFolder) { $LogFolder } elseif ($TargetFolder) { Join-Path $TargetFolder 'Logs' } else { Get-CptDataFolder 'Logs' }
         New-Item -ItemType Directory -Force -Path $logDir | Out-Null
         $script:LogFile = Join-Path $logDir ("CveLookup_{0:yyyy-MM-dd_HHmmss}.log" -f (Get-Date)); $Sync.LogFile = $script:LogFile
         # Progress: every source of every CVE is a step (search engines, Microsoft, NVD, CISA, AI).

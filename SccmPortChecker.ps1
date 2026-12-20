@@ -24,6 +24,10 @@ param(
     [switch]$NoDomainController,
     [string[]]$Ports = @()     # only these keys (for example 80,443); default: all
 )
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------- ports: client -> SCCM servers
@@ -253,7 +257,7 @@ function Save-Report($Rows, $Local, [string]$Folder, $Brand) {
 
 function Get-PortBrand {
     $b = [pscustomobject]@{ Company = ''; Color = '#1F4E79' }
-    $f = Join-Path $PSScriptRoot 'branding.json'
+    $f = Join-Path $script:CptData 'branding.json'
     if (Test-Path -LiteralPath $f) { try { $s = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; if ($s.Company) { $b.Company = $s.Company }; if ($s.Color) { $b.Color = $s.Color } } catch { } }
     $b
 }

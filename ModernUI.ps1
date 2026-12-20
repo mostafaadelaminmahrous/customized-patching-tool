@@ -25,14 +25,14 @@
 param([string]$Probe = '', [string]$Page = '', [string]$App = '', [string]$Collection = '', [string]$SiteServer = '', [string]$SiteNamespace = '')
 trap {
     if ($script:WindowStarted) {
-        try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value ("{0:yyyy-MM-dd HH:mm:ss} error while running (modern window): {1}" -f (Get-Date), $_.Exception.Message) } catch { }
+        try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value ("{0:yyyy-MM-dd HH:mm:ss} error while running (modern window): {1}" -f (Get-Date), $_.Exception.Message) } catch { }
         try { Add-LogLine ("{0:yyyy-MM-dd HH:mm:ss} [ERROR] {1}" -f (Get-Date), $_.Exception.Message) } catch { }
         continue
     }
     if ($Probe) { break }
     $info = "{0:yyyy-MM-dd HH:mm:ss} ModernUI could not start: {1}`r`n  at {2}`r`n  PowerShell {3}, language mode {4}, {5}`r`n" -f (Get-Date), $_.Exception.Message,
         $_.InvocationInfo.PositionMessage, $PSVersionTable.PSVersion, $ExecutionContext.SessionState.LanguageMode, [Environment]::OSVersion.VersionString
-    try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value $info } catch { }
+    try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value $info } catch { }
     Write-Host $info -ForegroundColor Red
     try { [void][Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); [void][Windows.Forms.MessageBox]::Show("$info`r`nYou can still use the classic window: CustomizedPatchingTool.cmd", 'Customized Patching Tool could not start', 'OK', 'Error') } catch { }
     exit 1
@@ -80,8 +80,8 @@ if ($Page) {
     }
 }
 if (-not $Probe) { Enter-SingleInstance 'Main' }   # the classic and the modern window share settings: one at a time
-$SettingsFile = Get-SettingsFile $Root 'settings'
-$PrefFile = Join-Path $Root 'modern-ui.json'
+$SettingsFile = Get-SettingsFile $script:CptData 'settings'
+$PrefFile = Join-Path $script:CptData 'modern-ui.json'
 if ($Probe) {   # tests never change the tool's own settings
     New-Item -ItemType Directory -Force -Path $Probe | Out-Null
     $SettingsFile = [pscustomobject]@{ Load = $null; Save = (Join-Path $Probe 'settings.probe.json') }
@@ -91,7 +91,7 @@ $ProductInfo = $script:ProductCatalog
 
 # ---------------------------------------------------------------- settings (same file and fields as the classic window)
 $settings = [pscustomobject]@{
-    TargetFolder = Join-Path $Root 'Downloads'; OfficeConfig = Join-Path $Root 'Configuration.xml'; LogFolder = ''
+    TargetFolder = Join-Path $script:CptData 'Downloads'; OfficeConfig = Join-Path $script:CptData 'Configuration.xml'; LogFolder = ''
     Products = @($ProductInfo.Keys); Catalog = @()
     WinOS = @('Win11-24H2', 'Win11-25H2', 'Srv2022', 'Srv2019'); WinTypes = @('LCU', 'NET', 'SSU', 'Defender'); WinProducts = @()
     KeepPrevious = $false
@@ -103,7 +103,7 @@ if ($SettingsFile.Load) {
     } catch { }
 }
 $script:PathNotes = @()
-foreach ($p in @(@('TargetFolder', (Join-Path $Root 'Downloads')), @('OfficeConfig', (Join-Path $Root 'Configuration.xml')), @('LogFolder', ''))) {
+foreach ($p in @(@('TargetFolder', (Join-Path $script:CptData 'Downloads')), @('OfficeConfig', (Join-Path $script:CptData 'Configuration.xml')), @('LogFolder', ''))) {
     $r = Resolve-SavedPath $settings.($p[0]) $p[1]
     if ($r.Changed) { $script:PathNotes += "$($settings.($p[0])) does not exist on this computer, using $(if ($r.Path) { $r.Path } else { 'the default' }) instead." }
     $settings.($p[0]) = $r.Path
@@ -475,15 +475,15 @@ function Show-ToolPage([string]$Nav) {
     $cards = @(); $table = $null
     switch ($Nav) {
         'NavPilot' {
-            $ro = @((Read-JsonFile (Join-Path $Root 'rollouts.json')).Rollouts | Where-Object { $_.App })
+            $ro = @((Read-JsonFile (Join-Path $script:CptData 'rollouts.json')).Rollouts | Where-Object { $_.App })
             $cards = @(@('Waiting', @($ro | Where-Object Status -eq 'Waiting').Count, 'in the pilot now'), @('Held', @($ro | Where-Object Status -eq 'Held').Count, 'need a look'), @('Promoted', @($ro | Where-Object Status -eq 'Promoted').Count, 'went to all targets'))
             $rows = foreach ($r in $ro) { $o = [pscustomobject]@{ App = $r.App; Pilot = $r.Pilot; Target = $r.Target; Note = $r.Note }; Set-Pill $o $r.Status $(switch ($r.Status) { 'Promoted' { 'good' } 'Held' { 'bad' } 'Waiting' { 'warn' } default { 'none' } }); $o }
             $table = @('Rollouts', @(@('Application', 'App', 220), @('Pilot', 'Pilot', 170), @('Target', 'Target', 170), @('Status', 'pill', 110), @('Note', 'Note', '*')), @($rows))
         }
         'NavVuln' {
-            $st = Read-JsonFile (Join-Path $Root 'vulnerabilities.json')
+            $st = Read-JsonFile (Join-Path $script:CptData 'vulnerabilities.json')
             $vs = @(if ($st) { $st.PSObject.Properties | ForEach-Object { $_.Value } })
-            $lib = @(Get-ChildItem -LiteralPath (Join-Path $Root 'fix-library') -Filter *.json -ErrorAction SilentlyContinue).Count
+            $lib = @(Get-ChildItem -LiteralPath (Join-Path $script:CptData 'fix-library') -Filter *.json -ErrorAction SilentlyContinue).Count
             $ai = Read-JsonFile (Join-Path $env:APPDATA 'CustomizedPatchingTool\ai-settings.json')
             $prov = if ($ai.Provider) { switch ($ai.Provider) { 'OpenAI' { 'ChatGPT' } 'Ollama' { 'Local AI (Ollama)' } default { $ai.Provider } } } else { 'Not set (optional)' }
             $cards = @(@('Approved fixes', @($vs | Where-Object Status -eq 'Approved').Count, "$(@($vs | Where-Object Status -eq 'Rejected').Count) rejected"), @('Your fix library', $lib, 'fixes reused automatically'), @('AI', $prov, 'Copy prompt works without any key'))
@@ -493,9 +493,9 @@ function Show-ToolPage([string]$Nav) {
             $table = @('Reviewed vulnerabilities', @(@('Plugin', 'Id', 80), @('Vulnerability', 'Name', '*'), @('Severity', 'sev', 110), @('Status', 'pill', 110), @('By', 'By', 230)), @($rows))
         }
         'NavScripts' {
-            $user = @(Get-ChildItem -LiteralPath (Join-Path $Root 'script-library') -Filter *.json -ErrorAction SilentlyContinue).Count
+            $user = @(Get-ChildItem -LiteralPath (Join-Path $script:CptData 'script-library') -Filter *.json -ErrorAction SilentlyContinue).Count
             $all = '-'; if ($script:SccmModule) { try { $all = & $script:SccmModule { @(Get-ScriptLibrary).Count } } catch { } }
-            $runs = @(try { (Get-Content -LiteralPath (Join-Path $Root 'script-runs.json') -Raw -ErrorAction Stop | ConvertFrom-Json) } catch { })
+            $runs = @(try { (Get-Content -LiteralPath (Join-Path $script:CptData 'script-runs.json') -Raw -ErrorAction Stop | ConvertFrom-Json) } catch { })
             $cards = @(@('Scripts in the library', $all, 'built-in and yours'), @('Your scripts', $user, 'saved with versions'), @('Runs in SCCM', $runs.Count, 'see Results'))
         }
         'NavSchedule' {
@@ -546,7 +546,7 @@ $script:WinCatChecks = [ordered]@{}
 $script:WinCatSaved = @(Get-PrefValue 'WinCatalog' @())
 function Show-WinCatalog {
     $El.WinCatList.Children.Clear(); $script:WinCatChecks = [ordered]@{}
-    $f = Join-Path $Root 'sccm-products.json'; $all = @()
+    $f = Join-Path $script:CptData 'sccm-products.json'; $all = @()
     if (Test-Path -LiteralPath $f) { try { $all = @(Get-Content -LiteralPath $f -Raw | ConvertFrom-Json) } catch { } }
     $q = $El.WinProdFind.Text.Trim()
     $shown = @($all | Where-Object { $_.Name -and ((-not $El.WinCatSyncedOnly.IsChecked) -or $_.Subscribed -or $script:WinCatSaved -contains $_.Name) -and (-not $q -or $_.Name -like "*$q*") })
@@ -789,7 +789,7 @@ $El.AppsGrid.Add_MouseDoubleClick({ $r = $El.AppsGrid.SelectedItem; if ($r -and 
 $El.AppsSites.Add_Click({
     $lines = @('Customized Patching Tool - sites to allow for the added applications (HTTPS, port 443)', '', 'cdn.winget.microsoft.com   (Microsoft winget catalog: latest versions and checksums)', '') +
              @($script:Added | ForEach-Object { $e = $catalog[$_.WingetId]; '{0,-45} {1}' -f $e.Name, $e.DownloadHost })
-    $file = Join-Path ([IO.Path]::GetTempPath()) 'SimplePatchingTool_SitesToAllow.txt'
+    $file = Join-Path (Get-CptDataFolder 'work') 'SimplePatchingTool_SitesToAllow.txt'
     $lines | Set-Content -Path $file -Encoding UTF8; Start-Process notepad.exe $file
 })
 $El.AppsSchedule.Add_Click({ Show-ScheduleDialog })
@@ -805,7 +805,7 @@ function Start-Run([bool]$CheckOnly) {
     $problems = @($problems | Where-Object { $_ })
     if ($problems) { Show-Message "Please fix this first on the Settings page:`n`n$($problems -join "`n`n")" $script:ToolName 'Warning'; return }
     $target = (ConvertTo-PlainPath $El.SetTarget.Text).TrimEnd('\')
-    $found = Find-ExistingDownloads $target @($Root, (Join-Path $Root 'Downloads'), (Split-Path $target -Parent), (Join-Path $target 'Downloads'))
+    $found = Find-ExistingDownloads $target @($Root, (Join-Path $script:CptData 'Downloads'), (Split-Path $target -Parent), (Join-Path $target 'Downloads'))
     if ($found) {
         $list = ($found.Products | ForEach-Object { "  $_" }) -join "`n"
         $a = [Windows.MessageBox]::Show($win, "Installers downloaded earlier were found in another folder:`n$($found.Folder)`n`n$list`n`nMove them to the installers folder`n$target`nso they are not downloaded again?", $script:ToolName, 'YesNoCancel', 'Question')
@@ -1134,7 +1134,7 @@ function Update-Dashboard {
         $o = [pscustomobject]@{ Key = $r.Key; Title = $r.Title; Type = 'Windows'; Go = 'NavWinUpd' }
         Set-Pill $o $r.Sev $r.SevKind -Sev; Set-Pill $o $r.Pill $r.PillKind; [void]$attn.Add($o)
     }
-    $ro = @((Read-JsonFile (Join-Path $Root 'rollouts.json')).Rollouts | Where-Object { $_.App })
+    $ro = @((Read-JsonFile (Join-Path $script:CptData 'rollouts.json')).Rollouts | Where-Object { $_.App })
     foreach ($r in @($ro | Where-Object Status -in 'Waiting', 'Held')) {
         $o = [pscustomobject]@{ Key = $r.App; Title = "pilot $($r.Pilot) then $($r.Target)"; Type = 'Pilot'; Go = 'NavPilot' }
         Set-Pill $o '-' 'none' -Sev; Set-Pill $o $r.Status $(if ($r.Status -eq 'Held') { 'bad' } else { 'warn' }); [void]$attn.Add($o)
@@ -1258,7 +1258,7 @@ $script:ConsoleTimer.Add_Tick({ $r = Read-ConsoleRequest; if ($r) { Invoke-Conso
 $El.SetConsole.Add_Click({
     $inst = Join-Path $Root 'Install-ConsoleExtension.ps1'
     try {
-        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$inst`""
+        Start-Process powershell.exe -Verb RunAs -ArgumentList ((ConvertTo-CptArgumentString (@(Get-CptPowerShellArgs) + '-NoExit')) + " -File `"$inst`"")
         $El.SetMsg.Text = 'Adding the menu to the SCCM console (as administrator). Restart the console when it is done.'
     } catch { $El.SetMsg.Text = "Not added: $($_.Exception.Message)" }
 })
@@ -1305,12 +1305,11 @@ if ($Probe) {
     [void]$win.ShowDialog()
     return
 }
-Hide-ConsoleWindow
 $script:WindowStarted = $true
 [void](Read-ConsoleRequest)   # an old request left over from before this window: ignore it
 $win.Add_ContentRendered({ $script:ConsoleTimer.Start(); if ($script:ConsoleReq) { $r = $script:ConsoleReq; $script:ConsoleReq = $null; Invoke-ConsoleRequest $r } })
 [void]$win.ShowDialog()
 if ($script:OpenClassic) {
     try { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } catch { }
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $Root 'PatchingTool-GUI.ps1')`" -Classic"
+    Start-CptWindow 'PatchingTool-GUI.ps1' @('-Classic')   # through the signed launcher when installed
 }

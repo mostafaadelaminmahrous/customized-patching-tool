@@ -12,6 +12,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Build the launchers and CptNative.dll (csc.exe of the .NET Framework)
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\src\Build-Binaries.ps1
+
+      - name: Launch modes, data folder and signing (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-ToolHost.ps1
+
+      - name: Print the built binaries (base64, for the release build)
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($n in 'CustomizedPatchingTool.exe', 'CustomizedPatchingTool-SCCM.exe', 'CptNative.dll') {
+            Write-Host "BIN-BEGIN $n"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($n)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host $_ }; Write-Host "BIN-END $n"
+          }
+
       - name: Tenable feature (offline, Windows PowerShell 5.1)
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Tenable.ps1
