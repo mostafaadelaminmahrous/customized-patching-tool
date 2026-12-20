@@ -180,7 +180,7 @@ public static class Program {
         servers = HostList.Parse(string.Join("\n", servers));
         if (a.Has("nogui")) return Cli(a, servers);
         Ui.SetAppId("AgentPorts");
-        Ui.Motion = SystemParameters.ClientAreaAnimation && !a.Has("test");
+        Ui.Motion = SystemParameters.ClientAreaAnimation && (!a.Has("test") || a.Has("motion"));
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         app.DispatcherUnhandledException += (s, e) => { e.Handled = true; Ui.Crash(e.Exception, a, "SccmPortChecker"); app.Shutdown(4); };
         try {
@@ -548,7 +548,7 @@ public sealed class MainWindow : Window {
   <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='*'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
 
   <!-- header -->
-  <Border Background='{DynamicResource Header}' Padding='28,14'>
+  <Border Background='{DynamicResource Header}' Padding='28,12'>
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width='Auto'/><ColumnDefinition Width='*'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>
       <Grid Width='44' Height='44' VerticalAlignment='Center'>
@@ -570,10 +570,13 @@ public sealed class MainWindow : Window {
   </Border>
 
   <!-- body -->
-  <Grid Grid.Row='1' Margin='24,18,24,14'>
+  <!-- the body fills the window; on a small screen (150% on a laptop) it keeps a usable size and scrolls -->
+  <ScrollViewer Grid.Row='1' x:Name='BodyScroll' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Disabled' Focusable='False'>
+  <Border Padding='24,16,24,12' MinHeight='610' Height='{Binding ViewportHeight, ElementName=BodyScroll}'>
+  <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width='300'/><ColumnDefinition Width='18'/><ColumnDefinition Width='*'/></Grid.ColumnDefinitions>
     <Grid>
-      <Grid.RowDefinitions><RowDefinition Height='*' MinHeight='170'/><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height='*' MinHeight='200'/><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
       <Border x:Name='CardServers' Style='{DynamicResource Card}'>
         <DockPanel>
           <StackPanel DockPanel.Dock='Top' Margin='0,0,0,8'>
@@ -588,7 +591,7 @@ public sealed class MainWindow : Window {
             <Button x:Name='BtnClear' Grid.Column='1' Content='Clear' Margin='8,0,0,0'/>
             <TextBlock x:Name='CountText' Grid.Column='2' Style='{DynamicResource SubText}' TextWrapping='NoWrap' HorizontalAlignment='Right' VerticalAlignment='Center'/>
           </Grid>
-          <TextBox x:Name='ServerBox' Style='{DynamicResource FieldBox}' AcceptsReturn='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
+          <TextBox x:Name='ServerBox' MinHeight='64' Style='{DynamicResource FieldBox}' AcceptsReturn='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
         </DockPanel>
       </Border>
       <Border x:Name='CardPorts' Grid.Row='1' Style='{DynamicResource Card}' Margin='0,14,0,0'>
@@ -608,7 +611,7 @@ public sealed class MainWindow : Window {
     </Grid>
 
     <Grid Grid.Column='2'>
-      <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/><RowDefinition Height='250' MinHeight='160'/><RowDefinition Height='*' MinHeight='140'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/><RowDefinition Height='1.1*' MinHeight='150'/><RowDefinition Height='*' MinHeight='120'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
       <UniformGrid x:Name='Tiles' Columns='4'>
         <Border Style='{DynamicResource Card}' Padding='16,10' Margin='0,0,6,0'><StackPanel><TextBlock x:Name='NumServers' Text='-' Style='{StaticResource TileNum}'/><TextBlock Text='Servers' Style='{StaticResource TileLbl}'/></StackPanel></Border>
         <Border Style='{DynamicResource Card}' Padding='16,10' Margin='6,0,6,0'><StackPanel><TextBlock x:Name='NumOpen' Text='-' Style='{StaticResource TileNum}' Foreground='{DynamicResource OkFg}'/><TextBlock Text='Open' Style='{StaticResource TileLbl}'/></StackPanel></Border>
@@ -661,6 +664,8 @@ public sealed class MainWindow : Window {
       </Grid>
     </Grid>
   </Grid>
+  </Border>
+  </ScrollViewer>
 
   <!-- footer -->
   <Border Grid.Row='2' Background='White' BorderBrush='{DynamicResource Line}' BorderThickness='0,1,0,0' Padding='16,6'>

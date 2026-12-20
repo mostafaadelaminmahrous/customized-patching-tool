@@ -709,6 +709,43 @@ public static class Ui {
     <Setter Property='Background' Value='#1B2430'/><Setter Property='Foreground' Value='White'/><Setter Property='BorderThickness' Value='0'/><Setter Property='Padding' Value='10,6'/><Setter Property='MaxWidth' Value='440'/>
     <Setter Property='ContentTemplate'><Setter.Value><DataTemplate><TextBlock Text='{Binding}' TextWrapping='Wrap'/></DataTemplate></Setter.Value></Setter>
   </Style>
+  <!-- thin modern scroll bars -->
+  <Style x:Key='SbPage' TargetType='RepeatButton'>
+    <Setter Property='Focusable' Value='False'/><Setter Property='IsTabStop' Value='False'/>
+    <Setter Property='Template'><Setter.Value><ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'/></ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key='SbThumb' TargetType='Thumb'>
+    <Setter Property='Focusable' Value='False'/><Setter Property='IsTabStop' Value='False'/>
+    <Setter Property='Template'><Setter.Value>
+      <ControlTemplate TargetType='Thumb'>
+        <Border x:Name='t' CornerRadius='4' Background='#C3CCD8' Margin='2'/>
+        <ControlTemplate.Triggers>
+          <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='t' Property='Background' Value='#97A6B8'/></Trigger>
+          <Trigger Property='IsDragging' Value='True'><Setter TargetName='t' Property='Background' Value='#7F8FA3'/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <ControlTemplate x:Key='VSb' TargetType='ScrollBar'>
+    <Track x:Name='PART_Track' IsDirectionReversed='True'>
+      <Track.DecreaseRepeatButton><RepeatButton Style='{StaticResource SbPage}' Command='ScrollBar.PageUpCommand'/></Track.DecreaseRepeatButton>
+      <Track.IncreaseRepeatButton><RepeatButton Style='{StaticResource SbPage}' Command='ScrollBar.PageDownCommand'/></Track.IncreaseRepeatButton>
+      <Track.Thumb><Thumb Style='{StaticResource SbThumb}'/></Track.Thumb>
+    </Track>
+  </ControlTemplate>
+  <ControlTemplate x:Key='HSb' TargetType='ScrollBar'>
+    <Track x:Name='PART_Track' IsDirectionReversed='False'>
+      <Track.DecreaseRepeatButton><RepeatButton Style='{StaticResource SbPage}' Command='ScrollBar.PageLeftCommand'/></Track.DecreaseRepeatButton>
+      <Track.IncreaseRepeatButton><RepeatButton Style='{StaticResource SbPage}' Command='ScrollBar.PageRightCommand'/></Track.IncreaseRepeatButton>
+      <Track.Thumb><Thumb Style='{StaticResource SbThumb}'/></Track.Thumb>
+    </Track>
+  </ControlTemplate>
+  <Style TargetType='ScrollBar'>
+    <Setter Property='Background' Value='Transparent'/><Setter Property='Width' Value='10'/><Setter Property='MinWidth' Value='10'/><Setter Property='Template' Value='{StaticResource VSb}'/>
+    <Style.Triggers>
+      <Trigger Property='Orientation' Value='Horizontal'><Setter Property='Width' Value='Auto'/><Setter Property='MinWidth' Value='0'/><Setter Property='Height' Value='10'/><Setter Property='MinHeight' Value='10'/><Setter Property='Template' Value='{StaticResource HSb}'/></Trigger>
+    </Style.Triggers>
+  </Style>
 </ResourceDictionary>";
 }
 }

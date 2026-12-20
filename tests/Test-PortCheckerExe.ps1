@@ -103,6 +103,12 @@ $cli = Join-Path $out 'cli-sccm'
 $code = Run $sccm @('/nogui', '/agents:127.0.0.1', '/ports:135,2701', "/out:$cli")
 Check 'SccmToAgentPortChecker /nogui: exit 1 when a port is closed' ($code -eq 1 -and @(Get-ChildItem $cli -Filter *.csv -ErrorAction SilentlyContinue).Count -eq 1) "(exit $code)"
 
+# With motion on (as on a normal PC): the animations load and run without an error.
+$code = Run $agent @("/test:$out", "/tag:-$Tag-motion", '/demo', '/motion')
+Check 'SccmPortChecker with animations' ($code -eq 0) "(exit $code)"
+$code = Run $sccm @("/test:$out", "/tag:-$Tag-motion", '/demo', '/motion')
+Check 'SccmToAgentPortChecker with animations' ($code -eq 0) "(exit $code)"
+
 $listener.Stop()
 
 # ---------------------------------------------------------------- 4. nothing in TEMP

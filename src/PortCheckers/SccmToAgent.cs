@@ -244,7 +244,7 @@ public static class Program {
         hosts = HostList.Parse(string.Join("\n", hosts));
         if (a.Has("nogui")) return Cli(a, hosts);
         Ui.SetAppId("SccmPorts");
-        Ui.Motion = SystemParameters.ClientAreaAnimation && !a.Has("test");
+        Ui.Motion = SystemParameters.ClientAreaAnimation && (!a.Has("test") || a.Has("motion"));
         var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
         app.DispatcherUnhandledException += (s, e) => { e.Handled = true; Ui.Crash(e.Exception, a, "SccmToAgentPortChecker"); app.Shutdown(4); };
         try {
@@ -306,8 +306,7 @@ public sealed class MainWindow : Window {
         string only = a.Get("ports", "");
         var start = only.Length > 0 ? Engine.Pick(only).Select(p => p.Key).ToList() : null;
         foreach (PortDef p in Engine.Ports) {
-            var cb = new CheckBox { Content = p.Chip + (p.Kind == PortKind.Tcp ? " " + p.Name : ""), IsChecked = start != null ? start.Contains(p.Key) : p.Default, ToolTip = p.Label + ": " + p.Purpose };
-            if (p.Kind == PortKind.Icmp) cb.Content = "Ping";
+            var cb = new CheckBox { Content = p.Kind == PortKind.Tcp ? p.Port + " " + p.Name : (p.Kind == PortKind.Wmi ? "RPC dynamic" : "Ping"), IsChecked = start != null ? start.Contains(p.Key) : p.Default, ToolTip = p.Label + ": " + p.Purpose };
             cb.SetResourceReference(StyleProperty, "Chip");
             portPanel.Children.Add(cb); chips[p.Key] = cb;
         }
@@ -399,7 +398,7 @@ public sealed class MainWindow : Window {
 
     void UpdateMerge() {
         var src = imported.Select(h => h.From).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        mergeText.Text = src.Count == 0 ? "Run this checker on each SCCM server, then add their CSV reports here: one ticket covers every server." : "Added: " + string.Join(", ", src);
+        mergeText.Text = src.Count == 0 ? "Run it on each SCCM server, then add their CSV reports: one ticket for all." : "Added: " + string.Join(", ", src);
         btnUnmerge.Visibility = src.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -565,7 +564,7 @@ public sealed class MainWindow : Window {
         UpdateMerge();
         ShowAll(true);
         Summary("6 agent(s) from CM01 and DP02: 3 need a firewall rule (6 port(s) to open).  1 offline or not found.", "Bad");
-        saved = "x"; savedText.Text = "Report saved next to the checker: Reports\\SCCM-to-Agent-Ports-CM01.html";
+        saved = "x"; btnOpen.IsEnabled = btnFolder.IsEnabled = true; savedText.Text = "Report saved next to the checker: Reports\\SCCM-to-Agent-Ports-CM01.html";
     }
 
     // ---------------------------------------------------------------- layout
@@ -626,7 +625,7 @@ public sealed class MainWindow : Window {
   <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='*'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
 
   <!-- header -->
-  <Border Background='{DynamicResource Header}' Padding='28,14'>
+  <Border Background='{DynamicResource Header}' Padding='28,12'>
     <Grid>
       <Grid.ColumnDefinitions><ColumnDefinition Width='Auto'/><ColumnDefinition Width='*'/><ColumnDefinition Width='Auto'/></Grid.ColumnDefinitions>
       <Grid Width='44' Height='44' VerticalAlignment='Center'>
@@ -648,10 +647,13 @@ public sealed class MainWindow : Window {
   </Border>
 
   <!-- body -->
-  <Grid Grid.Row='1' Margin='24,18,24,14'>
+  <!-- the body fills the window; on a small screen (150% on a laptop) it keeps a usable size and scrolls -->
+  <ScrollViewer Grid.Row='1' x:Name='BodyScroll' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Disabled' Focusable='False'>
+  <Border Padding='24,16,24,12' MinHeight='650' Height='{Binding ViewportHeight, ElementName=BodyScroll}'>
+  <Grid>
     <Grid.ColumnDefinitions><ColumnDefinition Width='300'/><ColumnDefinition Width='18'/><ColumnDefinition Width='*'/></Grid.ColumnDefinitions>
     <Grid>
-      <Grid.RowDefinitions><RowDefinition Height='*' MinHeight='150'/><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height='*' MinHeight='190'/><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/></Grid.RowDefinitions>
       <Border x:Name='CardAgents' Style='{DynamicResource Card}'>
         <DockPanel>
           <StackPanel DockPanel.Dock='Top' Margin='0,0,0,8'>
@@ -666,7 +668,7 @@ public sealed class MainWindow : Window {
             <Button x:Name='BtnClear' Grid.Column='1' Content='Clear' Margin='8,0,0,0'/>
             <TextBlock x:Name='CountText' Grid.Column='2' Style='{DynamicResource SubText}' TextWrapping='NoWrap' HorizontalAlignment='Right' VerticalAlignment='Center'/>
           </Grid>
-          <TextBox x:Name='HostBox' Style='{DynamicResource FieldBox}' AcceptsReturn='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
+          <TextBox x:Name='HostBox' MinHeight='64' Style='{DynamicResource FieldBox}' AcceptsReturn='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
         </DockPanel>
       </Border>
       <Border x:Name='CardPorts' Grid.Row='1' Style='{DynamicResource Card}' Margin='0,14,0,0'>
@@ -681,7 +683,7 @@ public sealed class MainWindow : Window {
           <WrapPanel x:Name='PortPanel'/>
         </StackPanel>
       </Border>
-      <Border x:Name='CardMerge' Grid.Row='2' Style='{DynamicResource Card}' Margin='0,14,0,0' Padding='16,12'>
+      <Border x:Name='CardMerge' Grid.Row='2' Style='{DynamicResource Card}' Margin='0,12,0,0' Padding='16,10'>
         <StackPanel>
           <TextBlock Text='Other SCCM servers' Style='{DynamicResource H2}'/>
           <TextBlock x:Name='MergeText' Style='{DynamicResource SubText}' Margin='0,2,0,8'/>
@@ -702,7 +704,7 @@ public sealed class MainWindow : Window {
     </Grid>
 
     <Grid Grid.Column='2'>
-      <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/><RowDefinition Height='2*' MinHeight='180'/><RowDefinition Height='*' MinHeight='130'/></Grid.RowDefinitions>
+      <Grid.RowDefinitions><RowDefinition Height='Auto'/><RowDefinition Height='Auto'/><RowDefinition Height='*' MinHeight='150'/><RowDefinition Height='190'/></Grid.RowDefinitions>
       <UniformGrid x:Name='Tiles' Columns='4'>
         <Border Style='{DynamicResource Card}' Padding='16,10' Margin='0,0,6,0'><StackPanel><TextBlock x:Name='NumAgents' Text='-' Style='{StaticResource TileNum}'/><TextBlock Text='Agents' Style='{StaticResource TileLbl}'/></StackPanel></Border>
         <Border Style='{DynamicResource Card}' Padding='16,10' Margin='6,0,6,0'><StackPanel><TextBlock x:Name='NumOk' Text='-' Style='{StaticResource TileNum}' Foreground='{DynamicResource OkFg}'/><TextBlock Text='All open' Style='{StaticResource TileLbl}'/></StackPanel></Border>
@@ -754,6 +756,8 @@ public sealed class MainWindow : Window {
       </Border>
     </Grid>
   </Grid>
+  </Border>
+  </ScrollViewer>
 
   <!-- footer -->
   <Border Grid.Row='2' Background='White' BorderBrush='{DynamicResource Line}' BorderThickness='0,1,0,0' Padding='16,6'>
