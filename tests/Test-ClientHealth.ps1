@@ -164,7 +164,7 @@ $h2 = New-PortScanHtml $two $p445
 Check 'several servers: report has a From column' ($h2 -match '<th>From</th>' -and $h2 -match 'DP02')
 
 # 6b. All agents from SCCM: verdicts from SMS_CombinedDeviceResources + SMS_CH_ClientSummary rows.
-$now = Get-Date '2026-12-04 12:00'
+$now = (Get-Date).Date.AddHours(12)   # sample data relative to today (the window compares with the clock)
 $dev = @(
     [pscustomobject]@{ ResourceID = 1; Name = 'WS-OK-01'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 1; ClientVersion = '5.0.9132.1000'; LastActiveTime = $now.AddHours(-2); LastPolicyRequest = $now.AddHours(-3); LastHardwareScan = $now.AddDays(-2); CNIsOnline = $true; LastMPServerName = 'CM01.contoso.local'; DeviceOS = 'Microsoft Windows NT Workstation 10.0' }
     [pscustomobject]@{ ResourceID = 2; Name = 'WS-NOAGENT'; IsClient = 0; ClientActiveStatus = $null; ClientCheckPass = $null; ClientVersion = ''; DeviceOS = '' }
@@ -172,7 +172,7 @@ $dev = @(
     [pscustomobject]@{ ResourceID = 4; Name = 'SRV-CHKFAIL'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 2; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = $now.AddHours(-5); LastHardwareScan = $now.AddDays(-1) }
     [pscustomobject]@{ ResourceID = 5; Name = 'WS-OLDVER'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 1; ClientVersion = '5.0.9068.1008'; LastPolicyRequest = $now.AddHours(-5); LastHardwareScan = $now.AddDays(-1) }
     [pscustomobject]@{ ResourceID = 6; Name = 'WS-STALE'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 1; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = $now.AddDays(-12); LastHardwareScan = $now.AddDays(-30) }
-    [pscustomobject]@{ ResourceID = 7; Name = 'WS-EVALFAIL'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = $null; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = '2026-12-04 08:00:00'; LastHardwareScan = $now.AddDays(-1) }
+    [pscustomobject]@{ ResourceID = 7; Name = 'WS-EVALFAIL'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = $null; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = $now.AddHours(-4).ToString('yyyy-MM-dd HH:mm:ss'); LastHardwareScan = $now.AddDays(-1) }
 )
 $sum = @([pscustomobject]@{ ResourceID = 7; LastHealthEvaluationResult = 3; ClientStateDescription = 'Active/Fail' })
 $ar = @(ConvertTo-SccmAgentRows ([pscustomobject]@{ Devices = $dev; Summary = $sum }) @{ PolicyDays = 7; InventoryDays = 14; Now = $now })
