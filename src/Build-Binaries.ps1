@@ -23,7 +23,7 @@ $jobs = @(
 )
 foreach ($j in $jobs) {
     $out = Join-Path $OutFolder $j.Out
-    & $csc @($j.Args + "/out:$out")
+    & $csc @(@("/out:$out") + $j.Args)
     if ($LASTEXITCODE) { throw "Build of $($j.Out) failed." }
     Write-Host ("Built {0,-34} {1,8:N0} bytes" -f $j.Out, (Get-Item $out).Length)
 }

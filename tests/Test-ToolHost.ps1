@@ -24,7 +24,8 @@ try {
     Set-CptLaunchMode Auto
     $w = New-CptWorkScript "'hello from work'" 'cpt-test'
     Check 'work script is in the data folder, not TEMP' ($w.Path -like "$env:CPT_DATA\work\cpt-test-*.ps1" -and (Test-Path $w.Path)) $w.Path
-    $o = & powershell.exe @(Get-CptPowerShellArgs -NonInteractive -Bypass $w.Bypass) -File $w.Path
+    $psArgs = @(Get-CptPowerShellArgs -NonInteractive -Bypass $w.Bypass) + @('-File', $w.Path)
+    $o = & powershell.exe @psArgs
     Check 'work script runs' ("$o" -eq 'hello from work') "$o"
 
     # 2. Old saved files are copied to the data folder once (settings next to the scripts of an older copy).
@@ -38,8 +39,8 @@ try {
 
     # 3. Signed copy: a self-signed code-signing certificate, trusted on this (CI) machine.
     $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=CPT Test Signing' -CertStoreLocation Cert:\CurrentUser\My -NotAfter (Get-Date).AddDays(2)
-    $store = New-Object Security.Cryptography.X509Certificates.X509Store('Root', 'LocalMachine'); $store.Open('ReadWrite'); $store.Add($cert); $store.Close()
-    $store = New-Object Security.Cryptography.X509Certificates.X509Store('TrustedPublisher', 'LocalMachine'); $store.Open('ReadWrite'); $store.Add($cert); $store.Close()
+    $cer = Join-Path $tmp 'test-signing.cer'; [IO.File]::WriteAllBytes($cer, $cert.Export('Cert'))
+    foreach ($st in 'Root', 'TrustedPublisher') { $null = & certutil.exe -f -addstore $st $cer; Check "trust the test certificate ($st)" ($LASTEXITCODE -eq 0) "certutil exit $LASTEXITCODE" }
     $signed = Join-Path $tmp 'signed'; New-Item -ItemType Directory -Force -Path $signed | Out-Null
     Copy-Item (Join-Path $root 'ToolHost.ps1'), (Join-Path $root 'CustomizedPatchingTool.exe') $signed
     # A stand-in window script: writes how it was started.
@@ -81,7 +82,7 @@ try {
 } finally {
     try { Set-ExecutionPolicy -Scope CurrentUser $oldPolicy -Force } catch { }
     if ($cert) {
-        foreach ($s in 'Root', 'TrustedPublisher') { try { $st = New-Object Security.Cryptography.X509Certificates.X509Store($s, 'LocalMachine'); $st.Open('ReadWrite'); $st.Remove($cert); $st.Close() } catch { } }
+        foreach ($s in 'Root', 'TrustedPublisher') { $null = & certutil.exe -delstore $s $cert.Thumbprint 2>&1 }
         Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -ErrorAction SilentlyContinue
     }
     Remove-Item Env:\CPT_DATA, Env:\CPT_LAUNCHER_NOUI -ErrorAction SilentlyContinue
