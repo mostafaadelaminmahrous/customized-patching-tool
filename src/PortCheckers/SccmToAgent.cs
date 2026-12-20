@@ -573,8 +573,8 @@ public sealed class MainWindow : Window {
         <DataTemplate.Triggers>
           <DataTrigger Binding='{Binding Fresh}' Value='True'>
             <DataTrigger.EnterActions><BeginStoryboard><Storyboard>
-              <DoubleAnimation Storyboard.TargetName='sc' Storyboard.TargetProperty='ScaleX' From='0.55' To='1' Duration='0:0:0.42'><DoubleAnimation.EasingFunction><BackEase EasingMode='EaseOut' Amplitude='0.4'/></DoubleAnimation.EasingFunction></DoubleAnimation>
-              <DoubleAnimation Storyboard.TargetName='sc' Storyboard.TargetProperty='ScaleY' From='0.55' To='1' Duration='0:0:0.42'><DoubleAnimation.EasingFunction><BackEase EasingMode='EaseOut' Amplitude='0.4'/></DoubleAnimation.EasingFunction></DoubleAnimation>
+              <DoubleAnimation Storyboard.TargetName='cb' Storyboard.TargetProperty='(UIElement.RenderTransform).(ScaleTransform.ScaleX)' From='0.55' To='1' Duration='0:0:0.42'><DoubleAnimation.EasingFunction><BackEase EasingMode='EaseOut' Amplitude='0.4'/></DoubleAnimation.EasingFunction></DoubleAnimation>
+              <DoubleAnimation Storyboard.TargetName='cb' Storyboard.TargetProperty='(UIElement.RenderTransform).(ScaleTransform.ScaleY)' From='0.55' To='1' Duration='0:0:0.42'><DoubleAnimation.EasingFunction><BackEase EasingMode='EaseOut' Amplitude='0.4'/></DoubleAnimation.EasingFunction></DoubleAnimation>
               <DoubleAnimation Storyboard.TargetName='cb' Storyboard.TargetProperty='Opacity' From='0' To='1' Duration='0:0:0.3'/>
             </Storyboard></BeginStoryboard></DataTrigger.EnterActions>
           </DataTrigger>
@@ -593,7 +593,7 @@ public sealed class MainWindow : Window {
       <ItemsControl.ItemTemplate>
         <DataTemplate>
           <Border x:Name='cb' Height='34' Margin='3,0' CornerRadius='8' Background='{Binding Bg}' ToolTip='{Binding Tip}' RenderTransformOrigin='0.5,0.5'>
-            <Border.RenderTransform><ScaleTransform x:Name='sc'/></Border.RenderTransform>
+            <Border.RenderTransform><ScaleTransform/></Border.RenderTransform>
             <TextBlock Text='{Binding T}' Foreground='{Binding Fg}' FontSize='12' FontWeight='SemiBold' HorizontalAlignment='Center' VerticalAlignment='Center'/>
           </Border>{ANIM}
         </DataTemplate>

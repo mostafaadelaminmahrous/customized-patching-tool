@@ -584,13 +584,12 @@ public static class Ui {
     <Setter Property='Template'><Setter.Value>
       <ControlTemplate TargetType='Button'>
         <Border x:Name='b' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='8' Padding='{TemplateBinding Padding}' RenderTransformOrigin='0.5,0.5'>
-          <Border.RenderTransform><ScaleTransform x:Name='sc'/></Border.RenderTransform>
           <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
         </Border>
         <ControlTemplate.Triggers>
           <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource AccentSoft}'/><Setter TargetName='b' Property='BorderBrush' Value='{DynamicResource AccentMid}'/></Trigger>
           <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='BorderBrush' Value='{DynamicResource Accent}'/><Setter TargetName='b' Property='BorderThickness' Value='2'/></Trigger>
-          <Trigger Property='IsPressed' Value='True'><Setter TargetName='sc' Property='ScaleX' Value='0.97'/><Setter TargetName='sc' Property='ScaleY' Value='0.97'/></Trigger>
+          <Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='RenderTransform'><Setter.Value><ScaleTransform ScaleX='0.97' ScaleY='0.97'/></Setter.Value></Setter></Trigger>
           <Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.45'/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>
@@ -602,13 +601,12 @@ public static class Ui {
     <Setter Property='Template'><Setter.Value>
       <ControlTemplate TargetType='Button'>
         <Border x:Name='b' Background='{TemplateBinding Background}' CornerRadius='10' Padding='{TemplateBinding Padding}' RenderTransformOrigin='0.5,0.5'>
-          <Border.RenderTransform><ScaleTransform x:Name='sc'/></Border.RenderTransform>
           <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
         </Border>
         <ControlTemplate.Triggers>
           <Trigger Property='IsMouseOver' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource AccentHover}'/></Trigger>
           <Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='b' Property='Background' Value='{DynamicResource AccentHover}'/></Trigger>
-          <Trigger Property='IsPressed' Value='True'><Setter TargetName='sc' Property='ScaleX' Value='0.98'/><Setter TargetName='sc' Property='ScaleY' Value='0.98'/></Trigger>
+          <Trigger Property='IsPressed' Value='True'><Setter TargetName='b' Property='RenderTransform'><Setter.Value><ScaleTransform ScaleX='0.98' ScaleY='0.98'/></Setter.Value></Setter></Trigger>
           <Trigger Property='IsEnabled' Value='False'><Setter TargetName='b' Property='Opacity' Value='0.55'/></Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>
