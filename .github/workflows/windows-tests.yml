@@ -34,7 +34,7 @@ jobs:
         if: always()
         shell: powershell
         run: |
-          foreach ($n in 'CustomizedPatchingTool.exe', 'CustomizedPatchingTool-SCCM.exe', 'CptNative.dll', 'setup\Setup.exe') {
+          foreach ($n in 'CustomizedPatchingTool.exe', 'CustomizedPatchingTool-SCCM.exe', 'CptNative.dll', 'setup\Setup.exe', 'portable\SccmPortChecker.exe', 'portable\SccmToAgentPortChecker.exe') {
             Write-Host "BIN-BEGIN $n"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($n)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host $_ }; Write-Host "BIN-END $n"
           }
 

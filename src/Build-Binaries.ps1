@@ -6,6 +6,7 @@
       CustomizedPatchingTool-SCCM.exe  launcher (Publish to SCCM window)
       CptNative.dll                    native helpers (winget index SQLite, DPI) used by the scripts
       setup\Setup.exe                  modern install wizard, shipped next to the MSI
+      portable\SccmPortChecker.exe, portable\SccmToAgentPortChecker.exe   launchers of the portable port checkers
     Sign them afterwards with Sign-Tool.ps1, together with the scripts.
 .EXAMPLE
     powershell -NoProfile -ExecutionPolicy Bypass -File src\Build-Binaries.ps1
@@ -20,6 +21,9 @@ $common = @('/nologo', '/optimize+', '/platform:anycpu', '/warn:4', "/win32icon:
 $jobs = @(
     @{ Out = 'CustomizedPatchingTool.exe'; Args = $common + @('/target:winexe', '/r:System.Windows.Forms.dll', (Join-Path $src 'Launcher.cs')) }
     @{ Out = 'CustomizedPatchingTool-SCCM.exe'; Args = $common + @('/target:winexe', '/define:SCCM', '/r:System.Windows.Forms.dll', (Join-Path $src 'Launcher.cs')) }
+    # The portable port checkers (each zip: its .exe next to its scripts, nothing installed, nothing in TEMP).
+    @{ Out = 'portable\SccmPortChecker.exe'; Args = $common + @('/target:winexe', '/define:AGENTPORTS', '/r:System.Windows.Forms.dll', (Join-Path $src 'Launcher.cs')) }
+    @{ Out = 'portable\SccmToAgentPortChecker.exe'; Args = $common + @('/target:winexe', '/define:SCCMPORTS', '/r:System.Windows.Forms.dll', (Join-Path $src 'Launcher.cs')) }
     @{ Out = 'CptNative.dll'; Args = @('/nologo', '/optimize+', '/platform:anycpu', '/target:library', (Join-Path $src 'CptNative.cs')) }
     # The modern install wizard; it goes next to the MSI, not into it (see src\Setup.cs).
     @{ Out = 'setup\Setup.exe'; Args = @('/nologo', '/optimize+', '/platform:anycpu', '/target:winexe', "/win32icon:$(Join-Path $src 'app.ico')", "/win32manifest:$(Join-Path $src 'setup.manifest')",

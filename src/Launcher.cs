@@ -6,6 +6,7 @@
 //   CustomizedPatchingTool.exe /window:health   SCCM agent health
 //   CustomizedPatchingTool.exe /window:sccmports SCCM to agent port checker
 //   CustomizedPatchingTool.exe /window:agentports SCCM port checker (agent to SCCM)
+//   SccmPortChecker.exe, SccmToAgentPortChecker.exe (/define:AGENTPORTS, SCCMPORTS): the portable port checkers
 //   Any other arguments are passed to the window's script (e.g. -Classic, -Page Tenable).
 //
 // Launch mode, %ProgramData%\CustomizedPatchingTool\launch-mode.txt (Auto when missing):
@@ -34,13 +35,23 @@ using Microsoft.Win32;
 [assembly: AssemblyFileVersion("1.1.0.0")]
 
 static class Launcher {
+#if AGENTPORTS
+    const string Title = "SCCM Port Checker";
+#elif SCCMPORTS
+    const string Title = "SCCM to Agent Port Checker";
+#else
     const string Title = "Customized Patching Tool";
+#endif
 
     [STAThread]
     static int Main(string[] args) {
         string dir = AppDomain.CurrentDomain.BaseDirectory;
 #if SCCM
         string window = "sccm";
+#elif AGENTPORTS
+        string window = "agentports";
+#elif SCCMPORTS
+        string window = "sccmports";
 #else
         string window = "main";
 #endif

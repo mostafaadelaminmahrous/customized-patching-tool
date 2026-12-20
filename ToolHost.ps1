@@ -146,8 +146,9 @@ function Set-CptWindowIdentity($Window, [string]$Kind = '') {
         if (-not ('CptShell.App' -as [type]) -and (Test-Path -LiteralPath $dll)) { Add-Type -Path $dll }
         if ('CptShell.App' -as [type]) { [void][CptShell.App]::SetCurrentProcessExplicitAppUserModelID((Get-CptAppId $Kind)) }
     } catch { }
-    $exe = Join-Path $PSScriptRoot 'CustomizedPatchingTool.exe'
-    if (-not $Window -or -not (Test-Path -LiteralPath $exe)) { return }
+    # The icon of the tool's launcher (the portable port checkers have their own launcher).
+    $exe = @('CustomizedPatchingTool.exe', 'SccmPortChecker.exe', 'SccmToAgentPortChecker.exe' | ForEach-Object { Join-Path $PSScriptRoot $_ } | Where-Object { Test-Path -LiteralPath $_ })[0]
+    if (-not $Window -or -not $exe) { return }
     try {
         Add-Type -AssemblyName System.Drawing
         $ico = [Drawing.Icon]::ExtractAssociatedIcon($exe)
