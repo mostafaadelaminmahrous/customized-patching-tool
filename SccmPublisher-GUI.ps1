@@ -1338,4 +1338,5 @@ if ($HostPage) {
 }
 Set-Branding $form 'Publish to SCCM'
 $script:WindowStarted = $true
+if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $form }   # tool icon in the taskbar
 [void]$form.ShowDialog()

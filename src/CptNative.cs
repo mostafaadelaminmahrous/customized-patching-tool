@@ -2,6 +2,7 @@
 // (signed) with the tool, so PowerShell never compiles C# while the tool runs (Add-Type -TypeDefinition).
 //   SptSqlite   - reads the winget catalog index with Windows' own winsqlite3.dll (CatalogCore.ps1)
 //   CptDpi.W    - whether this process is DPI aware (Branding.ps1)
+//   CptShell.App - the tool's taskbar identity (ToolHost.ps1)
 // Build: src\Build-Binaries.ps1
 using System.Reflection;
 using System;
@@ -18,6 +19,13 @@ using System.Text;
 namespace CptDpi {
     public static class W {
         [System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsProcessDPIAware();
+    }
+}
+
+namespace CptShell {
+    // The tool's own taskbar identity (otherwise its windows are grouped with powershell.exe, with PowerShell's icon).
+    public static class App {
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
     }
 }
 

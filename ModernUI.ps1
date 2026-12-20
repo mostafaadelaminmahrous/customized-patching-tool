@@ -1302,12 +1302,14 @@ if ($Probe) {
         $win.Close()
     })
     $script:WindowStarted = $true
+    if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win }   # tool icon in the taskbar
     [void]$win.ShowDialog()
     return
 }
 $script:WindowStarted = $true
 [void](Read-ConsoleRequest)   # an old request left over from before this window: ignore it
 $win.Add_ContentRendered({ $script:ConsoleTimer.Start(); if ($script:ConsoleReq) { $r = $script:ConsoleReq; $script:ConsoleReq = $null; Invoke-ConsoleRequest $r } })
+if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win }   # tool icon in the taskbar
 [void]$win.ShowDialog()
 if ($script:OpenClassic) {
     try { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } catch { }

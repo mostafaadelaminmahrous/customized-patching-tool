@@ -134,3 +134,23 @@ function Start-CptWindow([string]$Script, [string[]]$ScriptArgs = @()) {
 
 # Where a window writes why it could not start (the launcher shows the last lines).
 function Get-CptStartupLog { Join-Path (Get-CptDataFolder) 'startup-error.log' }
+
+# The tool's own icon and taskbar identity for a window (otherwise Windows shows PowerShell's icon and groups the
+# window with PowerShell). The ID matches the Start menu shortcuts the MSI creates.
+$script:CptAppId = 'MostafaAdelAmin.CustomizedPatchingTool'
+function Set-CptWindowIdentity($Window) {
+    try {
+        $dll = Join-Path $PSScriptRoot 'CptNative.dll'
+        if (-not ('CptShell.App' -as [type]) -and (Test-Path -LiteralPath $dll)) { Add-Type -Path $dll }
+        if ('CptShell.App' -as [type]) { [void][CptShell.App]::SetCurrentProcessExplicitAppUserModelID($script:CptAppId) }
+    } catch { }
+    $exe = Join-Path $PSScriptRoot 'CustomizedPatchingTool.exe'
+    if (-not $Window -or -not (Test-Path -LiteralPath $exe)) { return }
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $ico = [Drawing.Icon]::ExtractAssociatedIcon($exe)
+        if ($Window.GetType().FullName -eq 'System.Windows.Window' -or $Window.GetType().BaseType.FullName -eq 'System.Windows.Window') {
+            $Window.Icon = [Windows.Interop.Imaging]::CreateBitmapSourceFromHIcon($ico.Handle, [Windows.Int32Rect]::Empty, [Windows.Media.Imaging.BitmapSizeOptions]::FromEmptyOptions())
+        } else { $Window.Icon = $ico }
+    } catch { }
+}

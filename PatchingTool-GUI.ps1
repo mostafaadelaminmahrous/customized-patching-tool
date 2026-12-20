@@ -732,4 +732,5 @@ $btnSettings.Add_Click({ $menuSettings.Show($btnSettings, (New-Object Drawing.Po
 $tip.SetToolTip($btnSettings, 'Branding, reports and alerts')
 Set-BrandButton $btnStart; Set-BrandButton $btnCheck
 $script:WindowStarted = $true
+if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $form }   # tool icon in the taskbar
 [void]$form.ShowDialog()

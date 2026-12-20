@@ -530,6 +530,7 @@ if ($PortsOnly -and -not $HostPage) {
     }
     $script:ChWindowStarted = $true
     if ($env:SPT_TEST -eq 'clienthealth') { return }
+    if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $chWin }   # tool icon in the taskbar
     [void]$chWin.ShowDialog()
     return
 }
@@ -1164,6 +1165,7 @@ if (-not $HostPage) {
     $chForm.Add_FormClosing({ Save-ChState; Stop-ChPool; if ($script:PtSync) { $script:PtSync.Cancel = $true }; $script:AgTimer.Stop() })
     & $fit
     if ($env:SPT_TEST -eq 'clienthealth') { return }
+    if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $chForm }   # tool icon in the taskbar
     [void]$chForm.ShowDialog()
 } else {
     $chRootCtl.Add_HandleDestroyed({ Save-ChState; Stop-ChPool })
