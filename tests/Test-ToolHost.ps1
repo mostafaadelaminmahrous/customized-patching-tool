@@ -82,13 +82,13 @@ try {
     Set-CptLaunchMode Bypass
     $code = Start-Launcher
     Check 'launch mode Bypass still starts a changed copy (lab)' ($code -eq 0 -and (Test-Path $probe))
-    # Portable port checker: its own .exe next to its scripts, report written to the folder asked for (not TEMP).
+    # Portable port checker: one compiled .exe (no scripts next to it), report written to the folder asked for (not TEMP).
     $pp = Join-Path $env:CPT_DATA 'portable-test'; New-Item -ItemType Directory -Force -Path $pp | Out-Null
     $pexe = Join-Path $root 'portable\SccmPortChecker.exe'
     if (Test-Path $pexe) {
-        Copy-Item $pexe, (Join-Path $root 'SccmPortChecker.ps1'), (Join-Path $root 'ToolHost.ps1') $pp
+        Copy-Item $pexe $pp
         $rep = Join-Path $pp 'reports'; New-Item -ItemType Directory -Force -Path $rep | Out-Null
-        $pr = Start-Process (Join-Path $pp 'SccmPortChecker.exe') -ArgumentList '-Servers', '127.0.0.1', '-Ports', '135', '-NoGui', '-OutFolder', "`"$rep`"" -Wait -PassThru
+        $pr = Start-Process (Join-Path $pp 'SccmPortChecker.exe') -ArgumentList '/nogui', '/servers:127.0.0.1', '/ports:135', '/nodc', "`"/out:$rep`"" -Wait -PassThru
         Check 'portable port checker runs from its own .exe and saves its report there' (@(Get-ChildItem $rep -Filter 'SCCM-Ports-*.html').Count -eq 1) "exit $($pr.ExitCode)"
     } else { $fail++; Say "FAIL  portable\SccmPortChecker.exe was not built" }
     Set-CptLaunchMode Auto
