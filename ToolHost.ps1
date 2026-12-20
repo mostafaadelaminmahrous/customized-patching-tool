@@ -27,7 +27,7 @@ function Copy-CptOldData([string]$Base) {
     $mark = Join-Path $Base 'copied-from-old-folder.txt'
     if ((Test-Path -LiteralPath $mark) -or $env:CPT_DATA) { return }
     $tool = '\.(ps1|psm1|psd1|cmd|exe|dll|xaml|md|ico)$|^(AppCatalog|WindowsAppsNoDownload)\.csv$'
-    $skipDirs = 'Downloads', 'Logs', 'tests', 'src', '.git', '.github'
+    $skipDirs = 'Downloads', 'Logs', 'Reports', 'portable', 'setup', 'tests', 'src', '.git', '.github'
     $done = @()
     foreach ($old in @('C:\CustomizedPatchingTool', $PSScriptRoot) | Select-Object -Unique) {
         if (-not $old -or -not (Test-Path -LiteralPath $old) -or ((Resolve-Path -LiteralPath $old).ProviderPath.TrimEnd('\') -eq $Base.TrimEnd('\'))) { continue }

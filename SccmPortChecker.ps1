@@ -245,7 +245,13 @@ function New-ReportHtml($Rows, $Local, [string]$Company = '', [string]$Color = '
 }
 
 function Save-Report($Rows, $Local, [string]$Folder, $Brand) {
-    if (-not $Folder) { $Folder = [Environment]::GetFolderPath('Desktop') }
+    # Default: a Reports folder next to the checker (portable copy); where that is not writable
+    # (Program Files, a read-only share) the Desktop. Never the TEMP folder.
+    if (-not $Folder) {
+        $r = Join-Path $PSScriptRoot 'Reports'
+        try { [void](New-Item -ItemType Directory -Force -Path $r -ErrorAction Stop); $t = Join-Path $r '.write-test'; [IO.File]::WriteAllText($t, ''); Remove-Item -LiteralPath $t -Force; $Folder = $r }
+        catch { $Folder = [Environment]::GetFolderPath('Desktop') }
+    }
     if (-not $Folder -or -not (Test-Path -LiteralPath $Folder)) { $Folder = $PSScriptRoot }
     $base = Join-Path $Folder ("SCCM-Ports-{0}-{1:yyyyMMdd-HHmm}" -f $Local.Name, (Get-Date))
     [IO.File]::WriteAllText("$base.html", (New-ReportHtml $Rows $Local $Brand.Company $Brand.Color), (New-Object Text.UTF8Encoding($true)))
