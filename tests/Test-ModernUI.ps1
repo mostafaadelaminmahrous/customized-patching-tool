@@ -21,7 +21,7 @@ foreach ($f in 'ModernUI.ps1', 'MainDialogs-GUI.ps1', 'PatchingTool-GUI.ps1', 'S
     [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $f), [ref]$tok, [ref]$err)
     Check "parse $f" (-not $err) (($err | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Message)" }) -join ' | ')
 }
-foreach ($f in 'ModernUI.ps1', 'MainDialogs-GUI.ps1', 'ModernUI.xaml', 'CustomizedPatchingTool-Modern.cmd') {
+foreach ($f in 'ModernUI.ps1', 'ModernMotion.ps1', 'MainDialogs-GUI.ps1', 'ModernUI.xaml', 'CustomizedPatchingTool-Modern.cmd') {
     $b = [IO.File]::ReadAllBytes((Join-Path $root $f))
     Check "$f is plain ASCII" (-not @($b | Where-Object { $_ -gt 127 }))
 }
@@ -117,7 +117,35 @@ $script:ModernProbe = {
     Show-Page 'NavDashboard'
     Check 'dashboard: attention lists new apps and Windows updates' (@($El.AttnGrid.ItemsSource).Count -ge 5) "$(@($El.AttnGrid.ItemsSource).Count)"
     Check 'dashboard: new card counts apps and updates' ($El.CardNew.Text -eq '4') $El.CardNew.Text
+    Check 'windows: severity bar over the list (3 kinds)' ($El.WinStrip.Visibility -eq 'Visible' -and $El.WinStrip.Children.Count -eq 3 -and $El.WinStrip.Children[2].Children.Count -eq 3)
+    Check 'apps: status bar under the title' ($El.AppsStrip.Visibility -eq 'Visible' -and $El.AppsStrip.Children.Count -eq 3)
+    Check 'cve: severity bar under the title' ($El.CveStrip.Visibility -eq 'Visible')
+    Check 'tool pages: number cards have the accent stripe' (@($El.ToolCards.Children).Count -eq 3 -and $El.ToolCards.Children[0].Child.Children[0].Height -eq 3)
+    Check 'dashboard: ring chart drawn with its legend' ($El.DashDonut.Children.Count -eq 3 -and $El.DashDonutLegend.Children.Count -eq 3)
+    Check 'dashboard: 14 columns in the published chart' ($El.DashChart.ColumnDefinitions.Count -eq 14) "$($El.DashChart.ColumnDefinitions.Count)"
+    Check 'motion: off while testing, so pages show their end state' (-not (Test-Motion))
     Save-ModernShot 'modern-dashboard.png' | Out-Null
+    # The motion itself: run every animation once with motion on and let it finish.
+    $saveTest = $env:SPT_TEST; $env:SPT_TEST = ''
+    $motionErr = ''
+    try {
+        $probeOn = [bool](Test-Motion)
+        Show-Page 'NavWinUpd'; Show-Page 'NavDashboard'
+        $tb = New-Object Windows.Controls.TextBlock; Set-CountUp $tb 42
+        # Let the window run for 1.5 s so the timers and storyboards finish.
+        $frame = New-Object Windows.Threading.DispatcherFrame
+        $wt = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(1500); Tag = $frame }
+        $wt.Add_Tick({ param($s) $s.Stop(); $s.Tag.Continue = $false })
+        $wt.Start(); [Windows.Threading.Dispatcher]::PushFrame($frame)
+        Check 'motion: a number counts up to its value' (-not $probeOn -or $tb.Text -eq '42') $tb.Text
+        Check 'motion: the ring and cards end in place' ($El.DashDonut.Children.Count -eq 3 -and $El.PageDashboard.Opacity -eq 1)
+        Check 'motion: page entrance leaves the page fully visible' ([Math]::Abs($El.PageDashboard.RenderTransform.Y) -lt 0.5 -or -not $probeOn)
+    } catch { $motionErr = $_.Exception.Message }
+    $env:SPT_TEST = $saveTest
+    Check 'motion: animations run without errors' (-not $motionErr) $motionErr
+    $El.SetMotion.IsChecked = $false; $El.SetMotion.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+    Check 'motion: the switch is saved and turns the shine off' ($Pref.Motion -eq $false -and $win.Resources['ShineOpacity'] -eq 0)
+    $El.SetMotion.IsChecked = $true; $El.SetMotion.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
 
     Show-Page 'NavPublish'
     Check 'publish: the SCCM screen is hosted in the window' ([bool]$script:SccmModule -and $script:SccmPanel.Controls.Count -gt 0) $script:SccmError
@@ -130,7 +158,11 @@ $script:ModernProbe = {
     Show-Page 'NavHealth'
     Check 'client health: the section is hosted in the window' ([bool]$script:HealthModule -and $El.HealthHost.Child.Controls.Count -gt 0)
     Check 'agent health: opens on the All agents tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 0)
+    & $script:HealthModule { $script:AgRows = @([pscustomobject]@{ Name = 'PC1'; Level = 'Ok'; Issues = @() }, [pscustomobject]@{ Name = 'PC2'; Level = 'Ok'; Issues = @() }, [pscustomobject]@{ Name = 'PC3'; Level = 'Bad'; Issues = @([pscustomobject]@{ Status = 'No agent' }) }) }
+    Update-HealthStrip
+    Check 'agent health: health bar in the header' ($El.HealthStrip.Visibility -eq 'Visible' -and $El.HealthStrip.Children[0].Text -eq '3 device(s): 1 no agent') $El.HealthStrip.Children[0].Text
     Save-ModernShot 'modern-health.png' | Out-Null
+    & $script:HealthModule { $script:AgRows = @() }
     Show-Page 'NavHealthPorts'
     Check 'agent health: the Port check menu item opens the port tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2 -and $El.NavHealthPorts.IsChecked)
     Save-ModernShot 'modern-health-ports.png' | Out-Null
@@ -155,7 +187,21 @@ $script:ModernProbe = {
     Check 'console: the request opens its page' ($script:CurrentNav -eq 'NavPilot' -and $El.ToolTitle.Text -eq 'Pilot rollouts')
     Invoke-ConsoleRequest ([pscustomobject]@{ Page = 'Dashboard' })
     Check 'console: dashboard request' ($script:CurrentNav -eq 'NavDashboard')
-    Check 'settings: Add to SCCM console button' ($El.SetConsole -and $El.SetConsole.Content -eq 'Add to SCCM console...')
+    Check 'settings: Add to SCCM console button' ($El.SetConsole -and $El.SetConsoleCab)
+    # The SCCM console card in each state (pictures), and its two moving pictures.
+    foreach ($st in @{ S = 'NoConsole'; D = 0 }, @{ S = 'None'; D = 1 }, @{ S = 'Installed'; D = 2 }) {
+        Show-Page 'NavSettings'; Update-ConsoleCard $st.S
+        $done = @(1..3 | Where-Object { $El["ConNum$_"].Text -eq [string][char]0x2713 }).Count
+        Check "console card: $($st.S) shows $($st.D) steps done" ($done -eq $st.D -and $El.ConText.Text) "$done"
+        Save-ModernShot "modern-console-$($st.S.ToLower()).png" | Out-Null
+    }
+    $El.SetConsoleCab.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Button]::ClickEvent)))
+    Check 'console card: the extension file is made' ($El.ConNoteText.Text -like 'The file is ready*') $El.ConNoteText.Text
+    Save-ModernShot 'modern-console-file.png' | Out-Null
+    try { $script:ConsoleDemo.Begin($win, $true); $script:ConsoleDemo.Seek($win, [TimeSpan]::FromSeconds(6), 'BeginTime'); $script:ConsoleDemo.Pause($win); $win.UpdateLayout(); [void]$win.Dispatcher.Invoke([Action]{ }, 'ApplicationIdle'); $m = $El.ConTool.Opacity; Save-ModernShot 'modern-console-motion.png' | Out-Null; $script:ConsoleDemo.Stop($win); $script:ConsoleBusy.Begin($win, $true); $script:ConsoleBusy.Stop($win); $e1 = '' } catch { $e1 = "$_"; $m = -1 }
+    Check 'console card: the animation plays (the tool window is open at 6 s)' ($m -gt 0.9) "$m $e1"
+    $Pref.Theme = 'Dark'; Set-Theme; Update-ConsoleCard 'Installed'; Save-ModernShot 'modern-console-dark.png' | Out-Null; $Pref.Theme = 'Light'; Set-Theme
+    foreach ($pg in 'Health', 'Cve', 'WinUpd', 'Apps') { Check "console: page $pg is known" ($script:Pages.Contains($script:ConsolePages[$pg])) }
 
     Save-Settings
     $saved = Get-Content -LiteralPath $SettingsFile.Save -Raw | ConvertFrom-Json
