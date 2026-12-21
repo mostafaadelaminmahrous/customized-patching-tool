@@ -21,7 +21,7 @@ foreach ($f in 'ModernUI.ps1', 'MainDialogs-GUI.ps1', 'PatchingTool-GUI.ps1', 'S
     [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $root $f), [ref]$tok, [ref]$err)
     Check "parse $f" (-not $err) (($err | ForEach-Object { "line $($_.Extent.StartLineNumber): $($_.Message)" }) -join ' | ')
 }
-foreach ($f in 'ModernUI.ps1', 'MainDialogs-GUI.ps1', 'ModernUI.xaml', 'CustomizedPatchingTool-Modern.cmd') {
+foreach ($f in 'ModernUI.ps1', 'ModernMotion.ps1', 'MainDialogs-GUI.ps1', 'ModernUI.xaml', 'CustomizedPatchingTool-Modern.cmd') {
     $b = [IO.File]::ReadAllBytes((Join-Path $root $f))
     Check "$f is plain ASCII" (-not @($b | Where-Object { $_ -gt 127 }))
 }
@@ -117,7 +117,31 @@ $script:ModernProbe = {
     Show-Page 'NavDashboard'
     Check 'dashboard: attention lists new apps and Windows updates' (@($El.AttnGrid.ItemsSource).Count -ge 5) "$(@($El.AttnGrid.ItemsSource).Count)"
     Check 'dashboard: new card counts apps and updates' ($El.CardNew.Text -eq '4') $El.CardNew.Text
+    Check 'dashboard: ring chart drawn with its legend' ($El.DashDonut.Children.Count -eq 3 -and $El.DashDonutLegend.Children.Count -eq 3)
+    Check 'dashboard: 14 columns in the published chart' ($El.DashChart.ColumnDefinitions.Count -eq 14) "$($El.DashChart.ColumnDefinitions.Count)"
+    Check 'motion: off while testing, so pages show their end state' (-not (Test-Motion))
     Save-ModernShot 'modern-dashboard.png' | Out-Null
+    # The motion itself: run every animation once with motion on and let it finish.
+    $saveTest = $env:SPT_TEST; $env:SPT_TEST = ''
+    $motionErr = ''
+    try {
+        $probeOn = [bool](Test-Motion)
+        Show-Page 'NavWinUpd'; Show-Page 'NavDashboard'
+        $tb = New-Object Windows.Controls.TextBlock; Set-CountUp $tb 42
+        # Let the window run for 1.5 s so the timers and storyboards finish.
+        $frame = New-Object Windows.Threading.DispatcherFrame
+        $wt = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(1500); Tag = $frame }
+        $wt.Add_Tick({ param($s) $s.Stop(); $s.Tag.Continue = $false })
+        $wt.Start(); [Windows.Threading.Dispatcher]::PushFrame($frame)
+        Check 'motion: a number counts up to its value' (-not $probeOn -or $tb.Text -eq '42') $tb.Text
+        Check 'motion: the ring and cards end in place' ($El.DashDonut.Children.Count -eq 3 -and $El.PageDashboard.Opacity -eq 1)
+        Check 'motion: page entrance leaves the page fully visible' ([Math]::Abs($El.PageDashboard.RenderTransform.Y) -lt 0.5 -or -not $probeOn)
+    } catch { $motionErr = $_.Exception.Message }
+    $env:SPT_TEST = $saveTest
+    Check 'motion: animations run without errors' (-not $motionErr) $motionErr
+    $El.SetMotion.IsChecked = $false; $El.SetMotion.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
+    Check 'motion: the switch is saved and turns the shine off' ($Pref.Motion -eq $false -and $win.Resources['ShineOpacity'] -eq 0)
+    $El.SetMotion.IsChecked = $true; $El.SetMotion.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Primitives.ButtonBase]::ClickEvent)))
 
     Show-Page 'NavPublish'
     Check 'publish: the SCCM screen is hosted in the window' ([bool]$script:SccmModule -and $script:SccmPanel.Controls.Count -gt 0) $script:SccmError

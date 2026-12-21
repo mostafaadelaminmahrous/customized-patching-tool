@@ -119,6 +119,8 @@ $xamlText = [IO.File]::ReadAllText((Join-Path $Root 'ModernUI.xaml'))
 $win = [Windows.Markup.XamlReader]::Parse($xamlText)
 $El = @{}
 foreach ($m in [regex]::Matches($xamlText, 'x:Name="(\w+)"')) { $n = $m.Groups[1].Value; if ($n -ne 'b') { $El[$n] = $win.FindName($n) } }
+. (Join-Path $Root 'ModernMotion.ps1')   # Test-Motion, Start-PageEntrance, Set-CountUp, Update-DonutChart, Update-BarChart
+$script:CardStyle = $win.Resources['Card']
 # WinForms windows opened from here (schedule, SCCM tools, Tenable) use this window as their owner.
 $script:Owner = New-Object Windows.Forms.NativeWindow
 $form = $script:Owner | Add-Member -NotePropertyName Font -NotePropertyValue (New-Object Drawing.Font('Segoe UI', 9)) -PassThru
@@ -280,6 +282,11 @@ $El.SetSave.Add_Click({
         Show-Toast 'Settings saved' '' 'good'
     } catch { $El.SetMsg.Text = "Not saved: $($_.Exception.Message)" }
 })
+# Motion: pages slide in, numbers count up, charts grow, progress bars shine. Off here or when Windows animations are off.
+$El.SetMotion.IsChecked = (Get-PrefValue 'Motion' $true) -ne $false
+function Set-MotionLook { $win.Resources['ShineOpacity'] = [double]$(if (Test-Motion) { 1 } else { 0 }) }
+$El.SetMotion.Add_Click({ Set-PrefValue 'Motion' ([bool]$El.SetMotion.IsChecked); Save-Pref; Set-MotionLook; if ($El.SetMotion.IsChecked) { Start-PageEntrance $El.PageSettings } })
+Set-MotionLook
 $El.SetReports.Add_Click({ Show-NotifyDialog })
 $El.SetClassic.Add_Click({
     if ($script:sync -and -not $script:sync.Done) { Show-Toast 'A run is still going' 'Wait until it finishes, then open the classic window.' 'warn'; return }
@@ -298,6 +305,7 @@ function Show-Page([string]$Nav) {
     if ($prev -eq 'NavPublish' -and $Nav -ne 'NavPublish') { Read-FromSccm }
     foreach ($p in @($script:Pages.Values | Select-Object -Unique)) { $El[$p].Visibility = 'Collapsed' }
     $El[$script:Pages[$Nav]].Visibility = 'Visible'
+    Start-PageEntrance $El[$script:Pages[$Nav]]
     if (-not $El[$Nav].IsChecked) { $El[$Nav].IsChecked = $true }
     switch ($Nav) {
         'NavDashboard' { Update-Dashboard }
@@ -1147,16 +1155,41 @@ function Update-Dashboard {
     $newApps = @(@($script:StdRows) + @($script:Added) | Where-Object { $_.Result -and $_.Result.Result -in 'Update available', 'Not downloaded' }).Count
     $newWin = @($script:WinRows | Where-Object { -not $_.Item.Downloaded }).Count
     $checked = [bool](@(@($script:StdRows) + @($script:Added) | Where-Object Result)) -or $script:WinChecked
-    $El.CardNew.Text = if ($checked) { [string]($newApps + $newWin) } else { '-' }
+    Set-CountUp $El.CardNew $(if ($checked) { [string]($newApps + $newWin) } else { '-' })
     $El.CardNewSub.Text = if ($checked) { "$newApps app(s), $newWin Windows update(s)" } else { 'Not checked in this session' }
     $repRows = @($reports | ForEach-Object { $_.Rows })
     $pub = @($repRows | Where-Object { $_.Result -in 'Published', 'Deployed', 'Update group created', 'Update group updated', 'Promoted' }).Count
     $fail = @($repRows | Where-Object { $_.Result -like 'FAILED*' -or $_.Result -eq 'Held' }).Count
-    $El.CardPub.Text = [string]$pub; $El.CardPubSub.Text = 'last 30 days (reports)'
-    $El.CardFail.Text = [string]$fail; $El.CardFailSub.Text = if ($fail) { 'last 30 days: see the reports' } else { 'last 30 days' }
+    Set-CountUp $El.CardPub $pub; $El.CardPubSub.Text = 'last 30 days (reports)'
+    Set-CountUp $El.CardFail $fail; $El.CardFailSub.Text = if ($fail) { 'last 30 days: see the reports' } else { 'last 30 days' }
     $El.CardFail.Foreground = if ($fail) { ConvertTo-Brush (Get-PillColor 'bad')[1] } else { $win.Resources['Text'] }
     $wait = @($ro | Where-Object Status -eq 'Waiting').Count; $held = @($ro | Where-Object Status -eq 'Held').Count
-    $El.CardPilot.Text = [string]$wait; $El.CardPilotSub.Text = if ($held) { "$held held" } else { 'promoted when healthy' }
+    Set-CountUp $El.CardPilot $wait; $El.CardPilotSub.Text = if ($held) { "$held held" } else { 'promoted when healthy' }
+    # Ring: share of the checked apps and Windows updates that need nothing.
+    $appRows = @(@($script:StdRows) + @($script:Added) | Where-Object Result)
+    $appNew = @($appRows | Where-Object { $_.Result.Result -in 'Update available', 'Not downloaded' }).Count
+    $appFail = @($appRows | Where-Object { $_.Result.Result -eq 'FAILED' }).Count
+    $winAll = @($script:WinRows).Count
+    $total = $appRows.Count + $winAll
+    $okCount = [Math]::Max(0, $total - $appNew - $appFail - $newWin)
+    $good = ConvertTo-Brush (Get-PillColor 'good')[1]
+    if ($checked -and $total) {
+        Update-DonutChart $El.DashDonut ($okCount / $total) "$([int][Math]::Round(100 * $okCount / $total))%" 'up to date' $good
+    } else { Update-DonutChart $El.DashDonut 0 '-' 'not checked' $good }
+    $El.DashDonutLegend.Children.Clear()
+    foreach ($l in @(@('good', 'Up to date', $okCount), @('warn', 'To download', ($appNew + $newWin)), @('bad', 'Failed', $appFail))) {
+        $row = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; Margin = '0,4,0,4' }
+        [void]$row.Children.Add((New-Object Windows.Shapes.Ellipse -Property @{ Width = 10; Height = 10; Margin = '0,0,8,0'; Fill = (ConvertTo-Brush (Get-PillColor $l[0])[1]) }))
+        [void]$row.Children.Add((New-TextBlock "$($l[1])  "))
+        $num = New-TextBlock '' ; $num.FontWeight = 'SemiBold'; Set-CountUp $num $(if ($checked) { $l[2] } else { '-' }); [void]$row.Children.Add($num)
+        [void]$El.DashDonutLegend.Children.Add($row)
+    }
+    # Columns: what was published to SCCM on each of the last 14 days (from the run reports).
+    $days = @(13..0 | ForEach-Object { (Get-Date).Date.AddDays(-$_) })
+    $perDay = @(foreach ($d in $days) { [double]@($reports | Where-Object { $_.Time.Date -eq $d } | ForEach-Object { $_.Rows } | Where-Object { $_.Result -in 'Published', 'Deployed', 'Update group created', 'Update group updated', 'Promoted' }).Count })
+    Update-BarChart $El.DashChart $perDay @($days | ForEach-Object { $_.ToString('dd') }) 'AccentSoft' 'Accent'
+    $sum14 = ($perDay | Measure-Object -Sum).Sum
+    $El.DashChartSum.Text = if ($sum14) { "$sum14 item(s)" } else { 'nothing published yet' }
     # Schedule
     $sch = $null; try { $sch = Get-ToolSchedule $Root } catch { }
     $El.DashScheduleText.Text = if ($sch) {
