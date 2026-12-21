@@ -183,7 +183,7 @@ function Set-Theme {
     } else { $El.LogoBox.ClearValue([Windows.Controls.Border]::BackgroundProperty); $El.LogoBox.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Accent') }
     $El.FooterLeft.Text = "$(if ($b.Company) { "$($b.Company)  |  " })Tool folder: $Root"
     foreach ($rows in @($script:WinRows, $script:StdRows, $script:Added, $script:AttnRows, $script:ListRows, $script:ToolRows, $script:SwWinRows, $script:SwAppRows, $El.SwResult.ItemsSource)) { Update-PillColors $rows }
-    foreach ($g in 'WinGrid', 'AppsGrid', 'AttnGrid', 'ListGrid', 'ToolGrid') { try { $El[$g].Items.Refresh() } catch { } }
+    foreach ($g in 'WinGrid', 'AppsGrid', 'AttnGrid', 'ListGrid', 'ToolGrid', 'SwGrid', 'SwResult') { try { $El[$g].Items.Refresh() } catch { } }
 }
 
 # ---------------------------------------------------------------- small helpers

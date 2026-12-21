@@ -372,8 +372,16 @@ function Publish-WsusPackage($Wsus, $Pkg, [string]$Classification, [string]$Seve
 }
 
 # ---------------------------------------------------------------- synchronize until SCCM lists the updates
-# $Want: update IDs. Ticks products/classifications as they appear, synchronizes (three rounds at most), and returns the IDs that are still missing.
-function Sync-UntilListed($Session, [string[]]$Want, [string[]]$Products, [string[]]$Classes, [bool]$AllowCategories, [int]$TimeoutMinutes = 60, [int]$PollSeconds = 15) {
+# A Microsoft update often belongs to many products; SCCM lists it as soon as one of them is synchronized. So nothing is
+# ticked when one is on already, else only the one that fits the item's name best (not every Windows version there is).
+function Select-MissingProduct([string[]]$Products, [string]$Name, $Categories) {
+    $known = @($Products | Where-Object { $n = $_; @($Categories | Where-Object { $_.Type -eq 'Product' -and $_.Name -eq $n }).Count })
+    if (@($known | Where-Object { $n = $_; @($Categories | Where-Object { $_.Type -eq 'Product' -and $_.Name -eq $n -and $_.On }).Count })) { return }
+    $words = @([regex]::Matches($Name.ToLowerInvariant(), '[a-z0-9]+') | ForEach-Object Value)
+    $known | Sort-Object @{ Expression = { $c = @([regex]::Matches($_.ToLowerInvariant(), '[a-z0-9]+') | ForEach-Object Value); $hit = @($c | Where-Object { $words -contains $_ }).Count; 10 * $hit - @($c).Count }; Descending = $true }, @{ Expression = { $_ } } | Select-Object -First 1
+}
+# $Needs: one entry per update (Name, Products). $Want: update IDs. Ticks products/classifications as they appear, synchronizes (three rounds at most), and returns the IDs that are still missing.
+function Sync-UntilListed($Session, [string[]]$Want, [object[]]$Needs, [string[]]$Classes, [bool]$AllowCategories, [int]$TimeoutMinutes = 60, [int]$PollSeconds = 15) {
     $end = (Get-Date).AddMinutes($TimeoutMinutes)
     # An update that was published or imported in an earlier run may be listed already: then nothing is synchronized.
     $have = @(Invoke-Sccm $Session $script:SwUpdFindRemote @(,@{ Ids = $Want }) | Where-Object { -not $_.Expired } | ForEach-Object Id)
@@ -381,7 +389,7 @@ function Sync-UntilListed($Session, [string[]]$Want, [string[]]$Products, [strin
     for ($round = 1; $round -le 3 -and $missing; $round++) {
         $site = Invoke-Sccm $Session $script:SwUpdSiteRemote
         $off = { param($type, $names) @($names | Where-Object { $n = $_; $n -and @($site.Categories | Where-Object { $_.Type -eq $type -and $_.Name -eq $n -and -not $_.On }).Count } | Select-Object -Unique) }
-        $addP = @(& $off 'Product' $Products); $addC = @(& $off 'UpdateClassification' $Classes)
+        $addP = @(@($Needs | Where-Object { $missing -contains $_.Id } | ForEach-Object { Select-MissingProduct $_.Products $_.Name $site.Categories }) | Select-Object -Unique); $addC = @(& $off 'UpdateClassification' $Classes)
         if ($addP -or $addC) {
             $what = (@($addP) + @($addC)) -join ', '
             if (-not $AllowCategories) { throw "SCCM does not synchronize: $what. Tick them in Administration > Site Configuration > Sites > Configure Site Components > Software Update Point, or allow the tool to do it." }
@@ -433,7 +441,7 @@ function Publish-SccmSoftwareUpdates($Session, $Cfg, $Spec) {
     $missing = @($withId | Where-Object { $have -notcontains ([string]$_.CatalogId).ToLowerInvariant() })
     if ($missing) { Write-Log "$($missing.Count) of $($ms.Count) Microsoft update(s) are not in SCCM yet: $(($missing | ForEach-Object KB) -join ', ')" }
 
-    $want = New-Object System.Collections.Generic.List[string]; $prodNames = @(); $classNames = @(); $published = @()
+    $want = New-Object System.Collections.Generic.List[string]; $needs = @(); $classNames = @(); $published = @()
     if (($missing -and $import) -or $packages.Count) {
         $site = Invoke-Sccm $Session $script:SwUpdSiteRemote
         $script:Sync.Stage = 'Wsus'
@@ -446,7 +454,7 @@ function Publish-SccmSoftwareUpdates($Session, $Cfg, $Spec) {
                 Set-Status "Importing $($missing.Count) update(s) from the Microsoft Update Catalog into WSUS"
                 foreach ($r in @(Invoke-Wsus $wsus $script:WsusImportRemote @(,@{ Ids = @($missing | ForEach-Object { [string]$_.CatalogId }) }))) {
                     $it = @($missing | Where-Object { [string]$_.CatalogId -eq $r.Id })[0]
-                    if ($r.Ok) { $want.Add(([string]$r.Id).ToLowerInvariant()); $prodNames += $r.Products; $classNames += $r.Classification; & $note "$($it.Name) $($it.KB)" $r.Status "$($r.Products -join ', ') / $($r.Classification)" }
+                    if ($r.Ok) { $want.Add(([string]$r.Id).ToLowerInvariant()); $needs += [pscustomobject]@{ Id = ([string]$r.Id).ToLowerInvariant(); Name = "$($it.Name) $($it.Title)"; Products = @($r.Products) }; $classNames += $r.Classification; & $note "$($it.Name) $($it.KB)" $r.Status "$($r.Products -join ', ') / $($r.Classification)" }
                     else { & $failed "$($it.Name) $($it.KB)" "WSUS import failed: $($r.Error)" }
                 }
             }
@@ -457,7 +465,7 @@ function Publish-SccmSoftwareUpdates($Session, $Cfg, $Spec) {
                     Assert-NotCancelled
                     try {
                         $r = Publish-WsusPackage $wsus $p $class ([string]$Spec.Severity)
-                        $want.Add($r.Id); $prodNames += $script:SwUpdProduct; $classNames += $class
+                        $want.Add($r.Id); $needs += [pscustomobject]@{ Id = $r.Id; Name = $p.Name; Products = @($script:SwUpdProduct) }; $classNames += $class
                         $published += [pscustomobject]@{ Name = $p.Name; Version = $p.Version; Id = $r.Id }
                         & $note "$($p.Name) $($p.Version)" $r.Status $(if ($r.Note) { $r.Note } else { 'offered to devices that have an older version' })
                         Write-Log "$($p.Name) $($p.Version): $($r.Status) $($r.Note)" 'OK'
@@ -472,7 +480,7 @@ function Publish-SccmSoftwareUpdates($Session, $Cfg, $Spec) {
         $script:Sync.Stage = 'Sync'
         $why = 'SCCM has not listed it after synchronizing'
         # A synchronization problem stops only the new updates; what SCCM already lists still goes into the group.
-        try { $still = @(Sync-UntilListed $Session @($want.ToArray()) @($prodNames | Select-Object -Unique) @($classNames | Select-Object -Unique) $allow) }
+        try { $still = @(Sync-UntilListed $Session @($want.ToArray()) $needs @($classNames | Select-Object -Unique) $allow) }
         catch { if ("$_" -match 'Cancelled by user') { throw }; $why = $_; $still = @($want.ToArray()) }
         foreach ($id in $still) {
             $n = @($published | Where-Object Id -eq $id | ForEach-Object { "$($_.Name) $($_.Version)" }) + @($missing | Where-Object { [string]$_.CatalogId -eq $id } | ForEach-Object { "$($_.Name) $($_.KB)" })

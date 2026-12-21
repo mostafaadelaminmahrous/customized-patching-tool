@@ -36,6 +36,13 @@ $loops = @($x.GetElementsByTagName('bar:RegKeyLoop'))
 Check 'rule: 64-bit and 32-bit Programs and Features, special characters kept' ($loops.Count -eq 2 -and @($loops | Where-Object { $_.RegType32 -eq 'true' }).Count -eq 1 -and @($x.GetElementsByTagName('bar:RegSz'))[0].Data -eq 'Tom & "Jerry" <x>')
 Check 'rule: installable = older version on x64, installed = same or newer' ($r.Installable -match 'Processor Architecture="9"' -and $r.Installable -match 'Comparison="LessThan" Data="8.0.11.0"' -and $r.Installed -match 'Comparison="GreaterThanOrEqualTo" Data="8.0.11.0"' -and $r.Installed -notmatch 'Processor')
 
+# ---------------------------------------------------------------- which product is ticked
+$cat = @(foreach ($n in 'Windows 10', 'Windows 10 LTSB', 'Windows 11', 'Windows Server 2019', 'Microsoft Server operating system-21H2') { [pscustomobject]@{ Type = 'Product'; Name = $n; On = $n -eq 'Windows 11' } })
+Check 'products: nothing is ticked when one of them is synchronized already' (-not (Select-MissingProduct @('Windows 10', 'Windows 11') 'Windows 10' $cat))
+$x = @(Select-MissingProduct @('EU Browser Choice', 'Windows 10', 'Windows 10 LTSB', 'Windows Server 2019') 'Windows Server 2019 (x64)' $cat)
+Check 'products: only the one that fits the update is ticked' ($x.Count -eq 1 -and $x[0] -eq 'Windows Server 2019') "$x"
+$x = @(Select-MissingProduct @('Windows 10 LTSB', 'Windows 10') 'Windows 10 22H2 (x64)' $cat); Check 'products: Windows 10, not its LTSB edition' ($x[0] -eq 'Windows 10') "$x"
+
 # ---------------------------------------------------------------- every standard application
 $dl = Join-Path $tmp 'dl'; New-Item -ItemType Directory -Force -Path $dl | Out-Null
 $vers = [ordered]@{}

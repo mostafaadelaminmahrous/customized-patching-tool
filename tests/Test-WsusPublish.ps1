@@ -51,9 +51,14 @@ foreach ($t in @{ N = 'EXE 1.9'; P = (New-Sample '1.9') }, @{ N = 'EXE 2.0'; P =
     try { $r = Publish-WsusPackage $local $t.P 'Security Updates' 'Important'; $ids[$t.N] = $r.Id; Check "publish $($t.N)" ($r.Status -eq 'Published into WSUS') $r.Status; Write-Host "      $($r.Id) $($r.Note)" }
     catch { Check "publish $($t.N)" $false "$_ at $($_.InvocationInfo.PositionMessage) $($_.ScriptStackTrace)" }
 }
+# A control: rules that are true on every 64-bit computer. If this one is not offered, the scan itself does not work here.
+function New-UpdateRulesControl { [pscustomobject]@{ Installed = '<lar:Not><bar:Processor Architecture="9"/></lar:Not>'; Installable = '<bar:Processor Architecture="9"/>' } }
+$real = ${function:New-UpdateRules}; ${function:New-UpdateRules} = ${function:New-UpdateRulesControl}
+$ctl = New-Sample '9.0'; $ctl.Key = 'control'; $ctl.Name = 'CPT Control'
+$ids['Control'] = (Publish-WsusPackage $local $ctl 'Updates' 'Important').Id; ${function:New-UpdateRules} = $real
 if ($ids['EXE 2.0']) { Check 'publish again: found, not published twice' ((Publish-WsusPackage $local (New-Sample '2.0') 'Security Updates' 'Important').Status -eq 'Already in WSUS') }
 $get = { param($id) $w.GetUpdate((New-Object Microsoft.UpdateServices.Administration.UpdateRevisionId ([guid]$id))) }
-if ($ids.Count -lt 3) { Write-Host 'Not all packages were published: the rest cannot be checked.'; exit 1 }
+if ($ids.Count -lt 4) { Write-Host 'Not all packages were published: the rest cannot be checked.'; exit 1 }
 $u = & $get $ids['EXE 2.0']
 $u | Select-Object Title, UpdateSource, UpdateClassificationTitle, MsrcSeverity, State, IsSuperseded, HasSupersededUpdates | Format-List | Out-String | Write-Host
 Check 'WSUS: title, vendor, product and classification' ($u.Title -eq 'CPT Sample App 2.0 (x64)' -and @($u.CompanyTitles)[0] -eq $script:SwUpdVendor -and @($u.ProductTitles)[0] -eq $script:SwUpdProduct -and $u.UpdateClassificationTitle -eq 'Security Updates')
@@ -72,11 +77,23 @@ $all = $w.GetComputerTargetGroups() | Where-Object Name -eq 'All Computers'
 foreach ($id in $ids.Values) { [void](& $get $id).Approve('Install', $all) }
 $session = New-Object -ComObject Microsoft.Update.Session; $searcher = $session.CreateUpdateSearcher(); $searcher.ServerSelection = 1
 $scan = { param($q) for ($n = 1; $n -le 6; $n++) { try { return , @($searcher.Search($q).Updates | ForEach-Object { $_ }) } catch { Write-Host "      scan $($n): $($_.Exception.Message)"; Start-Sleep 20 } }; , @() }
+function Show-ScanState {
+    foreach ($q in 'IsInstalled=0', 'IsInstalled=1', 'IsInstalled=0 and IsHidden=1') { try { $x = $searcher.Search($q); Write-Host "      search '$q': result $($x.ResultCode), $($x.Updates.Count) update(s), warnings $($x.Warnings.Count)" } catch { Write-Host "      search '$q': $($_.Exception.Message)" } }
+    foreach ($c in @($w.GetComputerTargets())) { Write-Host "      WSUS client $($c.FullDomainName): sync $($c.LastSyncTime) $($c.LastSyncResult), reported $($c.LastReportedStatusTime)" }
+    foreach ($k in @($ids.Keys)) { $x = & $get $ids[$k]; Write-Host "      $k approved $($x.IsApproved), state $($x.State), publication $($x.PublicationState), approvals $(@($x.GetUpdateApprovals() | ForEach-Object { "$($_.Action)/$($_.State)" }) -join ',')" }
+    try { Get-WindowsUpdateLog -LogPath "$work\wu.log" -ErrorAction Stop | Out-Null; Get-Content "$work\wu.log" | Where-Object { $_ -match 'Agent|ProtocolTalker|EEHandler|DetectionHandler|rror|0x8' } | Select-Object -Last 150 | ForEach-Object { Write-Host "      WU $_" } } catch { Write-Host "      WU log: $_" }
+}
 $arp = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\CptSample'
-Start-Process msiexec.exe "/x {23170F69-40C1-2702-0000-000001000000} /qn" -Wait
+# The runner comes with a newer 7-Zip: remove it, or 24.09 would (rightly) count as installed.
+Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -like '7-Zip*' | ForEach-Object {
+    if ($_.PSChildName -like '{*') { Start-Process msiexec.exe "/x $($_.PSChildName) /qn" -Wait } else { Start-Process ($_.UninstallString -replace '"', '') '/S' -Wait; Start-Sleep 5 }
+}
 $z0 = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -like '7-Zip*'); Write-Host "      7-Zip before: $(($z0 | ForEach-Object { "$($_.DisplayName) $($_.DisplayVersion)" }) -join '; ')"
 $r = & $scan 'IsInstalled=0'
 Write-Host "      offered: $(($r | ForEach-Object Title) -join ' | ')"
+$control = [bool]@($r | Where-Object Title -like 'CPT Control*').Count
+Check 'control: Windows Update offers updates from this WSUS' $control
+if (-not $control) { Show-ScanState }
 Check 'not offered: the sample application is not on the device' (-not @($r | Where-Object { $_.Title -like 'CPT Sample*' }).Count)
 foreach ($hive in 'SOFTWARE', 'SOFTWARE\WOW6432Node') {
     $k = "HKLM:\$hive\Microsoft\Windows\CurrentVersion\Uninstall\CptSample"
