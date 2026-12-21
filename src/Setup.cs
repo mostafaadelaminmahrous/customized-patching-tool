@@ -352,7 +352,7 @@ class SetupWindow : Window {
             if (mode == "remove") result = Msi.MsiConfigureProductEx(installedCode, 0, 2 /* absent */, "REBOOT=ReallySuppress");
             else if (mode == "repair") result = Msi.MsiInstallProduct(msiPath, "REINSTALL=ALL REINSTALLMODE=amus " + props);
             else result = Msi.MsiInstallProduct(msiPath, "INSTALLDIR=\"" + dir + "\" " + props);
-            if (result == 0 && mode == "install" && consoleMenu) AddConsoleMenu(dir);
+            if (result == 0 && mode != "remove" && consoleMenu) AddConsoleMenu(dir);
             Dispatcher.Invoke(new Action(Finish));
         });
         t.IsBackground = true; t.Start();
