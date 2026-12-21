@@ -63,6 +63,12 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ModernUI.ps1
 
+      - name: Pictures of the SCCM console card
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($f in Get-ChildItem tests\results -Filter modern-console-*.png) { Write-Host "IMG-BEGIN $($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host "IMG $_" }; Write-Host "IMG-END $($f.Name)" }
+
       - name: SCCM console menu (no console needed)
         if: always()
         shell: cmd
