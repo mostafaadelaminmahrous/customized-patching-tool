@@ -1334,8 +1334,6 @@ $script:ConsoleTimer.Add_Tick({ $r = Read-ConsoleRequest; if ($r) { Invoke-Conso
 function Get-ConsoleMenuState {
     try { (& (Join-Path $Root 'Install-ConsoleExtension.ps1') -Check -PassThru -Quiet).State } catch { 'NoConsole' }
 }
-# Motion follows Windows (Settings > Accessibility > Visual effects > Animation effects); test pictures stand still.
-function Test-Motion { -not $Probe -and [Windows.SystemParameters]::ClientAreaAnimation }
 function Show-ConsoleNote([string]$Text) {
     $El.ConNoteText.Text = $Text; $El.ConNote.Visibility = $(if ($Text) { 'Visible' } else { 'Collapsed' })
     if ($Text -and (Test-Motion)) { $El.ConNote.BeginAnimation([Windows.UIElement]::OpacityProperty, (New-Object Windows.Media.Animation.DoubleAnimation(0, 1, [Windows.Duration][TimeSpan]::FromMilliseconds(350)))) }
@@ -1381,11 +1379,12 @@ $El.PageSettings.Add_IsVisibleChanged({
         Show-ConsoleNote ''
         if (-not $script:ConsoleJob) { Update-ConsoleCard }
         if (Test-Motion) { $script:ConsoleDemo.Begin($win, $true) }
-    } elseif (Test-Motion) { $script:ConsoleDemo.Stop($win) }
+    } else { $script:ConsoleDemo.Stop($win) }
 })
+$El.SetMotion.Add_Click({ if (Test-Motion) { $script:ConsoleDemo.Begin($win, $true) } else { $script:ConsoleDemo.Stop($win) } })
 function Set-ConsoleBusy([bool]$On) {
     $El.SetConsole.IsEnabled = -not $On; $El.ConSpin.Visibility = $(if ($On) { 'Visible' } else { 'Collapsed' })
-    if ($On) { $El.ConPillText.Text = 'Adding the menu...'; if (Test-Motion) { $script:ConsoleBusy.Begin($win, $true) } } elseif (Test-Motion) { $script:ConsoleBusy.Stop($win) }
+    if ($On) { $El.ConPillText.Text = 'Adding the menu...'; if (Test-Motion) { $script:ConsoleBusy.Begin($win, $true) } } else { $script:ConsoleBusy.Stop($win) }
 }
 $script:ConsoleJob = $null
 $script:ConsoleJobTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(400) }
