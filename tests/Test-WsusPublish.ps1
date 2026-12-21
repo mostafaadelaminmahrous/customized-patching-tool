@@ -61,16 +61,19 @@ $un = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; $T = 'Key="HKEY_LOO
 $loop = { param($in, $x = '') "<bar:RegKeyLoop Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un`"$x TrueIf=`"Any`">$in</bar:RegKeyLoop>" }
 $nm = { param($k, $c = 'BeginsWith', $d = 'CPT Sample App') "<bar:RegSz $k Value=`"DisplayName`" Comparison=`"$c`" Data=`"$d`"/>" }
 $vr = { param($k) "<bar:RegSzToVersion $k Value=`"DisplayVersion`" Comparison=`"LessThan`" Data=`"2.0.0.0`"/>" }
+$yes = '<bar:Processor Architecture="9"/>'; $no = "<lar:Not>$yes</lar:Not>"; $full = & $real (New-Sample '2.0'); $un32 = 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+$T32 = "$T RegType32=`"true`""; $x32 = ' RegType32="true"'
+$ge = { param($k) "<bar:RegSzToVersion $k Value=`"DisplayVersion`" Comparison=`"GreaterThanOrEqualTo`" Data=`"2.0.0.0`"/>" }
 $script:Probe = [ordered]@{
-    P01directName = & $nm $H; P02directVersion = & $vr $H; P03loopName = & $loop (& $nm $T); P04loopNameEqual = & $loop (& $nm $T 'EqualTo' 'CPT Sample App 1.5')
-    P05loopVersion = & $loop (& $vr $T); P06loopAnd = & $loop "<lar:And>$(& $nm $T)$(& $vr $T)</lar:And>"; P07loopAndVersionFirst = & $loop "<lar:And>$(& $vr $T)$(& $nm $T)</lar:And>"
-    P08orOneLoop = "<lar:Or>$(& $loop (& $nm $T))</lar:Or>"; P09orTwoLoops = "<lar:Or>$(& $loop (& $nm $T))$(& $loop (& $nm $T) ' RegType32=`"true`"')</lar:Or>"
-    P10exists = & $loop "<bar:RegValueExists $T Value=`"DisplayName`"/>"; P11contains = & $loop (& $nm $T 'Contains'); P12dot = & $loop (& $nm 'Key="HKEY_LOOP_TARGET" Subkey="."')
-    P13andProcessor = "<lar:And><bar:Processor Architecture=`"9`"/>$(& $loop (& $nm $T))</lar:And>"
+    Q01fullInstallable = @($no, $full.Installable); Q02fullInstalled = @($full.Installed, $yes); Q03security = @($no, $yes, 'Security Updates')
+    Q04loop32child32 = @($no, (& $loop (& $nm $T32) $x32)); Q05wowPath = @($no, ((& $loop (& $nm $T)).Replace($un, $un32))); Q06direct32 = @($no, (& $nm "$H$x32"))
+    Q07directWow = @($no, (& $nm "Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un32\CptSample`"")); Q08loop32 = @($no, (& $loop (& $nm $T) $x32))
+    Q09installed64 = @((& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>"), $yes); Q10installedVersionOnly = @((& $ge $H), $yes); Q11installedOr = @("<lar:Or>$(& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>")</lar:Or>", $yes)
+    Q12both64 = @((& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>"), (& $loop "<lar:And>$(& $nm $T)$(& $vr $T)</lar:And>"))
 }
 foreach ($k in @($Probe.Keys)) {
-    $script:ProbeRule = $Probe[$k]; ${function:New-UpdateRules} = { [pscustomobject]@{ Installed = '<lar:Not><bar:Processor Architecture="9"/></lar:Not>'; Installable = $script:ProbeRule } }
-    $q = New-Sample '9.0'; $q.Key = $k; $q.Name = $k; try { $ids[$k] = (Publish-WsusPackage $local $q 'Updates' 'Important').Id } catch { Write-Host "      $($k): $_" }
+    $script:ProbeRule = $Probe[$k]; ${function:New-UpdateRules} = { [pscustomobject]@{ Installed = $script:ProbeRule[0]; Installable = $script:ProbeRule[1] } }
+    $q = New-Sample '9.0'; $q.Key = $k; $q.Name = $k; try { $ids[$k] = (Publish-WsusPackage $local $q $(if ($Probe[$k][2]) { $Probe[$k][2] } else { 'Updates' }) 'Important').Id } catch { Write-Host "      $($k): $_" }
 }
 ${function:New-UpdateRules} = $real
 if ($ids['EXE 2.0']) { Check 'publish again: found, not published twice' ((Publish-WsusPackage $local (New-Sample '2.0') 'Security Updates' 'Important').Status -eq 'Already in WSUS') }
@@ -118,6 +121,7 @@ foreach ($hive in 'SOFTWARE', 'SOFTWARE\WOW6432Node') {
     $r = & $scan 'IsInstalled=0'
     Write-Host "      PROBE $($hive): $(($r | ForEach-Object Title | Sort-Object) -join ' | ')"
     Check "offered: version 1.5 in $hive" (@($r | Where-Object Title -eq 'CPT Sample App 2.0 (x64)').Count -eq 1) (($r | ForEach-Object Title) -join ' | ')
+    if ($hive -notlike '*WOW*') { Show-ScanState }
     if ($hive -like '*WOW*') { Remove-Item $k -Force } elseif (Test-Path $k) { Remove-Item $k -Force }
 }
 Start-Process msiexec.exe "/i `"$work\7z2408-x64.msi`" /qn" -Wait
