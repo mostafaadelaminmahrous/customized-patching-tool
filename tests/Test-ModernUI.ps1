@@ -192,9 +192,9 @@ $script:ModernProbe = {
     $script:PubEditorProbe = $null
     & $script:SccmModule { $script:OptButtons[1].Checked = $true }
     Update-PubPage -Force; $El.Toast.Visibility = 'Collapsed'
-    $ow = $win.Width; $win.Width = 1560   # wide enough to show every default column
+    # Product stays (frozen); scroll right so the picture shows the status and detection pills.
+    $win.UpdateLayout(); $El.PubGrid.ScrollIntoView(@($El.PubGrid.ItemsSource)[0], $El.PubGrid.Columns[6]); $win.UpdateLayout()
     Save-ModernShot 'modern-publish.png' | Out-Null
-    $win.Width = $ow
 
     # Updates to SCCM: Windows updates and applications as normal software updates
     $El.Toast.Visibility = 'Collapsed'; Show-Page 'NavWinToSccm'

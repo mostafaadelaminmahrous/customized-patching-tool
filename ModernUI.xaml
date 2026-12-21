@@ -711,7 +711,7 @@
                 </WrapPanel>
               </StackPanel>
               <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" FontSize="12" Margin="14,6,14,10" Text="Click a Detection cell to change how SCCM finds the app. Double-click a row for its package settings, or a failed Result to see why."/>
-              <DataGrid x:Name="PubGrid" SelectionMode="Single" CanUserSortColumns="False">
+              <DataGrid x:Name="PubGrid" SelectionMode="Single" CanUserSortColumns="False" FrozenColumnCount="2">
                 <DataGrid.Columns>
                   <DataGridTemplateColumn Width="40" MinWidth="40">
                     <DataGridTemplateColumn.Header><CheckBox x:Name="PubPickAll" Tag="puball" ToolTip="Tick or untick every app shown"/></DataGridTemplateColumn.Header>
