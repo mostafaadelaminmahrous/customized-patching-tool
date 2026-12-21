@@ -357,14 +357,16 @@ function Select-HealthTab([string]$Name) {
 function Show-HealthView {
     $i = if ($script:HealthModule) { try { & $script:HealthModule { $chTabs.SelectedIndex } } catch { 0 } } else { -1 }
     $El.HealthAgents.Visibility = if ($i -eq 0) { 'Visible' } else { 'Collapsed' }
-    $El.HealthHostBox.Visibility = if ($i -eq 0) { 'Collapsed' } else { 'Visible' }
+    $El.HealthLive.Visibility = if ($i -eq 1) { 'Visible' } else { 'Collapsed' }
+    $El.HealthHostBox.Visibility = if ($i -in 0, 1) { 'Collapsed' } else { 'Visible' }
+    if ($i -eq 1) { Sync-LiveForm; Update-HealthLive }
     $chip = switch ($i) { 1 { 'HTabLive' } 2 { 'HTabPorts' } default { 'HTabAgents' } }
     if (-not $El[$chip].IsChecked) { $script:HealthChipSync = $true; $El[$chip].IsChecked = $true; $script:HealthChipSync = $false }
     $El.HTabAgents.Parent.Visibility = if ($script:HealthModule) { 'Visible' } else { 'Collapsed' }
 }
 foreach ($c in @(@('HTabAgents', 'Agents'), @('HTabLive', 'Live'), @('HTabPorts', 'Ports'))) {
     $El[$c[0]].Tag = $c[1]
-    $El[$c[0]].Add_Checked({ param($s) if (-not $script:HealthChipSync) { Select-HealthTab $s.Tag; Start-PageEntrance $El.HealthAgents } })
+    $El[$c[0]].Add_Checked({ param($s) if (-not $script:HealthChipSync) { Sync-LiveForm -ToModule; Select-HealthTab $s.Tag; foreach ($v in 'HealthAgents', 'HealthLive') { if ($El[$v].Visibility -eq 'Visible') { Start-PageEntrance $El[$v] } } } })
 }
 function ConvertTo-AgDate($d) { if ($d) { try { $x = [datetime]$d; if ($x.Date -eq (Get-Date).Date) { 'Today ' + $x.ToString('HH:mm') } else { $x.ToString('d MMM yyyy') } } catch { '-' } } else { '-' } }
 # The All agents view: ring, problems by kind, the list.
@@ -384,13 +386,13 @@ function Update-HealthAgents {
         Update-BarChart $El.AgChart @(0, 0, 0, 0, 0) @('No agent', 'Inactive', 'Check failed', 'Stale', 'Old version') 'Hover' $null 70
     }
     $find = $El.AgFind.Text.Trim(); $order = @{ Bad = 0; Warn = 1; Ok = 2 }
-    $rows = @(foreach ($r in @($all | Sort-Object { $order[[string]$_.Level] }, Name)) {
+    $rows = @($(foreach ($r in @($all | Sort-Object { $order[[string]$_.Level] }, Name)) {
         if ($El.AgProblemsOnly.IsChecked -and $r.Level -eq 'Ok') { continue }
         if ($find -and $r.Name -notlike "*$find*" -and $r.Status -notlike "*$find*" -and $r.OS -notlike "*$find*") { continue }
         $st = [string]$r.Status; if (@($r.Issues).Count -gt 1) { $st += " (+$(@($r.Issues).Count - 1))" }
         $o = [pscustomobject]@{ Name = $r.Name; Fix = $r.Fix; Version = $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }); Contact = (ConvertTo-AgDate $r.LastActive); Online = $r.Online; OS = $r.OS; Row = $r }
         Set-Pill $o $st $(switch ([string]$r.Level) { 'Bad' { 'bad' } 'Warn' { 'warn' } default { 'good' } }); $o
-    } | Select-Object -First 5000)
+    }) | Select-Object -First 5000)
     $script:AgViewRows = $rows
     $El.AgGrid.ItemsSource = @($rows)
     $El.AgShown.Text = if ($all.Count) { "Agents ($($rows.Count) of $($all.Count) shown)" } else { 'Agents' }
@@ -398,6 +400,63 @@ function Update-HealthAgents {
     if ($all.Count -and -not $rows) { $El.AgEmpty.Text = 'No agent matches. Untick Problems only or clear the search.' }
     foreach ($b in 'AgLive', 'AgPorts', 'AgCopy', 'AgExport') { $El[$b].IsEnabled = [bool]$all.Count }
 }
+# The live check view: summary bar and the machines checked so far.
+function Update-HealthLive {
+    if (-not $script:HealthModule) { return }
+    $st = & $script:HealthModule { @(@($script:ChItems.ToArray()), [bool]$script:ChJob, $(if ($script:ChJob) { @($script:ChJob.Jobs).Count } else { 0 }), $(if ($script:ChJob) { @($script:ChJob.Jobs | Where-Object Done).Count } else { 0 })) }
+    $items = @($st[0]); $busy = $st[1]
+    $n = @{ Ok = 0; Bad = 0; Warn = 0; Offline = 0 }; foreach ($it in $items) { $n[[string]$it.Verdict.Level]++ }
+    Update-StackBar $El.LiveStrip @(@('good', 'Healthy', $n.Ok), @('warn', 'Warning', $n.Warn), @('bad', 'Broken', $n.Bad), @('none', 'Offline', $n.Offline)) $(if ($items) { "$($items.Count) machine(s) checked" } else { 'Nothing checked yet' })
+    $order = @{ Bad = 0; Offline = 1; Warn = 2; Ok = 3 }
+    $rows = @(foreach ($it in @($items | Sort-Object { $order[[string]$_.Verdict.Level] }, { $_.Raw.Name })) {
+        $r = $it.Raw; $v = $it.Verdict
+        if ($El.LiveProblemsOnly.IsChecked -and $v.Level -eq 'Ok') { continue }
+        $stt = [string]$v.Status; if (@($v.Issues).Count -gt 1) { $stt += " (+$(@($v.Issues).Count - 1))" }
+        $o = [pscustomobject]@{ Name = $r.Name; IP = $r.IP; Fix = (@($v.Issues | ForEach-Object Fix) -join '  |  '); Version = $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }); Site = $(if ($r.SiteCode) { $r.SiteCode } else { '-' })
+            Policy = (ConvertTo-AgDate $r.LastPolicy); Wmi = $(if ($null -eq $r.CcmWmiOk) { '-' } elseif ($r.CcmWmiOk) { 'OK' } else { 'Broken' }); Mp = $(if ($null -eq $r.MpPing) { '-' } elseif ($r.MpPing) { 'OK' } else { 'Fail' })
+            Disk = $(if ($null -ne $r.DiskFreePercent) { "$($r.DiskFreeGB) GB ($($r.DiskFreePercent)%)" } else { '-' }); Reboot = $(if ($null -eq $r.RebootPending) { '-' } elseif ($r.RebootPending) { 'Yes' } else { 'No' }); Item = $it }
+        Set-Pill $o $stt $(switch ([string]$v.Level) { 'Bad' { 'bad' } 'Warn' { 'warn' } 'Offline' { 'none' } default { 'good' } }); $o })
+    $El.LiveGrid.ItemsSource = @($rows)
+    $El.LiveEmpty.Visibility = if ($rows) { 'Collapsed' } else { 'Visible' }
+    if ($items -and -not $rows) { $El.LiveEmpty.Text = 'Every machine is healthy. Untick Problems only to see them.' }
+    foreach ($b in 'LiveStart', 'LiveRepair', 'LivePolicy', 'LiveCopy', 'LivePorts', 'LiveExport') { $El[$b].IsEnabled = [bool]$items -and -not $busy }
+    $El.LiveRun.IsEnabled = -not $busy; $El.LiveStop.IsEnabled = $busy
+    $El.LiveBusy.Visibility = if ($busy) { 'Visible' } else { 'Collapsed' }
+    if ($busy -and $st[2]) { Set-ProgressValue $El.LiveBusy (100.0 * $st[3] / $st[2]) }
+    $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text }
+}
+function Update-LiveCount { $c = @(($El.LiveHosts.Text -split '[\r\n,;]+') | Where-Object { $_.Trim() }).Count; $El.LiveCount.Text = "$c machine(s)" }
+# Copies the live check settings between this view and that screen (which keeps and saves them).
+function Sync-LiveForm([switch]$ToModule) {
+    if (-not $script:HealthModule) { return }
+    if ($ToModule) {
+        if (-not $script:LiveLoaded) { return }   # never overwrite the saved list with an empty box
+        & $script:HealthModule { param($h, $s, $d) $chTxtHosts.Text = $h; $chTxtSite.Text = $s; if ($chNumDays.Value -ne $d) { $chNumDays.Value = $d } } ($El.LiveHosts.Text -replace '\r?\n', "`r`n") $El.LiveSite.Text.Trim() (Get-AgDays $El.LiveDays.Text 90 7)
+    } else {
+        $v = & $script:HealthModule { @($chTxtHosts.Text, $chTxtSite.Text, [int]$chNumDays.Value, $chLblRunAs.Text) }
+        $El.LiveHosts.Text = $v[0]; $El.LiveSite.Text = $v[1]; $El.LiveDays.Text = [string]$v[2]; $El.LiveAccount.Text = $v[3]; Update-LiveCount
+        $script:LiveLoaded = $true
+    }
+}
+$El.LiveHosts.Add_TextChanged({ Update-LiveCount })
+foreach ($t in 'LiveHosts', 'LiveSite', 'LiveDays') { $El[$t].Add_LostFocus({ Sync-LiveForm -ToModule }) }
+$El.LiveRun.Add_Click({ Sync-LiveForm -ToModule; & $script:HealthModule { Start-ChCheck }; Update-HealthLive })
+$El.LiveStop.Add_Click({ & $script:HealthModule { Stop-ChPool; Set-ChStatus 'Stopped.' }; Update-HealthLive })
+$El.LiveRunAs.Add_Click({ & $script:HealthModule { & $script:ChRunAs }; Sync-LiveForm; Sync-AgForm })
+$El.LiveImport.Add_Click({ Sync-LiveForm -ToModule; & $script:HealthModule { Import-HostsInto $chTxtHosts }; Sync-LiveForm; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.LiveClear.Add_Click({ $El.LiveHosts.Clear(); [void]$El.LiveHosts.Focus() })
+$El.LiveProblemsOnly.Add_Click({ Update-HealthLive })
+foreach ($a in @(@('LiveStart', 'StartService', 'Start the SCCM agent service (CcmExec) on these machines?'), @('LiveRepair', 'Repair', 'Repair the SCCM client on these machines? It takes 10-20 minutes; check again afterwards.'), @('LivePolicy', 'Policy', 'Trigger machine policy, policy evaluation and hardware inventory on these machines?'))) {
+    $El[$a[0]].Tag = $a
+    $El[$a[0]].Add_Click({ param($s)
+        $sel = @($El.LiveGrid.SelectedItems | ForEach-Object { $_.Item })
+        & $script:HealthModule { param($act, $q, $items) Invoke-ChAction $act $q $items } $s.Tag[1] $s.Tag[2] $sel
+        Update-HealthLive
+    })
+}
+$El.LiveCopy.Add_Click({ & $script:HealthModule { Copy-ChProblems }; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.LivePorts.Add_Click({ & $script:HealthModule { Send-ChToPorts }; Show-HealthView })
+$El.LiveExport.Add_Click({ & $script:HealthModule { Export-ChReport }; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
 # Selected rows, else every row with a problem.
 function Get-AgViewTargets {
     $sel = @($El.AgGrid.SelectedItems | ForEach-Object { $_.Row })
@@ -457,6 +516,7 @@ function Initialize-Health {
             Show-HealthView
         }
         & $script:HealthModule { param($h) $script:AgHook = $h } { Update-HealthStrip; Update-HealthAgents }
+        & $script:HealthModule { param($h) $script:ChHook = $h } { if ($El.HealthLive.Visibility -eq 'Visible') { Update-HealthLive } }
         Update-HealthAgents
     } catch {
         $script:HealthModule = $false

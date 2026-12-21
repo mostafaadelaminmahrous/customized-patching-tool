@@ -770,7 +770,86 @@
             </WrapPanel>
           </Grid>
         </Grid>
-        <!-- Live check and port check: their screens, hosted. -->
+        <!-- Live check: machines checked over WMI, with repairs. -->
+        <Grid x:Name="HealthLive" Grid.Row="2" Margin="28,0,28,16" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" Margin="0,0,14,0">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                <Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,10,0"><TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                <TextBlock Text="Machines" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+              </StackPanel>
+              <StackPanel DockPanel.Dock="Bottom">
+                <DockPanel Margin="0,10,0,10">
+                  <TextBox x:Name="LiveSite" DockPanel.Dock="Right" Width="70" CharacterCasing="Upper" MaxLength="3" ToolTip="Clients assigned to another site are marked Wrong site. Empty: not checked."/>
+                  <TextBlock Text="Expected site code" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,10">
+                  <TextBox x:Name="LiveDays" DockPanel.Dock="Right" Width="70" ToolTip="1 to 90 days"/>
+                  <TextBlock Text="Policy older than (days)" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,10">
+                  <Button x:Name="LiveRunAs" DockPanel.Dock="Right" Content="Run as..." ToolTip="Use another account (admin on the clients). Kept in memory only, never saved."/>
+                  <TextBlock x:Name="LiveAccount" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <Button x:Name="LiveRun" Content="Check machines" Style="{StaticResource Primary}" Margin="0,0,0,6"/>
+                <Button x:Name="LiveStop" Content="Stop" IsEnabled="False" Margin="0,0,0,8"/>
+                <ProgressBar x:Name="LiveBusy" Height="6" Visibility="Collapsed" Margin="0,0,0,8"/>
+                <TextBlock x:Name="LiveStatus" Style="{StaticResource Sub}" FontSize="12"/>
+              </StackPanel>
+              <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                <TextBlock x:Name="LiveCount" DockPanel.Dock="Right" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                <Button x:Name="LiveImport" Content="Import file..." ToolTip="Add the names or IPs from a .txt, .csv or .xlsx file"/>
+                <Button x:Name="LiveClear" Content="Clear"/>
+              </DockPanel>
+              <TextBox x:Name="LiveHosts" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" MinHeight="120" VerticalContentAlignment="Top" TextWrapping="NoWrap" ToolTip="Name or IP, one per line"/>
+            </DockPanel>
+          </Border>
+          <Grid Grid.Column="1">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Result of the live check" Style="{StaticResource H2}" Margin="0,0,0,8"/>
+                <StackPanel x:Name="LiveStrip"/>
+              </DockPanel>
+            </Border>
+            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="16,12,16,8">
+                  <CheckBox x:Name="LiveProblemsOnly" DockPanel.Dock="Right" Content="Problems only" VerticalAlignment="Center"/>
+                  <TextBlock Text="Machines checked" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Grid>
+                  <DataGrid x:Name="LiveGrid" SelectionMode="Extended">
+                    <DataGrid.Columns>
+                      <DataGridTextColumn Header="Machine" Binding="{Binding Name}" Width="120"/>
+                      <DataGridTextColumn Header="IP" Binding="{Binding IP}" Width="96"/>
+                      <DataGridTemplateColumn Header="Status" Width="140" CellTemplate="{StaticResource StatusPill}"/>
+                      <DataGridTextColumn Header="Suggested fix" Binding="{Binding Fix}" Width="*" MinWidth="200"/>
+                      <DataGridTextColumn Header="Client version" Binding="{Binding Version}" Width="104"/>
+                      <DataGridTextColumn Header="Site" Binding="{Binding Site}" Width="46"/>
+                      <DataGridTextColumn Header="Last policy" Binding="{Binding Policy}" Width="100"/>
+                      <DataGridTextColumn Header="Client WMI" Binding="{Binding Wmi}" Width="78"/>
+                      <DataGridTextColumn Header="MP" Binding="{Binding Mp}" Width="50"/>
+                      <DataGridTextColumn Header="Disk C:" Binding="{Binding Disk}" Width="100"/>
+                      <DataGridTextColumn Header="Reboot" Binding="{Binding Reboot}" Width="60"/>
+                    </DataGrid.Columns>
+                  </DataGrid>
+                  <TextBlock x:Name="LiveEmpty" Text="Paste machines on the left, then click Check machines." Style="{StaticResource Sub}" Margin="16,60,16,0" HorizontalAlignment="Center"/>
+                </Grid>
+              </DockPanel>
+            </Border>
+            <WrapPanel Grid.Row="2" Margin="0,12,0,0" HorizontalAlignment="Right">
+              <Button x:Name="LiveStart" Content="Start CcmExec" IsEnabled="False" ToolTip="Start the SMS Agent Host service on the selected machines"/>
+              <Button x:Name="LiveRepair" Content="Repair client" IsEnabled="False" ToolTip="Run the SCCM client repair on the selected machines (10-20 minutes)"/>
+              <Button x:Name="LivePolicy" Content="Trigger policy" IsEnabled="False" ToolTip="Machine policy, policy evaluation and hardware inventory on the selected machines"/>
+              <Button x:Name="LiveCopy" Content="Copy names" IsEnabled="False" ToolTip="Copy the names of the machines with problems"/>
+              <Button x:Name="LivePorts" Content="Port check these" IsEnabled="False"/>
+              <Button x:Name="LiveExport" Content="Export report..." Style="{StaticResource Primary}" IsEnabled="False"/>
+            </WrapPanel>
+          </Grid>
+        </Grid>
+        <!-- Port check: its screen, hosted. -->
         <Border x:Name="HealthHostBox" Grid.Row="2" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White" Visibility="Collapsed">
           <wfi:WindowsFormsHost x:Name="HealthHost"/>
         </Border>

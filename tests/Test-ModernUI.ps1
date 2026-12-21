@@ -167,6 +167,18 @@ $script:ModernProbe = {
     Check 'agent health: health bar in the header' ($El.HealthStrip.Visibility -eq 'Visible' -and $El.HealthStrip.Children[0].Text -eq '3 device(s): 1 no agent') $El.HealthStrip.Children[0].Text
     Save-ModernShot 'modern-health.png' | Out-Null
     & $script:HealthModule { $script:AgRows = @() }
+    # Live check view with sample results
+    $liveItems = @(
+        [pscustomobject]@{ Raw = [pscustomobject]@{ Name = 'WS-FIN-014'; Host = 'WS-FIN-014'; IP = '10.20.4.14'; ClientVersion = '5.00.9132.1000'; SiteCode = 'PS1'; CcmWmiOk = $true; MpPing = $true; DiskFreeGB = 40; DiskFreePercent = 35; RebootPending = $false }; Verdict = [pscustomobject]@{ Level = 'Ok'; Status = 'Healthy'; Issues = @() } }
+        [pscustomobject]@{ Raw = [pscustomobject]@{ Name = 'WS-HR-022'; Host = 'WS-HR-022'; IP = '10.20.5.22'; CcmWmiOk = $false }; Verdict = [pscustomobject]@{ Level = 'Bad'; Status = 'Client WMI broken'; Issues = @([pscustomobject]@{ Status = 'Client WMI broken'; Fix = 'Repair the client' }) } }
+        [pscustomobject]@{ Raw = [pscustomobject]@{ Name = 'WS-SAL-031'; Host = 'WS-SAL-031'; IP = '' }; Verdict = [pscustomobject]@{ Level = 'Offline'; Status = 'Offline'; Issues = @([pscustomobject]@{ Status = 'Offline'; Fix = 'Turn it on' }) } })
+    & $script:HealthModule { param($i) $script:ChItems.Clear(); foreach ($x in $i) { $script:ChItems.Add($x) } } $liveItems
+    $El.HTabLive.IsChecked = $true
+    Check 'live check: modern view with a result bar and 3 machines' ($El.HealthLive.Visibility -eq 'Visible' -and (& $script:HealthModule { $chTabs.SelectedIndex }) -eq 1 -and @($El.LiveGrid.ItemsSource).Count -eq 3 -and $El.LiveStrip.Children.Count -eq 3 -and $El.LiveRepair.IsEnabled) "$(@($El.LiveGrid.ItemsSource).Count)"
+    Save-ModernShot 'modern-health-live.png' | Out-Null
+    $El.LiveProblemsOnly.IsChecked = $true; Update-HealthLive
+    Check 'live check: Problems only hides the healthy machine' (@($El.LiveGrid.ItemsSource).Count -eq 2)
+    & $script:HealthModule { $script:ChItems.Clear() }
     Show-Page 'NavHealthPorts'
     Check 'agent health: the Port check menu item opens the port tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2 -and $El.NavHealthPorts.IsChecked)
     Save-ModernShot 'modern-health-ports.png' | Out-Null
@@ -291,7 +303,7 @@ foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', '
     Check "screenshot $p" ((Test-Path $f) -and (Get-Item $f).Length -gt 10KB)
 }
 # The new pages as pictures in the log (to look at without downloading the artifact).
-foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-apps-list.png', 'modern-cve.png', 'modern-publish.png', 'modern-scan.png', 'modern-status.png', 'modern-pilot.png', 'modern-members.png', 'modern-vuln.png', 'modern-scripts.png', 'modern-schedule.png', 'modern-health.png', 'modern-health-ports.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
+foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-apps-list.png', 'modern-cve.png', 'modern-publish.png', 'modern-scan.png', 'modern-status.png', 'modern-pilot.png', 'modern-members.png', 'modern-vuln.png', 'modern-scripts.png', 'modern-schedule.png', 'modern-health.png', 'modern-health-live.png', 'modern-health-ports.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
     $f = Join-Path $out $p; if (-not (Test-Path $f)) { continue }
     try {
         $b = New-Object Drawing.Bitmap($f); $ms = New-Object IO.MemoryStream
