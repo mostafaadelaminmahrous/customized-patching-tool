@@ -803,7 +803,9 @@ function New-PubWindow([string]$Title, [string]$Glyph, [string]$Heading, [string
     try { $w.Resources = $win.Resources } catch { $w.Resources.MergedDictionaries.Add($win.Resources) }
     try { $w.Owner = $win } catch { }
     $w.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Bg'); $w.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Text')
-    $root = New-Object Windows.Controls.DockPanel -Property @{ Margin = '20,18,20,18'; LastChildFill = $true }
+    $root = New-Object Windows.Controls.DockPanel -Property @{ LastChildFill = $true }
+    $root.SetResourceReference([Windows.Controls.Panel]::BackgroundProperty, 'Bg')
+    $pad = New-Object Windows.Controls.DockPanel -Property @{ Margin = '20,18,20,18'; LastChildFill = $true }; [void]$root.Children.Add($pad)
     $hd = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; Margin = '0,0,0,14' }
     [Windows.Controls.DockPanel]::SetDock($hd, 'Top')
     $ic = New-Object Windows.Controls.Border -Property @{ Width = 36; Height = 36; CornerRadius = 10; Margin = '0,0,12,0'; VerticalAlignment = 'Top' }
@@ -814,11 +816,11 @@ function New-PubWindow([string]$Title, [string]$Glyph, [string]$Heading, [string
     $h1 = New-Object Windows.Controls.TextBlock -Property @{ Text = $Heading; FontSize = 18; FontWeight = 'SemiBold'; TextWrapping = 'Wrap' }
     [void]$tx.Children.Add($h1)
     if ($Sub) { $sb = New-Object Windows.Controls.TextBlock -Property @{ Text = $Sub; FontSize = 12; TextWrapping = 'Wrap'; Margin = '0,2,0,0'; MaxWidth = ($Width - 110) }; $sb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText'); [void]$tx.Children.Add($sb) }
-    [void]$hd.Children.Add($ic); [void]$hd.Children.Add($tx); [void]$root.Children.Add($hd)
+    [void]$hd.Children.Add($ic); [void]$hd.Children.Add($tx); [void]$pad.Children.Add($hd)
     $btns = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; HorizontalAlignment = 'Right'; Margin = '0,14,0,0' }
-    [Windows.Controls.DockPanel]::SetDock($btns, 'Bottom'); [void]$root.Children.Add($btns)
+    [Windows.Controls.DockPanel]::SetDock($btns, 'Bottom'); [void]$pad.Children.Add($btns)
     $card = New-Object Windows.Controls.Border; $card.Style = $win.FindResource('Card')
-    [void]$root.Children.Add($card)
+    [void]$pad.Children.Add($card)
     $w.Content = $root
     $w.Add_Loaded({ param($s) Start-PageEntrance $s.Content })
     [pscustomobject]@{ W = $w; Card = $card; Buttons = $btns; Head = $h1 }

@@ -174,11 +174,19 @@ $script:ModernProbe = {
     $El.PubFTicked.IsChecked = $true
     Check 'publish: the Ticked chip filters the list' (@($El.PubGrid.ItemsSource).Count -eq 4) "$(@($El.PubGrid.ItemsSource).Count)"
     $El.PubFAll.IsChecked = $true
-    $script:PubEditorProbe = { param($w, $boxes) $boxes['AppName'].Text = 'Probe App'; $boxes['Folder'].Text = 'Third-party\Probe'; $true }
+    # Saves a picture of one of the page's own windows (shown off screen for a moment).
+    $script:SaveWinShot = { param($w, [string]$Name)
+        $w.WindowStartupLocation = 'Manual'; $w.Left = -4000; $w.Top = 0; $w.Show(); $w.UpdateLayout()
+        [void]$w.Dispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        $c = $w.Content; $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$c.ActualWidth, [int]$c.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32); $rtb.Render($c)
+        $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+        $fs = [IO.File]::Create((Join-Path $Probe $Name)); $enc.Save($fs); $fs.Close(); $w.Hide()
+    }
+    $script:PubEditorProbe = { param($w, $boxes) & $script:SaveWinShot $w 'modern-publish-settings.png'; $boxes['AppName'].Text = 'Probe App'; $boxes['Folder'].Text = 'Third-party\Probe'; $true }
     Show-PubRowEditor (@($El.PubGrid.ItemsSource)[0])
     $m = & $script:SccmModule { @($grid.Rows)[0] }
     Check 'publish: the package settings window writes back' ([string]$m.Cells['AppName'].Value -eq 'Probe App' -and [string]$m.Cells['Folder'].Value -eq 'Third-party\Probe') "$($m.Cells['AppName'].Value)"
-    $script:PubEditorProbe = { param($w, $boxes) $null }
+    $script:PubEditorProbe = { param($w, $boxes) & $script:SaveWinShot $w 'modern-publish-preflight.png'; $null }
     $pfErr = ''; try { Show-PubPreFlight } catch { $pfErr = $_.Exception.Message }
     Check 'publish: pre-flight runs in a modern window' (-not $pfErr -and @($script:PubPreRows).Count -gt 0 -and $El.PubPlan.Text -like '*Pre-flight*') "$pfErr $(@($script:PubPreRows).Count)"
     $script:PubEditorProbe = $null
@@ -391,7 +399,7 @@ foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', '
     Check "screenshot $p" ((Test-Path $f) -and (Get-Item $f).Length -gt 10KB)
 }
 # The new pages as pictures in the log (to look at without downloading the artifact).
-foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-apps-list.png', 'modern-cve.png', 'modern-publish.png', 'modern-wintosccm-start.png', 'modern-wintosccm-apps.png', 'modern-wintosccm-running.png', 'modern-wintosccm.png', 'modern-wintosccm-dark.png', 'modern-scan.png', 'modern-status.png', 'modern-pilot.png', 'modern-members.png', 'modern-vuln.png', 'modern-scripts.png', 'modern-schedule.png', 'modern-health.png', 'modern-health-live.png', 'modern-health-ports.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
+foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-apps-list.png', 'modern-cve.png', 'modern-publish.png', 'modern-publish-settings.png', 'modern-publish-preflight.png', 'modern-wintosccm-start.png', 'modern-wintosccm-apps.png', 'modern-wintosccm-running.png', 'modern-wintosccm.png', 'modern-wintosccm-dark.png', 'modern-scan.png', 'modern-status.png', 'modern-pilot.png', 'modern-members.png', 'modern-vuln.png', 'modern-scripts.png', 'modern-schedule.png', 'modern-health.png', 'modern-health-live.png', 'modern-health-ports.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
     $f = Join-Path $out $p; if (-not (Test-Path $f)) { continue }
     try {
         $b = New-Object Drawing.Bitmap($f); $ms = New-Object IO.MemoryStream
