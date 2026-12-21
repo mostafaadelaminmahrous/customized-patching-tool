@@ -749,7 +749,7 @@
               <Border Grid.Column="1" Style="{StaticResource Card}">
                 <DockPanel>
                   <TextBlock DockPanel.Dock="Top" Text="Problems by kind" Style="{StaticResource H2}"/>
-                  <Grid x:Name="AgChart" Margin="0,8,0,0"/>
+                  <StackPanel x:Name="AgChart" Margin="0,6,0,0"/>
                 </DockPanel>
               </Border>
             </Grid>
@@ -757,13 +757,13 @@
               <DockPanel>
                 <DockPanel DockPanel.Dock="Top" Margin="16,12,16,8">
                   <CheckBox x:Name="AgProblemsOnly" DockPanel.Dock="Right" Content="Problems only" IsChecked="True" VerticalAlignment="Center" Margin="12,0,0,0"/>
-                  <Border DockPanel.Dock="Right" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}" Width="200">
+                  <Border DockPanel.Dock="Right" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}" Width="160">
                     <DockPanel>
                       <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
                       <TextBox x:Name="AgFind" BorderThickness="0" Background="Transparent" ToolTip="Find a machine, a status or an OS"/>
                     </DockPanel>
                   </Border>
-                  <TextBlock x:Name="AgShown" Style="{StaticResource H2}" VerticalAlignment="Center" Text="Agents"/>
+                  <TextBlock x:Name="AgShown" Style="{StaticResource H2}" VerticalAlignment="Center" Text="Agents" TextTrimming="CharacterEllipsis"/>
                 </DockPanel>
                 <Grid>
                   <DataGrid x:Name="AgGrid" SelectionMode="Extended">
@@ -845,7 +845,7 @@
                       <DataGridTextColumn Header="Machine" Binding="{Binding Name}" Width="120"/>
                       <DataGridTextColumn Header="IP" Binding="{Binding IP}" Width="96"/>
                       <DataGridTemplateColumn Header="Status" Width="140" CellTemplate="{StaticResource StatusPill}"/>
-                      <DataGridTextColumn Header="Suggested fix" Binding="{Binding Fix}" Width="*" MinWidth="200"/>
+                      <DataGridTextColumn Header="Suggested fix" Binding="{Binding Fix}" Width="260"/>
                       <DataGridTextColumn Header="Client version" Binding="{Binding Version}" Width="104"/>
                       <DataGridTextColumn Header="Site" Binding="{Binding Site}" Width="46"/>
                       <DataGridTextColumn Header="Last policy" Binding="{Binding Policy}" Width="100"/>
@@ -886,7 +886,7 @@
                   <Button x:Name="PortClear" Content="Clear"/>
                 </DockPanel>
                 <TextBlock Text="Test from" FontWeight="SemiBold"/>
-                <RadioButton x:Name="PortFromServer" GroupName="ptfrom" Content="SCCM servers, one per line (IP or name)" Margin="0,6,0,4" ToolTip="The check runs ON each SCCM server, so it tests exactly the paths the firewall team must open. Needs WinRM to each server."/>
+                <RadioButton x:Name="PortFromServer" GroupName="ptfrom" Content="SCCM servers (one per line)" Margin="0,6,0,4" ToolTip="The check runs ON each SCCM server, so it tests exactly the paths the firewall team must open. Needs WinRM to each server."/>
                 <TextBox x:Name="PortServers" Height="48" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="18,0,0,6" VerticalContentAlignment="Top"/>
                 <RadioButton x:Name="PortFromLocal" GroupName="ptfrom" Margin="0,0,0,12"/>
                 <TextBlock Text="Ports (SCCM server to client)" FontWeight="SemiBold" Margin="0,0,0,6"/>
