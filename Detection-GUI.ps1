@@ -397,7 +397,7 @@ function Show-DetectionEditor([string]$Title, $Rule, [string]$AppName, [string]$
     }
     Set-DetDialogRule $start
     Start-DetHeader $E
-    $d = 60; foreach ($c in @($E.CardSettings, $E.CardPreview, $E.CardTest)) { Show-DetEnter $c $d 18; $d += 90 }
+    $delay = 60; foreach ($c in @($E.CardSettings, $E.CardPreview, $E.CardTest)) { Show-DetEnter $c $delay 18; $delay += 90 }
     if ($script:DetectionDialogProbe) { $res = & $script:DetectionDialogProbe $w $D } else { [void]$w.ShowDialog(); $res = $D.Result }
     $out = if ([string]$res -eq 'OK' -or $D.Result -eq 'OK') { Get-DetDialogRule } else { $null }
     try { $w.Close() } catch { }
