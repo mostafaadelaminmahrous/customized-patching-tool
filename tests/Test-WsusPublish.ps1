@@ -28,7 +28,8 @@ Check 'info: WSUS answers, no signing certificate yet' ($i.Version -and -not $i.
 $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=CPT WSUS test' -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy Exportable -KeyLength 2048 -HashAlgorithm SHA256
 $pfx = Join-Path $work 'sign.pfx'; $cer = Join-Path $work 'sign.cer'
 Export-PfxCertificate -Cert $c -FilePath $pfx -Password (ConvertTo-SecureString 'x' -AsPlainText -Force) | Out-Null; Export-Certificate -Cert $c -FilePath $cer | Out-Null
-$conf.SetSigningCertificate($pfx, 'x')
+$conf.SetSigningCertificate($pfx, 'x'); $conf.Save()
+Write-Host "      Cert:\LocalMachine\WSUS: $((Get-ChildItem Cert:\LocalMachine\WSUS -ErrorAction SilentlyContinue | ForEach-Object Subject) -join ', ')"
 foreach ($s in 'Root', 'TrustedPublisher') { Import-Certificate -FilePath $cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
 $i = Invoke-Wsus $local $script:WsusInfoRemote
 Check 'info: signing certificate found and trusted' ($i.Cert -eq 'CN=CPT WSUS test' -and $i.CertTrusted) "$($i | Out-String)"
@@ -52,6 +53,7 @@ foreach ($t in @{ N = 'EXE 1.9'; P = (New-Sample '1.9') }, @{ N = 'EXE 2.0'; P =
 }
 if ($ids['EXE 2.0']) { Check 'publish again: found, not published twice' ((Publish-WsusPackage $local (New-Sample '2.0') 'Security Updates' 'Important').Status -eq 'Already in WSUS') }
 $get = { param($id) $w.GetUpdate((New-Object Microsoft.UpdateServices.Administration.UpdateRevisionId ([guid]$id))) }
+if ($ids.Count -lt 3) { Write-Host 'Not all packages were published: the rest cannot be checked.'; exit 1 }
 $u = & $get $ids['EXE 2.0']
 $u | Select-Object Title, UpdateSource, UpdateClassificationTitle, MsrcSeverity, State, IsSuperseded, HasSupersededUpdates | Format-List | Out-String | Write-Host
 Check 'WSUS: title, vendor, product and classification' ($u.Title -eq 'CPT Sample App 2.0 (x64)' -and @($u.CompanyTitles)[0] -eq $script:SwUpdVendor -and @($u.ProductTitles)[0] -eq $script:SwUpdProduct -and $u.UpdateClassificationTitle -eq 'Security Updates')

@@ -182,7 +182,7 @@ function Set-Theme {
         } catch { }
     } else { $El.LogoBox.ClearValue([Windows.Controls.Border]::BackgroundProperty); $El.LogoBox.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Accent') }
     $El.FooterLeft.Text = "$(if ($b.Company) { "$($b.Company)  |  " })Tool folder: $Root"
-    foreach ($rows in @($script:WinRows, $script:StdRows, $script:Added, $script:AttnRows, $script:ListRows, $script:ToolRows)) { Update-PillColors $rows }
+    foreach ($rows in @($script:WinRows, $script:StdRows, $script:Added, $script:AttnRows, $script:ListRows, $script:ToolRows, $script:SwWinRows, $script:SwAppRows, $El.SwResult.ItemsSource)) { Update-PillColors $rows }
     foreach ($g in 'WinGrid', 'AppsGrid', 'AttnGrid', 'ListGrid', 'ToolGrid') { try { $El[$g].Items.Refresh() } catch { } }
 }
 
@@ -290,7 +290,7 @@ $El.SetClassic.Add_Click({
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
     NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'; NavCve = 'PageCve'
-    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavWinToSccm = 'PageTool'; NavSccmLog = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
+    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavWinToSccm = 'PageSwUpd'; NavSccmLog = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
 function Show-Page([string]$Nav) {
@@ -303,6 +303,7 @@ function Show-Page([string]$Nav) {
         'NavDashboard' { Update-Dashboard }
         'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { } } }
         'NavSettings' { $El.SetMsg.Text = '' }
+        'NavWinToSccm' { Show-SwUpdPage }
         'NavHealth' { Initialize-Health; Select-HealthTab 'Agents' }
         'NavHealthPorts' { Initialize-Health; Select-HealthTab 'Ports' }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
@@ -421,9 +422,6 @@ $script:ToolPages = [ordered]@{
     NavMembers = @{ Title = 'Collection members'; Sub = 'Paste a list of server or PC names to add them to a collection, or remove them. Names that SCCM does not know are listed.'
         Buttons = @(, @('Open collection members...', { Invoke-Sccm { Show-CollectionMembersDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page.', 'Pick the collection, paste the names (one per line, or from a text file).', 'Click Add or Remove. The result shows each name: added, already a member, or not found in SCCM.') }
-    NavWinToSccm = @{ Title = 'Windows updates to SCCM'; Sub = 'Put the Windows updates you downloaded into SCCM: a software update group for the month, a deployment package with the files, and a deployment to your collections.'
-        Buttons = @(@('Windows updates page', { Show-Page 'NavWinUpd' }, $false), @('Open Windows updates to SCCM...', { Invoke-Sccm { param($i, $m) Show-WinUpdPublishDialog $i $m } (@(, @($script:WinItems)) + @((Get-WinSelection).Month)) }, $true))
-        Steps = @('On the Windows updates page, check and download the updates of the month(s) you want.', 'Connect on the Publish to SCCM page (once per session).', 'Open Windows updates to SCCM: pick the updates, the package source folder and the collection, with the dates and restart options.', 'The tool creates the software update group and the deployment package, distributes it and deploys it.') }
     NavSccmLog = @{ Title = 'Sync and SCCM log'; Sub = 'Bring the downloaded versions into the Publish to SCCM list, and read the log of the SCCM work.'
         Buttons = @(@('Open log', { Invoke-Sccm { Invoke-ButtonClick $btnLog } }, $false), @('Sync with the download tab', { Invoke-Sccm { Invoke-ButtonClick $btnSync }; Show-Toast 'Synced' 'The Publish to SCCM list now shows what is in the downloads folder.' 'good' }, $true))
         Steps = @('Sync with the download tab: the Publish to SCCM list is filled from the downloads folder (done automatically each time you open Publish to SCCM).', 'Open log: the log file of the last SCCM run (connection, packages, deployments).') }
@@ -681,7 +679,7 @@ $El.WinCheck.Add_Click({ Start-WinUpd 'Check' })
 $El.WinDownload.Add_Click({ Start-WinUpd 'Download' })
 $El.WinOpenFolder.Add_Click({ Open-Folder (Join-Path $El.SetTarget.Text 'WindowsUpdates') })
 # Software update group + deployment package + deployment, with the SCCM screen's server profile.
-$El.WinSccm.Add_Click({ Save-Settings; Invoke-Sccm { param($i, $m) Show-WinUpdPublishDialog $i $m } (@(, @($script:WinItems)) + @((Get-WinSelection).Month)) })
+$El.WinSccm.Add_Click({ $El.SwTabWin.IsChecked = $true; Show-Page 'NavWinToSccm' })
 function Start-WinUpd([string]$Action) {
     $sel = Get-WinSelection; $items = @()
     if ($Action -eq 'Check' -and -not ($sel.OS.Count -or $sel.Types -contains 'Defender' -or $sel.Types -contains 'MSRT' -or $sel.Products.Count)) { Show-Toast 'Nothing to check' 'Tick at least one Windows version or server product.' 'warn'; return }
@@ -1194,6 +1192,9 @@ $El.DashCheck.Add_Click({
     } elseif ($haveWin) { Start-WinUpd 'Check' }
     else { Show-Toast 'Nothing to check' 'Tick applications on Third-party apps or Windows versions on Windows updates.' 'warn' }
 })
+
+# ---------------------------------------------------------------- Updates to SCCM
+. (Join-Path $Root 'SoftwareUpdates-Page.ps1')
 
 # ---------------------------------------------------------------- closing
 $win.Add_Closing({

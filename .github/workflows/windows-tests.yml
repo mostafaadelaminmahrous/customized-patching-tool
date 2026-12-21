@@ -53,6 +53,11 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-VersionScan.ps1
 
+      - name: Updates to SCCM Software Updates (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-SoftwareUpdates.ps1
+
       - name: Modern window (WPF, offline, Windows PowerShell 5.1)
         if: always()
         shell: cmd

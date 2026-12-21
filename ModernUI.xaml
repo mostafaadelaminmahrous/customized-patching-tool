@@ -216,7 +216,7 @@
             <RadioButton x:Name="NavStatus" Style="{StaticResource Nav}" Tag="&#xE9D9;" Content="Deployment status"/>
             <RadioButton x:Name="NavPilot" Style="{StaticResource Nav}" Tag="&#xE7C1;" Content="Pilot rollouts"/>
             <RadioButton x:Name="NavMembers" Style="{StaticResource Nav}" Tag="&#xE716;" Content="Collection members"/>
-            <RadioButton x:Name="NavWinToSccm" Style="{StaticResource Nav}" Tag="&#xE7F8;" Content="Updates to SCCM" ToolTip="Windows updates to SCCM: software update group, package and deployment"/>
+            <RadioButton x:Name="NavWinToSccm" Style="{StaticResource Nav}" Tag="&#xE7F8;" Content="Updates to SCCM" ToolTip="Windows updates and applications in SCCM's Software Updates: update group, package and deployment"/>
             <RadioButton x:Name="NavSccmLog" Style="{StaticResource Nav}" Tag="&#xE81C;" Content="Sync and SCCM log"/>
             <TextBlock Text="VULNERABILITIES" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavCve" Style="{StaticResource Nav}" Tag="&#xE721;" Content="CVE lookup"/>
@@ -490,7 +490,8 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
               <Button x:Name="AppsRemove" Content="Remove from list" Visibility="Collapsed"/>
               <Button x:Name="AppsSchedule" Content="Schedule..."/>
-              <Button x:Name="AppsSccm" Content="Send to SCCM..."/>
+              <Button x:Name="AppsSccm" Content="Send to SCCM..." ToolTip="Create an SCCM application (new installs and upgrades)"/>
+              <Button x:Name="AppsSwUpd" Content="As software update..." ToolTip="Put the downloaded versions into SCCM's Software Updates (upgrades devices that already have the application)"/>
               <Button x:Name="AppsDownload" Content="Download" Style="{StaticResource Primary}"/>
             </StackPanel>
             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -601,6 +602,136 @@
         <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
           <wfi:WindowsFormsHost x:Name="HealthHost"/>
         </Border>
+      </Grid>
+
+      <!-- Updates to SCCM: Windows updates and applications in SCCM's Software Updates (SoftwareUpdates-Page.ps1) -->
+      <Grid x:Name="PageSwUpd" Margin="28,22,28,16" Visibility="Collapsed">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="SwCheck" Content="Check in SCCM" ToolTip="Reads which of these updates SCCM lists already, and if the software update point is ready"/>
+            <Button x:Name="SwCancel" Content="Cancel" Visibility="Collapsed"/>
+            <Button x:Name="SwPublish" Content="Publish to Software Updates" Style="{StaticResource Primary}"/>
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="Updates to SCCM" Style="{StaticResource H1}"/>
+            <TextBlock Text="Everything here goes to Software Library &gt; Software Updates, not to Applications, and SCCM deploys it like any other update." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+          </StackPanel>
+        </DockPanel>
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,14,0,10" Padding="12,8,12,10">
+          <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Width="128">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse1" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode1" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon1" Text="&#xE896;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="Prepare" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="read the downloads" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+            <Grid Grid.Column="1" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine1" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
+            <StackPanel Grid.Column="2" Width="128">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse2" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode2" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon2" Text="&#xE753;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="WSUS" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="import or publish" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+            <Grid Grid.Column="3" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine2" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
+            <StackPanel Grid.Column="4" Width="128">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse3" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode3" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon3" Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="SCCM sync" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="appears in the list" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+            <Grid Grid.Column="5" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine3" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
+            <StackPanel Grid.Column="6" Width="128">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse4" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode4" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon4" Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="Group and package" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="files to the DPs" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+            <Grid Grid.Column="7" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine4" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
+            <StackPanel Grid.Column="8" Width="128">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse5" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode5" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon5" Text="&#xE724;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="Deploy" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="to your collection" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+          </Grid>
+          <TextBlock x:Name="SwStatus" Style="{StaticResource Sub}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed"/>
+          </StackPanel>
+        </Border>
+        <DockPanel Grid.Row="2" Margin="0,0,0,4">
+          <Button x:Name="SwSetup" DockPanel.Dock="Right" Content="Set up third-party updates..." Visibility="Collapsed" VerticalAlignment="Top"/>
+          <WrapPanel>
+              <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,6"><StackPanel Orientation="Horizontal"><Ellipse x:Name="SwSupDot" Width="9" Height="9" Fill="#9AA0A6" VerticalAlignment="Center"/><TextBlock Text="Software update point" FontWeight="SemiBold" Margin="8,0,6,0"/><TextBlock x:Name="SwSupText" Text="not checked" Foreground="{DynamicResource SubText}" MaxWidth="230" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
+              <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,6"><StackPanel Orientation="Horizontal"><Ellipse x:Name="SwWsusDot" Width="9" Height="9" Fill="#9AA0A6" VerticalAlignment="Center"/><TextBlock Text="WSUS" FontWeight="SemiBold" Margin="8,0,6,0"/><TextBlock x:Name="SwWsusText" Text="not checked" Foreground="{DynamicResource SubText}" MaxWidth="230" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
+              <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,6"><StackPanel Orientation="Horizontal"><Ellipse x:Name="SwCertDot" Width="9" Height="9" Fill="#9AA0A6" VerticalAlignment="Center"/><TextBlock Text="Signing certificate" FontWeight="SemiBold" Margin="8,0,6,0"/><TextBlock x:Name="SwCertText" Text="not checked" Foreground="{DynamicResource SubText}" MaxWidth="230" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
+          </WrapPanel>
+        </DockPanel>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,4,0,8">
+          <RadioButton x:Name="SwTabWin" Style="{StaticResource Tab}" GroupName="swtab" IsChecked="True" Content="Windows updates"/>
+          <RadioButton x:Name="SwTabApps" Style="{StaticResource Tab}" GroupName="swtab" Content="Applications"/>
+          <RadioButton x:Name="SwTabResult" Style="{StaticResource Tab}" GroupName="swtab" Content="Result" Visibility="Collapsed"/>
+        </StackPanel>
+        <Grid Grid.Row="4">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" Padding="0">
+            <Grid>
+              <DataGrid x:Name="SwGrid">
+                <DataGrid.Columns>
+                  <DataGridTemplateColumn Width="44" MinWidth="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="SwPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
+                  <DataGridTextColumn Header="Update" Binding="{Binding Title}" Width="*" MinWidth="170" FontWeight="SemiBold"/>
+                  <DataGridTextColumn Header="KB / version" Binding="{Binding Key}" Width="120" MinWidth="100"/>
+                  <DataGridTemplateColumn Header="In SCCM" Width="150" MinWidth="130" CellTemplate="{StaticResource StatusPill}" SortMemberPath="Pill"/>
+                </DataGrid.Columns>
+                <DataGrid.RowStyle><Style TargetType="DataGridRow"><Setter Property="ToolTip" Value="{Binding Tip}"/></Style></DataGrid.RowStyle>
+              </DataGrid>
+              <DataGrid x:Name="SwResult" Visibility="Collapsed" RowHeight="NaN" MinRowHeight="38">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Item" Binding="{Binding Title}" Width="210" MinWidth="150" FontWeight="SemiBold"/>
+                  <DataGridTemplateColumn Header="Status" Width="170" MinWidth="130" CellTemplate="{StaticResource StatusPill}"/>
+                  <DataGridTemplateColumn Header="Details" Width="*" MinWidth="200"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Detail}" TextWrapping="Wrap" TextTrimming="None" Margin="0,8"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+              <StackPanel x:Name="SwEmpty" Visibility="Collapsed" HorizontalAlignment="Center" Margin="20,60,20,0" MaxWidth="420">
+                <TextBlock x:Name="SwEmptyText" Style="{StaticResource Sub}" TextAlignment="Center" Margin="0,0,0,12"/>
+                <Button x:Name="SwEmptyGo" HorizontalAlignment="Center" Content="Open"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+          <Border Grid.Column="1" Style="{StaticResource Card}" Width="312" Margin="12,0,0,0" Padding="14,12,6,12">
+            <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0">
+              <TextBlock Text="Software update group" Style="{StaticResource Sub}"/>
+              <TextBox x:Name="SwSug" Margin="0,3,0,8"/>
+              <TextBlock Text="Deployment package" Style="{StaticResource Sub}"/>
+              <TextBox x:Name="SwPkg" Margin="0,3,0,8"/>
+              <StackPanel x:Name="SwClassBox">
+                <TextBlock Text="Classification in SCCM" Style="{StaticResource Sub}"/>
+                <ComboBox x:Name="SwClass" Margin="0,3,0,8" Padding="6,5"/>
+              </StackPanel>
+              <CheckBox x:Name="SwInternet" Margin="0,0,0,8"><TextBlock Text="SCCM downloads the files from Microsoft (otherwise the tool's downloads are used)" TextWrapping="Wrap" Width="220"/></CheckBox>
+              <TextBlock Text="Deploy to collection (empty = no deployment)" Style="{StaticResource Sub}"/>
+              <ComboBox x:Name="SwCol" IsEditable="True" Margin="0,3,0,8" Padding="6,5"/>
+              <Grid Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel><TextBlock Text="Purpose" Style="{StaticResource Sub}"/><ComboBox x:Name="SwPurpose" Margin="0,3,0,0" Padding="6,5"/></StackPanel>
+                <StackPanel Grid.Column="2"><TextBlock Text="Deadline" Style="{StaticResource Sub}"/><ComboBox x:Name="SwDeadline" Margin="0,3,0,0" Padding="6,5"/></StackPanel>
+              </Grid>
+              <CheckBox x:Name="SwNoReboot" Margin="0,0,0,8"><TextBlock Text="Suppress restarts" TextWrapping="Wrap" Width="220"/></CheckBox>
+              <CheckBox x:Name="SwAllowCat" Margin="0,0,0,8"><TextBlock Text="Tick missing products and classifications on the software update point" TextWrapping="Wrap" Width="220"/></CheckBox>
+              <CheckBox x:Name="SwSched"><TextBlock Text="Also in scheduled runs (new Windows updates into this month's group)" TextWrapping="Wrap" Width="220"/></CheckBox>
+            </StackPanel></ScrollViewer>
+          </Border>
+        </Grid>
       </Grid>
 
       <!-- SCCM tools, vulnerabilities, schedule: one layout, filled by ModernUI.ps1 -->

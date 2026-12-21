@@ -89,7 +89,7 @@ function Get-UpdatePackage([string]$DownloadsFolder, [string]$Product) {
         'OracleJava8' {
             # 8u431 shows as 8.0.4310.x
             if ($pkg.Version -notmatch '^8u(\d+)$') { throw "Unexpected Java version '$($pkg.Version)'" }
-            @{ Kind = 'Arp'; Name = 'Java 8 Update'; Match = 'BeginsWith'; Version = "8.0.$([int]$Matches[1] * 10).0" }; break }
+            @{ Kind = 'Arp'; Name = 'Java 8 Update'; Match = 'BeginsWith'; Contains = @('(64-bit)'); Version = "8.0.$([int]$Matches[1] * 10).0" }; break }
         'Firefox' { @{ Kind = 'Arp'; Name = 'Mozilla Firefox'; Match = 'BeginsWith'; Exclude = @(' ESR'); Version = $ver }; break }
         default {
             if ($meta.DetectFile) { @{ Kind = 'File'; Path = (($meta.DetectPath -replace '^%ProgramFiles%\\', '') + '\' + $meta.DetectFile); Version = ConvertTo-UpdateVersion (ConvertTo-DetectVersion $pkg.Version $(if ($meta.VersionParts) { $meta.VersionParts } else { 4 })) } }
@@ -375,7 +375,9 @@ function Publish-WsusPackage($Wsus, $Pkg, [string]$Classification, [string]$Seve
 # $Want: update IDs. Ticks products/classifications as they appear, synchronizes (three rounds at most), and returns the IDs that are still missing.
 function Sync-UntilListed($Session, [string[]]$Want, [string[]]$Products, [string[]]$Classes, [bool]$AllowCategories, [int]$TimeoutMinutes = 60, [int]$PollSeconds = 15) {
     $end = (Get-Date).AddMinutes($TimeoutMinutes)
-    $missing = @($Want)
+    # An update that was published or imported in an earlier run may be listed already: then nothing is synchronized.
+    $have = @(Invoke-Sccm $Session $script:SwUpdFindRemote @(,@{ Ids = $Want }) | Where-Object { -not $_.Expired } | ForEach-Object Id)
+    $missing = @($Want | Where-Object { $have -notcontains $_ })
     for ($round = 1; $round -le 3 -and $missing; $round++) {
         $site = Invoke-Sccm $Session $script:SwUpdSiteRemote
         $off = { param($type, $names) @($names | Where-Object { $n = $_; $n -and @($site.Categories | Where-Object { $_.Type -eq $type -and $_.Name -eq $n -and -not $_.On }).Count } | Select-Object -Unique) }

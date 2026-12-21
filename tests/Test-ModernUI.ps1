@@ -122,6 +122,39 @@ $script:ModernProbe = {
     Show-Page 'NavPublish'
     Check 'publish: the SCCM screen is hosted in the window' ([bool]$script:SccmModule -and $script:SccmPanel.Controls.Count -gt 0) $script:SccmError
     Save-ModernShot 'modern-publish.png' | Out-Null
+
+    # Updates to SCCM: Windows updates and applications as normal software updates
+    Show-Page 'NavWinToSccm'
+    Check 'updates to SCCM: its own page, 4 Windows updates listed, 3 ticked' ($El.PageSwUpd.Visibility -eq 'Visible' -and @($El.SwGrid.ItemsSource).Count -eq 4 -and $El.SwPublish.Content -eq 'Publish 3 to Software Updates') "$($El.PageSwUpd.Visibility) $(@($El.SwGrid.ItemsSource).Count) $($El.SwPublish.Content)"
+    Check 'updates to SCCM: an item without a KB number says why it cannot go' (@($script:SwWinRows | Where-Object { -not $_.Ok -and $_.Tip }).Count -eq 1)
+    Check 'updates to SCCM: names with the month' ($El.SwSug.Text -match '^Security updates \d{4}-\d\d$' -and $El.SwPkg.Text -match '^Security updates \d{4}$') "$($El.SwSug.Text) / $($El.SwPkg.Text)"
+    Check 'updates to SCCM: updates keep the restart suppressed by default' ([bool]$El.SwNoReboot.IsChecked)
+    $sp = Get-SwSpec
+    Check 'updates to SCCM: the run gets the ticked updates and may import them' (@($sp.Items).Count -eq 3 -and -not @($sp.Products).Count -and $sp.Import -and $sp.AllowCategories -and $sp.Deadline -gt $sp.Available)
+    Save-ModernShot 'modern-wintosccm-start.png' | Out-Null
+    $id = '11111111-1111-1111-1111-111111111111'; $script:SwWinRows[0].Id = $id
+    Show-SwState ([pscustomobject]@{ Site = [pscustomobject]@{ Wsus = 'SUP01.lab.local'; State = 6702; LastSuccess = [datetime]'2026-12-21 06:10' }; WsusError = ''; Products = @(); InSccm = @([pscustomobject]@{ Id = $id; Deployed = $true })
+        Wsus = [pscustomobject]@{ Computer = 'SUP01'; Admin = $true; Cert = ''; CertExpires = $null; CertTrusted = $false } })
+    Check 'updates to SCCM: no signing certificate shows the one-time setup button' ($El.SwSetup.Visibility -eq 'Visible' -and $El.SwCertText.Text -like 'not set up*' -and $El.SwSupText.Text -like 'SUP01.lab.local, synchronized 2026-12-21*')
+    Check 'updates to SCCM: an update SCCM deployed already is marked, the others will be added' ($script:SwWinRows[0].Pill -eq 'Deployed' -and $script:SwWinRows[1].Pill -eq 'Will be added') "$($script:SwWinRows[0].Pill) $($script:SwWinRows[1].Pill)"
+    $El.SwTabApps.IsChecked = $true
+    Check 'updates to SCCM: the applications tab has its own names and classification' ($El.SwSug.Text -like 'Third-party updates *' -and $El.SwClassBox.Visibility -eq 'Visible' -and $El.SwInternet.Visibility -eq 'Collapsed') $El.SwSug.Text
+    $appRow = [pscustomobject]@{ RowKey = 'a:7Zip'; Pick = $true; Ok = $true; Title = '7-Zip'; Key = '25.01'; Id = ''; Product = '7Zip'; Item = $null; Tip = '' }; Set-SwRowState $appRow
+    $script:SwAppRows = @($appRow); Show-SwTab
+    $sp = Get-SwSpec
+    Check 'updates to SCCM: the applications run gets products, not Windows updates' (@($sp.Products) -join ',' -eq '7Zip' -and -not @($sp.Items).Count -and $sp.Classification -eq 'Security Updates' -and -not $sp.FromInternet)
+    Save-ModernShot 'modern-wintosccm-apps.png' | Out-Null
+    $script:SwJob = [pscustomobject]@{ Action = 'WinUpd'; Sync = @{ Stage = 'Sync'; Status = 'Waiting for SCCM to synchronize: writing to the site database (round 1)'; Done = $false; Total = 0; Bytes = 0 } }
+    $El.SwStatus.Visibility = 'Visible'; Update-SwButtons; & $script:SwTick
+    Check 'updates to SCCM: the running step is step 3, Cancel is there' ($script:SwActive -eq 3 -and $El.SwCancel.Visibility -eq 'Visible' -and -not $El.SwPublish.IsEnabled -and $El.SwStatus.Text -like 'Waiting for SCCM*')
+    Save-ModernShot 'modern-wintosccm-running.png' | Out-Null
+    $s = $script:SwJob.Sync; $s.Stage = 'Deployed'; $s.Done = $true
+    $s.Summary = @([pscustomobject]@{ Product = '7-Zip 25.01'; Result = 'Published into WSUS'; Detail = 'offered to devices that have an older version'; Reason = '' }, [pscustomobject]@{ Product = 'Google Chrome 131.0'; Result = 'FAILED'; Detail = 'SHA256 mismatch'; Reason = 'SHA256 mismatch' }
+        [pscustomobject]@{ Product = 'Third-party updates 2026-12'; Result = 'Update group created'; Detail = '1 update(s)'; Reason = '' }, [pscustomobject]@{ Product = 'Third-party updates 2026-12'; Result = 'Deployed'; Detail = "to 'Pilot devices' as Required"; Reason = '' })
+    & $script:SwTick
+    Check 'updates to SCCM: the result tab lists every step, one failed' ($El.SwResult.Visibility -eq 'Visible' -and @($El.SwResult.ItemsSource).Count -eq 4 -and $El.SwStatus.Text -like '1 item(s) failed*' -and -not $script:SwJob) $El.SwStatus.Text
+    Save-ModernShot 'modern-wintosccm.png' | Out-Null
+    $El.SwTabWin.IsChecked = $true
     foreach ($n in 'NavScan', 'NavStatus', 'NavPilot', 'NavMembers', 'NavVuln', 'NavScripts', 'NavSchedule') {
         Show-Page $n
         Check "page $($n.Substring(3)): title, buttons, steps and cards" ($El.ToolTitle.Text -and $El.ToolButtons.Children.Count -ge 1 -and $El.ToolSteps.Children.Count -ge 3 -and $El.ToolCards.Children.Count -eq 3)
@@ -144,6 +177,7 @@ $script:ModernProbe = {
     Check 'theme: dark colors applied' ($win.Resources['Bg'].Color.ToString() -eq '#FF1E1F22' -and $script:WinRows[0].SevBg -eq '#42242A')
     Show-Page 'NavDashboard'; Save-ModernShot 'modern-dashboard-dark.png' | Out-Null
     Show-Page 'NavWinUpd'; Save-ModernShot 'modern-winupd-dark.png' | Out-Null
+    Show-Page 'NavWinToSccm'; Save-ModernShot 'modern-wintosccm-dark.png' | Out-Null
     $El.ThemeLight.IsChecked = $true
 
     # Requests from the SCCM console's right-click menu
@@ -255,7 +289,7 @@ foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', '
     Check "screenshot $p" ((Test-Path $f) -and (Get-Item $f).Length -gt 10KB)
 }
 # The new pages as pictures in the log (to look at without downloading the artifact).
-foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-apps-list.png', 'modern-cve.png', 'modern-publish.png', 'modern-scan.png', 'modern-status.png', 'modern-pilot.png', 'modern-members.png', 'modern-vuln.png', 'modern-scripts.png', 'modern-schedule.png', 'modern-health.png', 'modern-health-ports.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
+foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-apps-list.png', 'modern-cve.png', 'modern-publish.png', 'modern-wintosccm-start.png', 'modern-wintosccm-apps.png', 'modern-wintosccm-running.png', 'modern-wintosccm.png', 'modern-wintosccm-dark.png', 'modern-scan.png', 'modern-status.png', 'modern-pilot.png', 'modern-members.png', 'modern-vuln.png', 'modern-scripts.png', 'modern-schedule.png', 'modern-health.png', 'modern-health-ports.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
     $f = Join-Path $out $p; if (-not (Test-Path $f)) { continue }
     try {
         $b = New-Object Drawing.Bitmap($f); $ms = New-Object IO.MemoryStream
