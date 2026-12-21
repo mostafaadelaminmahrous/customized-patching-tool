@@ -135,7 +135,7 @@ $script:ModernProbe = {
     $id = '11111111-1111-1111-1111-111111111111'; $script:SwWinRows[0].Id = $id
     Show-SwState ([pscustomobject]@{ Site = [pscustomobject]@{ Wsus = 'SUP01.lab.local'; State = 6702; LastSuccess = [datetime]'2026-12-21 06:10' }; WsusError = ''; Products = @(); InSccm = @([pscustomobject]@{ Id = $id; Deployed = $true })
         Wsus = [pscustomobject]@{ Computer = 'SUP01'; Admin = $true; Cert = ''; CertExpires = $null; CertTrusted = $false } })
-    Check 'updates to SCCM: no signing certificate shows the one-time setup button' ($El.SwSetup.Visibility -eq 'Visible' -and $El.SwCertText.Text -like 'not set up*' -and $El.SwSupText.Text -like 'SUP01.lab.local, synchronized 2026-12-21*')
+    Check 'updates to SCCM: no signing certificate shows the one-time setup button' ($El.SwSetup.Visibility -eq 'Visible' -and $El.SwCertText.Text -like 'not set up*' -and $El.SwSupText.Text -like 'SUP01.lab.local, synced 2026-12-21*')
     Check 'updates to SCCM: an update SCCM deployed already is marked, the others will be added' ($script:SwWinRows[0].Pill -eq 'Deployed' -and $script:SwWinRows[1].Pill -eq 'Will be added') "$($script:SwWinRows[0].Pill) $($script:SwWinRows[1].Pill)"
     $El.SwTabApps.IsChecked = $true
     Check 'updates to SCCM: the applications tab has its own names and classification' ($El.SwSug.Text -like 'Third-party updates *' -and $El.SwClassBox.Visibility -eq 'Visible' -and $El.SwInternet.Visibility -eq 'Collapsed') $El.SwSug.Text

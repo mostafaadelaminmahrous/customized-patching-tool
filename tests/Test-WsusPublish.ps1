@@ -61,14 +61,14 @@ $un = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; $T = 'Key="HKEY_LOO
 $loop = { param($in, $x = '') "<bar:RegKeyLoop Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un`"$x TrueIf=`"Any`">$in</bar:RegKeyLoop>" }
 $nm = { param($k, $c = 'BeginsWith', $d = 'CPT Sample App') "<bar:RegSz $k Value=`"DisplayName`" Comparison=`"$c`" Data=`"$d`"/>" }
 $vr = { param($k) "<bar:RegSzToVersion $k Value=`"DisplayVersion`" Comparison=`"LessThan`" Data=`"2.0.0.0`"/>" }
-$yes = '<bar:Processor Architecture="9"/>'; $no = "<lar:Not>$yes</lar:Not>"; $full = & $real (New-Sample '2.0'); $un32 = 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
+$tru = '<bar:Processor Architecture="9"/>'; $fal = "<lar:Not>$tru</lar:Not>"; $full = & $real (New-Sample '2.0'); $un32 = 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
 $T32 = "$T RegType32=`"true`""; $x32 = ' RegType32="true"'
 $ge = { param($k) "<bar:RegSzToVersion $k Value=`"DisplayVersion`" Comparison=`"GreaterThanOrEqualTo`" Data=`"2.0.0.0`"/>" }
 $script:Probe = [ordered]@{
-    Q01fullInstallable = @($no, $full.Installable); Q02fullInstalled = @($full.Installed, $yes); Q03security = @($no, $yes, 'Security Updates')
-    Q04loop32child32 = @($no, (& $loop (& $nm $T32) $x32)); Q05wowPath = @($no, ((& $loop (& $nm $T)).Replace($un, $un32))); Q06direct32 = @($no, (& $nm "$H$x32"))
-    Q07directWow = @($no, (& $nm "Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un32\CptSample`"")); Q08loop32 = @($no, (& $loop (& $nm $T) $x32))
-    Q09installed64 = @((& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>"), $yes); Q10installedVersionOnly = @((& $ge $H), $yes); Q11installedOr = @("<lar:Or>$(& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>")</lar:Or>", $yes)
+    Q01fullInstallable = @($fal, $full.Installable); Q02fullInstalled = @($full.Installed, $tru); Q03security = @($fal, $tru, 'Security Updates')
+    Q04loop32child32 = @($fal, (& $loop (& $nm $T32) $x32)); Q05wowPath = @($fal, ((& $loop (& $nm $T)).Replace($un, $un32))); Q06direct32 = @($fal, (& $nm "$H$x32"))
+    Q07directWow = @($fal, (& $nm "Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un32\CptSample`"")); Q08loop32 = @($fal, (& $loop (& $nm $T) $x32))
+    Q09installed64 = @((& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>"), $tru); Q10installedVersionOnly = @((& $ge $H), $tru); Q11installedOr = @("<lar:Or>$(& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>")</lar:Or>", $tru)
     Q12both64 = @((& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>"), (& $loop "<lar:And>$(& $nm $T)$(& $vr $T)</lar:And>"))
 }
 foreach ($k in @($Probe.Keys)) {

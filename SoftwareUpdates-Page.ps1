@@ -149,12 +149,12 @@ function Show-SwState($State) {
     if (-not $State) { return }
     $s = $State.Site
     $bad = $s.State -eq 6703
-    Set-SwChip 'Sup' $(if ($bad) { "$($s.Wsus): last synchronization failed" } else { "$($s.Wsus)$(if ($s.LastSuccess) { ", synchronized $(([datetime]$s.LastSuccess).ToString('yyyy-MM-dd HH:mm'))" })" }) $(if ($bad) { 'bad' } else { 'good' })
+    Set-SwChip 'Sup' $(if ($bad) { "$($s.Wsus): last synchronization failed" } else { "$($s.Wsus)$(if ($s.LastSuccess) { ", synced $(([datetime]$s.LastSuccess).ToString('yyyy-MM-dd HH:mm'))" })" }) $(if ($bad) { 'bad' } else { 'good' })
     $w = $State.Wsus
     if ($w) {
         Set-SwChip 'Wsus' $(if ($w.Admin) { "ready on $($w.Computer)" } else { "the account is not an administrator on $($w.Computer)" }) $(if ($w.Admin) { 'good' } else { 'warn' })
         $exp = if ($w.CertExpires) { [datetime]$w.CertExpires } else { $null }
-        if (-not $w.Cert) { Set-SwChip 'Cert' 'not set up (needed for applications only)' 'warn' }
+        if (-not $w.Cert) { Set-SwChip 'Cert' 'not set up (applications only)' 'warn' }
         elseif ($exp -lt (Get-Date)) { Set-SwChip 'Cert' "expired $($exp.ToString('yyyy-MM-dd'))" 'bad' }
         elseif (-not $w.CertTrusted) { Set-SwChip 'Cert' "not trusted on $($w.Computer)" 'warn' }
         else { Set-SwChip 'Cert' "valid until $($exp.ToString('yyyy-MM-dd'))" $(if ($exp -lt (Get-Date).AddDays(60)) { 'warn' } else { 'good' }) }

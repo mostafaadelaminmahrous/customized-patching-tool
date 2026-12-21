@@ -618,13 +618,13 @@
             <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="MinHeight" Value="32"/><Setter Property="MaxDropDownHeight" Value="280"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
               <Grid>
-                <Border x:Name="bd" CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"/>
+                <Border Name="bd" CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"/>
                 <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                   <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"><TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource SubText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/></Border></ControlTemplate></ToggleButton.Template>
                 </ToggleButton>
-                <ContentPresenter x:Name="show" IsHitTestVisible="False" Margin="10,5,26,5" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
-                <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" Margin="4,1,26,1" Padding="4,4" VerticalContentAlignment="Center"/>
-                <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" PopupAnimation="Slide" Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}">
+                <ContentPresenter Name="show" IsHitTestVisible="False" Margin="10,5,26,5" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+                <TextBox Name="PART_EditableTextBox" Visibility="Collapsed" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" Margin="4,1,26,1" Padding="4,4" VerticalContentAlignment="Center"/>
+                <Popup Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" PopupAnimation="Slide" Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}">
                   <Border Margin="0,4,8,8" Padding="4" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
                     <Border.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.2"/></Border.Effect>
                     <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
@@ -739,7 +739,7 @@
               </DataGrid>
               <DataGrid x:Name="SwResult" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" RowHeight="NaN" MinRowHeight="38">
                 <DataGrid.Columns>
-                  <DataGridTextColumn Header="Item" Binding="{Binding Title}" Width="1.1*" MinWidth="110" FontWeight="SemiBold"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,0"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+                  <DataGridTextColumn Header="Item" Binding="{Binding Title}" Width="1.1*" MinWidth="110" FontWeight="SemiBold"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,8"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
                   <DataGridTemplateColumn Header="Status" Width="158" MinWidth="150" CellTemplate="{StaticResource StatusPill}"/>
                   <DataGridTemplateColumn Header="Details" Width="1.4*" MinWidth="120"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Detail}" TextWrapping="Wrap" TextTrimming="None" Margin="0,8"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
                 </DataGrid.Columns>
