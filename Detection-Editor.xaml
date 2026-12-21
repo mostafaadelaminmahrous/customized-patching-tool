@@ -1,0 +1,132 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Detection method" Width="1100" Height="780" MinWidth="980" MinHeight="680"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="13"
+        Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <!-- The Detection method window (Detection-GUI.ps1 fills the types and the fields). -->
+  <Window.Resources><!--DETECTION-STYLES--></Window.Resources>
+  <Grid Background="{DynamicResource Bg}">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+    <!-- Header: gradient band with soft circles, the app and a live status badge. -->
+    <Border x:Name="Header" Background="{DynamicResource HeaderBrush}" ClipToBounds="True">
+      <Grid>
+        <Canvas IsHitTestVisible="False">
+          <Ellipse x:Name="Blob1" Width="220" Height="220" Canvas.Right="-40" Canvas.Top="-90" Fill="#FFFFFF" Opacity="0.08"/>
+          <Ellipse x:Name="Blob2" Width="130" Height="130" Canvas.Right="170" Canvas.Top="30" Fill="#FFFFFF" Opacity="0.06"/>
+          <Ellipse Width="60" Height="60" Canvas.Right="330" Canvas.Top="-20" Fill="#FFFFFF" Opacity="0.07"/>
+        </Canvas>
+        <Grid Margin="22,16,22,16">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Border x:Name="HIcon" Width="48" Height="48" CornerRadius="12" Background="#33FFFFFF" VerticalAlignment="Center" RenderTransformOrigin="0.5,0.5">
+            <Border.RenderTransform><RotateTransform/></Border.RenderTransform>
+            <TextBlock Text="&#xE9F5;" FontFamily="Segoe MDL2 Assets" FontSize="22" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <StackPanel Grid.Column="1" Margin="14,0,0,0" VerticalAlignment="Center">
+            <TextBlock x:Name="HTitle" Text="Detection method" FontSize="20" FontWeight="SemiBold" Foreground="White"/>
+            <TextBlock x:Name="HSub" Text="How SCCM knows the app is installed" Foreground="#DDE9F5" Margin="0,2,0,0" TextTrimming="CharacterEllipsis"/>
+          </StackPanel>
+          <Border x:Name="HBadge" Grid.Column="2" Background="#26FFFFFF" CornerRadius="16" Padding="12,6" VerticalAlignment="Center">
+            <StackPanel Orientation="Horizontal">
+              <Grid Width="12" Height="12" VerticalAlignment="Center">
+                <Ellipse x:Name="HRing" Width="12" Height="12" Fill="#FFFFFF" Opacity="0.5" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Ellipse x:Name="HDot" Width="8" Height="8" Fill="#FFFFFF"/>
+              </Grid>
+              <TextBlock x:Name="HBadgeText" Text="Not tested yet" Foreground="White" FontWeight="SemiBold" Margin="8,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </Grid>
+    </Border>
+
+    <Grid Grid.Row="1" Margin="16,14,16,10">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+
+      <!-- 1 · Type -->
+      <ScrollViewer x:Name="LeftCol" VerticalScrollBarVisibility="Auto">
+        <StackPanel>
+          <TextBlock Text="1 · TYPE" Style="{StaticResource Step}"/>
+          <StackPanel x:Name="TypeList"/>
+          <TextBlock x:Name="TypeNote" Style="{StaticResource Sub}" Margin="4,6,4,0"/>
+        </StackPanel>
+      </ScrollViewer>
+
+      <Grid Grid.Column="2">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="150"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+
+        <!-- 2 · Settings -->
+        <Border x:Name="CardSettings" Style="{StaticResource Card}">
+          <StackPanel>
+            <TextBlock Text="2 · SETTINGS" Style="{StaticResource Step}"/>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Button x:Name="FromInstaller" Margin="0" ToolTip="Read the product code, name and version from the downloaded MSI or EXE">
+                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE8E5;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource Accent}"/><TextBlock Text="Read from the installer file"/></StackPanel>
+              </Button>
+              <Button x:Name="FromDevice" Grid.Column="1" Margin="8,0,0,0" ToolTip="Look at Programs and Features on a PC that already has the app">
+                <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource Accent}"/><TextBlock Text="Pick from an installed device..."/></StackPanel>
+              </Button>
+              <TextBlock x:Name="FromNote" Grid.Column="2" Style="{StaticResource Sub}" Margin="12,0,0,0" VerticalAlignment="Center" Text="Fills the fields from the real MSI / EXE, or from a PC that already has the app."/>
+            </Grid>
+            <StackPanel x:Name="Fields" Margin="0,12,0,0"/>
+          </StackPanel>
+        </Border>
+
+        <!-- Warning banner (slides in when a rule is risky) -->
+        <Border x:Name="WarnBox" Grid.Row="1" Background="{DynamicResource WarnBg}" BorderBrush="#F2C46D" BorderThickness="1" CornerRadius="9" Padding="12,9" Margin="0,10,0,0" Visibility="Collapsed">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+            <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" FontSize="16" Foreground="{DynamicResource WarnText}" Margin="0,1,10,0" VerticalAlignment="Top"/>
+            <TextBlock x:Name="WarnText" Grid.Column="1" Foreground="#5C4000" TextWrapping="Wrap"/>
+          </Grid>
+        </Border>
+
+        <!-- 3 · What SCCM will get -->
+        <Border x:Name="CardPreview" Grid.Row="2" Style="{StaticResource Card}" Margin="0,10,0,0">
+          <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+            <TextBlock Text="3 · WHAT SCCM WILL GET" Style="{StaticResource Step}"/>
+            <Grid Grid.Row="1">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="5*"/><ColumnDefinition Width="10"/><ColumnDefinition Width="6*"/></Grid.ColumnDefinitions>
+              <TextBox x:Name="Preview" Style="{StaticResource Code}"/>
+              <TextBox x:Name="ScriptView" Grid.Column="2" Style="{StaticResource Code}"/>
+            </Grid>
+          </Grid>
+        </Border>
+
+        <!-- 4 · Test -->
+        <Border x:Name="CardTest" Grid.Row="3" Style="{StaticResource Card}" Margin="0,10,0,0">
+          <StackPanel>
+            <TextBlock Text="4 · TEST BEFORE PUBLISHING" Style="{StaticResource Step}"/>
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="150"/></Grid.ColumnDefinitions>
+              <TextBox x:Name="Devices" Text="this PC" ToolTip="Device names separated by commas. &quot;this PC&quot; = this computer. Other devices are tested with PowerShell remoting (WinRM) and need admin rights there; the saved SCCM account is used when the profile has one."/>
+              <Button x:Name="TestBtn" Grid.Column="1" Style="{StaticResource Primary}" Margin="8,0,0,0">
+                <StackPanel Orientation="Horizontal"><TextBlock x:Name="TestGlyph" Text="&#xE768;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0" RenderTransformOrigin="0.5,0.5"><TextBlock.RenderTransform><RotateTransform/></TextBlock.RenderTransform></TextBlock><TextBlock Text="Test now"/></StackPanel>
+              </Button>
+              <TextBlock x:Name="TestNote" Grid.Column="2" Style="{StaticResource Sub}" Margin="10,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+            </Grid>
+            <Border x:Name="BusyBar" Height="3" Margin="0,8,0,0" CornerRadius="2" Background="{DynamicResource Hover}" ClipToBounds="True" Visibility="Hidden">
+              <Rectangle x:Name="BusyShine" Width="180" HorizontalAlignment="Left">
+                <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#001F4E79" Offset="0"/><GradientStop Color="#FF2E6DA4" Offset="0.5"/><GradientStop Color="#001F4E79" Offset="1"/></LinearGradientBrush></Rectangle.Fill>
+                <Rectangle.RenderTransform><TranslateTransform/></Rectangle.RenderTransform>
+              </Rectangle>
+            </Border>
+            <ScrollViewer MaxHeight="112" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
+              <StackPanel x:Name="Results"/>
+            </ScrollViewer>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Grid>
+
+    <Border Grid.Row="2" Background="{DynamicResource FooterBg}" Padding="16,10">
+      <DockPanel LastChildFill="False">
+        <Button x:Name="Reset" DockPanel.Dock="Left" Style="{StaticResource Link}" Content="Reset to automatic"/>
+        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Sub}" Margin="16,0,0,0" VerticalAlignment="Center" TextWrapping="NoWrap" Text="Saved per app: {version} becomes each new version. Also used by the scheduled run."/>
+        <Button x:Name="Save" DockPanel.Dock="Right" Style="{StaticResource Primary}" MinWidth="120" Content="Save"/>
+        <Button x:Name="Cancel" DockPanel.Dock="Right" MinWidth="90" Content="Cancel" IsCancel="True"/>
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>

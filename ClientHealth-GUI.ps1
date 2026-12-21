@@ -709,7 +709,8 @@ function Get-AgTargets {
 }
 $script:AgSync = $null
 $script:AgTimer = New-Object Windows.Forms.Timer -Property @{ Interval = 300 }
-$agBtnRun.Add_Click({
+# Read, hand-over and export are functions so the modern window can call them from its own buttons.
+function Start-AgRead {
     if ($script:AgSync -and -not $script:AgSync.Done) { return }
     $server = $agTxtServer.Text.Trim()
     if (-not $server) { Set-ChStatus 'Enter the SCCM site server.' 'Bad'; return }
@@ -727,7 +728,8 @@ $agBtnRun.Add_Click({
     $agBtnRun.Enabled = $false
     Set-ChStatus "Reading the agents from SCCM on $server..."
     $script:AgTimer.Start()
-})
+}
+$agBtnRun.Add_Click({ Start-AgRead })
 $script:AgTimer.Add_Tick({
     $s = $script:AgSync; if (-not $s) { $script:AgTimer.Stop(); return }
     $sec = [int]((Get-Date) - $s.Started).TotalSeconds
@@ -751,26 +753,28 @@ $agChkProblems.Add_CheckedChanged({ Show-AgRows })
 $agTxtFind.Add_TextChanged({ Show-AgRows })
 $agNumPolicy.Add_ValueChanged({ if ($script:AgRaw) { Set-AgRaw $script:AgRaw } })
 $agNumInv.Add_ValueChanged({ if ($script:AgRaw) { Set-AgRaw $script:AgRaw } })
-$agBtnLive.Add_Click({
-    $n = @(Get-AgTargets | Where-Object IsClient | ForEach-Object Name)
+function Send-AgToLive($Names) {
+    $n = @($Names)
     if (-not $n.Count) { Set-ChStatus 'No machines with an agent to check.' 'Bad'; return }
     $chTxtHosts.Text = $n -join "`r`n"; $chTabs.SelectedTab = $tabHealth
     Set-ChStatus "$($n.Count) machine(s) ready: click ""Check machines""."
-})
-$agBtnPorts.Add_Click({
-    $n = @(Get-AgTargets | ForEach-Object Name)
+}
+$agBtnLive.Add_Click({ Send-AgToLive @(Get-AgTargets | Where-Object IsClient | ForEach-Object Name) })
+function Send-AgToPorts($Names) {
+    $n = @($Names)
     if (-not $n.Count) { Set-ChStatus 'No machines with problems.' 'Ok'; return }
     $ptTxtHosts.Text = $n -join "`r`n"
     if (-not $ptTxtServer.Text.Trim() -and $agTxtServer.Text.Trim()) { $ptTxtServer.Text = $agTxtServer.Text.Trim() }
     $chTabs.SelectedTab = $tabPorts
     Set-ChStatus "$($n.Count) machine(s) ready: click ""Check ports""."
-})
+}
+$agBtnPorts.Add_Click({ Send-AgToPorts @(Get-AgTargets | ForEach-Object Name) })
 $agBtnCopy.Add_Click({
     $n = @(Get-AgTargets | ForEach-Object Name)
     if (-not $n.Count) { Set-ChStatus 'No machines with problems.' 'Ok'; return }
     try { [Windows.Forms.Clipboard]::SetText($n -join "`r`n"); Set-ChStatus "$($n.Count) name(s) copied." 'Ok' } catch { Set-ChStatus 'Another program holds the clipboard; try again.' 'Bad' }
 })
-$agBtnExport.Add_Click({
+function Export-AgReport {
     $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'HTML report (*.html)|*.html'; FileName = "SCCM-agent-health-$(Get-Date -Format 'yyyyMMdd-HHmm').html"; Title = 'Save the agent health report (a CSV with every device is saved too)' }
     if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
     $b = Get-ChBrand
@@ -781,7 +785,8 @@ $agBtnExport.Add_Click({
     ConvertTo-AgentCsvRows $rows | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
     Set-ChStatus "Saved $($d.FileName) and $([IO.Path]::GetFileName($csv))." 'Ok'
     try { Start-Process $d.FileName } catch { }
-})
+}
+$agBtnExport.Add_Click({ Export-AgReport })
 # ================================================================ tab 2: live check (client health)
 $chCol = New-HostColumn $hp 'Machines (name or IP, one per line)' ([string]$script:ChState.HealthHosts)
 $chTxtHosts = $chCol.Text
@@ -858,6 +863,7 @@ function Update-ChSummary {
     $any = $script:ChItems.Count -gt 0
     foreach ($b in $chBtnCopy, $chBtnPorts, $chBtnExport) { $b.Enabled = $any -and -not $script:ChJob }
     foreach ($b in $chBtnStart, $chBtnRepair, $chBtnPolicy) { $b.Enabled = $any -and -not $script:ChJob }
+    if ($script:ChHook) { try { & $script:ChHook } catch { } }   # the modern window redraws its live check view
 }
 function Get-ChOptions { @{ ExpectedSite = $chTxtSite.Text.Trim(); PolicyDays = [int]$chNumDays.Value } }
 
@@ -923,14 +929,15 @@ $script:ChTimer.Add_Tick({
     }
 })
 
-$chBtnRun.Add_Click({
+function Start-ChCheck {
     $hosts = @(ConvertTo-HostList $chTxtHosts.Text)
     if (-not $hosts.Count) { Set-ChStatus 'Paste or import at least one machine name or IP on the left.' 'Bad'; return }
     Save-ChState
     $script:ChItems.Clear(); $chGrid.Rows.Clear()
     Start-ChPool $hosts ''
     Set-ChStatus "Checking $($hosts.Count) machine(s)..."
-})
+}
+$chBtnRun.Add_Click({ Start-ChCheck })
 $chBtnStop.Add_Click({ Stop-ChPool; Set-ChStatus 'Stopped.' })
 $chChkProblems.Add_CheckedChanged({ Show-ChRows })
 $script:ChRunAs = {
@@ -946,8 +953,9 @@ function Get-ChSelected {
     if (-not $sel.Count) { Set-ChStatus 'Select one or more machines in the list first (Ctrl+click for several).' 'Bad' }
     $sel
 }
-function Invoke-ChAction([string]$Action, [string]$Question) {
-    $sel = @(Get-ChSelected); if (-not $sel.Count) { return }
+function Invoke-ChAction([string]$Action, [string]$Question, $Items = $null) {
+    $sel = if ($null -ne $Items) { @($Items) } else { @(Get-ChSelected) }
+    if (-not $sel.Count) { Set-ChStatus 'Select one or more machines in the list first (Ctrl+click for several).' 'Bad'; return }
     $names = @($sel | ForEach-Object { if ($_.Raw.IP -and $_.Raw.Host -match '^\d') { $_.Raw.IP } else { $_.Raw.Host } })
     $msg = "$Question`n`n$((@($sel | ForEach-Object { $_.Raw.Name }) | Select-Object -First 15) -join ', ')$(if ($sel.Count -gt 15) { ' ...' })"
     if ([Windows.Forms.MessageBox]::Show((Get-ChOwner), $msg, 'SCCM client health', 'YesNo', 'Question') -ne 'Yes') { return }
@@ -956,17 +964,19 @@ function Invoke-ChAction([string]$Action, [string]$Question) {
 $chBtnStart.Add_Click({ Invoke-ChAction 'StartService' 'Start the SCCM agent service (CcmExec) on these machines?' })
 $chBtnRepair.Add_Click({ Invoke-ChAction 'Repair' 'Repair the SCCM client on these machines? It takes 10-20 minutes; check again afterwards.' })
 $chBtnPolicy.Add_Click({ Invoke-ChAction 'Policy' 'Trigger machine policy, policy evaluation and hardware inventory on these machines?' })
-$chBtnCopy.Add_Click({
+function Copy-ChProblems {
     $n = @($script:ChItems | Where-Object { $_.Verdict.Level -ne 'Ok' } | ForEach-Object { $_.Raw.Name })
     if (-not $n.Count) { Set-ChStatus 'No machines with problems.' 'Ok'; return }
     try { [Windows.Forms.Clipboard]::SetText($n -join "`r`n"); Set-ChStatus "$($n.Count) name(s) copied." 'Ok' } catch { Set-ChStatus 'Another program holds the clipboard; try again.' 'Bad' }
-})
-$chBtnPorts.Add_Click({
+}
+$chBtnCopy.Add_Click({ Copy-ChProblems })
+function Send-ChToPorts {
     $n = @($script:ChItems | Where-Object { $_.Verdict.Level -ne 'Ok' } | ForEach-Object { $_.Raw.Host })
     if (-not $n.Count) { $n = @($script:ChItems | ForEach-Object { $_.Raw.Host }) }
     $ptTxtHosts.Text = $n -join "`r`n"; $chTabs.SelectedTab = $tabPorts
-})
-$chBtnExport.Add_Click({
+}
+$chBtnPorts.Add_Click({ Send-ChToPorts })
+function Export-ChReport {
     $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'HTML report (*.html)|*.html'; FileName = "SCCM-client-health-$(Get-Date -Format 'yyyyMMdd-HHmm').html"; Title = 'Save the client health report (a CSV with the same name is saved too)' }
     if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
     $b = Get-ChBrand
@@ -975,7 +985,8 @@ $chBtnExport.Add_Click({
     ConvertTo-HealthCsvRows $script:ChItems.ToArray() | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
     Set-ChStatus "Saved $($d.FileName) and $([IO.Path]::GetFileName($csv))." 'Ok'
     try { Start-Process $d.FileName } catch { }
-})
+}
+$chBtnExport.Add_Click({ Export-ChReport })
 function Get-ChBrand {
     $b = [pscustomobject]@{ Company = ''; Color = '#1F4E79' }
     $f = Join-Path $script:ChRoot 'branding.json'
@@ -1048,13 +1059,14 @@ function Show-PtRows {
     $ptLblSum.ForeColor = if ($bad) { $script:Red } elseif ($off) { $script:Amber } else { $script:Green }
     $ptTxtTicket.Text = (New-PortTicketText $script:PtRows $script:PtPorts) -replace "`r?`n", "`r`n"
     $ptBtnCopy.Enabled = $ptBtnExport.Enabled = [bool]@($script:PtRows).Count
+    if ($script:PtHook) { try { & $script:PtHook } catch { } }   # the modern window redraws its port view
 }
 
 # The scan runs in one background runspace, in batches of 25 clients, so the window stays responsive
 # and shows progress. From the SCCM server: one remoting session for all batches.
 $script:PtSync = $null
 $script:PtTimer = New-Object Windows.Forms.Timer -Property @{ Interval = 300 }
-$ptBtnRun.Add_Click({
+function Start-PtCheck {
     if ($script:PtSync -and -not $script:PtSync.Done) { return }
     $hosts = @(ConvertTo-HostList $ptTxtHosts.Text)
     if (-not $hosts.Count) { Set-ChStatus 'Paste or import at least one client on the left.' 'Bad'; return }
@@ -1100,7 +1112,8 @@ $ptBtnRun.Add_Click({
     $ptBtnRun.Enabled = $false
     Set-ChStatus "Checking $($hosts.Count) client(s) from $(if ($servers[0]) { $servers -join ', ' } else { $env:COMPUTERNAME })..."
     $script:PtTimer.Start()
-})
+}
+$ptBtnRun.Add_Click({ Start-PtCheck })
 $script:PtTimer.Add_Tick({
     $s = $script:PtSync; if (-not $s) { $script:PtTimer.Stop(); return }
     $sec = [int]((Get-Date) - $s.Started).TotalSeconds
@@ -1116,13 +1129,14 @@ $script:PtTimer.Add_Tick({
     else { Set-ChStatus "Port check done in $sec s." 'Ok' }
 })
 $ptChkClosed.Add_CheckedChanged({ Show-PtRows })
-$ptBtnCopy.Add_Click({
+function Copy-PtTicket {
     $ok = $false
     for ($i = 0; $i -lt 5 -and -not $ok; $i++) { try { [Windows.Forms.Clipboard]::SetText($ptTxtTicket.Text); $ok = $true } catch { Start-Sleep -Milliseconds 150 } }
     if ($ok) { Set-ChStatus 'Ticket text copied. Paste it into the ticket for the security team.' 'Ok' }
     else { $ptTxtTicket.Focus(); $ptTxtTicket.SelectAll(); Set-ChStatus 'Another program holds the clipboard: the text is selected, press Ctrl+C.' 'Bad' }
-})
-$ptBtnExport.Add_Click({
+}
+$ptBtnCopy.Add_Click({ Copy-PtTicket })
+function Export-PtReport {
     $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'HTML report (*.html)|*.html'; FileName = "SCCM-port-check-$(Get-Date -Format 'yyyyMMdd-HHmm').html"; Title = 'Save the port report (a CSV and the ticket text are saved next to it)' }
     if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
     $b = Get-ChBrand
@@ -1131,8 +1145,9 @@ $ptBtnExport.Add_Click({
     [IO.File]::WriteAllText([IO.Path]::ChangeExtension($d.FileName, '.txt'), $ptTxtTicket.Text, (New-Object Text.UTF8Encoding($true)))
     Set-ChStatus "Saved $($d.FileName) (+ .csv and .txt)." 'Ok'
     try { Start-Process $d.FileName } catch { }
-})
-$ptBtnClient.Add_Click({
+}
+$ptBtnExport.Add_Click({ Export-PtReport })
+function Copy-PtClientTool {
     $d = New-Object Windows.Forms.FolderBrowserDialog -Property @{ Description = 'Copy the SCCM Port Checker (client-side tool) to this folder or share. Run SccmPortChecker.cmd on the client.' }
     if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
     try {
@@ -1143,7 +1158,8 @@ $ptBtnClient.Add_Click({
         Set-ChStatus "SCCM Port Checker copied to $($d.SelectedPath). On the client, run SccmPortChecker.cmd and enter the SCCM servers." 'Ok'
         try { Start-Process explorer.exe $d.SelectedPath } catch { }
     } catch { Set-ChStatus "Copy failed: $($_.Exception.Message)" 'Bad' }
-})
+}
+$ptBtnClient.Add_Click({ Copy-PtClientTool })
 
 # Layout: the left columns keep their width; everything else follows the window.
 $hp.Dock = 'Fill'; $pp.Dock = 'Fill'; $ap.Dock = 'Fill'; $chTabs.Dock = 'Fill'

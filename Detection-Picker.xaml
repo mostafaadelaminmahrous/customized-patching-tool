@@ -1,0 +1,63 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Pick from an installed device" Width="960" Height="620" MinWidth="760" MinHeight="460"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" FontFamily="Segoe UI" FontSize="13"
+        Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+  <!-- Picks an app from Programs and Features on a device and turns it into a detection rule (Detection-GUI.ps1). -->
+  <Window.Resources><!--DETECTION-STYLES--></Window.Resources>
+  <Grid Background="{DynamicResource Bg}">
+    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <Border x:Name="Header" Background="{DynamicResource HeaderBrush}" Padding="22,14">
+      <StackPanel Orientation="Horizontal">
+        <Border x:Name="HIcon" Width="40" Height="40" CornerRadius="10" Background="#33FFFFFF" RenderTransformOrigin="0.5,0.5">
+          <Border.RenderTransform><RotateTransform/></Border.RenderTransform>
+          <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="18" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        </Border>
+        <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+          <TextBlock Text="Pick from an installed device" FontSize="17" FontWeight="SemiBold" Foreground="White"/>
+          <TextBlock Text="Programs and Features of a PC that already has the app" Foreground="#DDE9F5"/>
+        </StackPanel>
+      </StackPanel>
+    </Border>
+    <Border x:Name="CardFilter" Grid.Row="1" Style="{StaticResource Card}" Margin="16,12,16,0" Padding="12">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="Device" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        <TextBox x:Name="DeviceBox" Width="170" Text="this PC"/>
+        <TextBlock Text="Name contains" VerticalAlignment="Center" Margin="16,0,8,0"/>
+        <TextBox x:Name="FilterBox" Width="200"/>
+        <Button x:Name="Load" Style="{StaticResource Primary}" Margin="12,0,0,0">
+          <StackPanel Orientation="Horizontal"><TextBlock x:Name="LoadGlyph" Text="&#xE72C;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0" RenderTransformOrigin="0.5,0.5"><TextBlock.RenderTransform><RotateTransform/></TextBlock.RenderTransform></TextBlock><TextBlock Text="Load"/></StackPanel>
+        </Button>
+      </StackPanel>
+    </Border>
+    <Border x:Name="CardList" Grid.Row="2" Style="{StaticResource Card}" Margin="16,10,16,0" Padding="6">
+      <Grid>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <Border x:Name="BusyBar" Height="3" Margin="8,0,8,4" CornerRadius="2" Background="{DynamicResource Hover}" ClipToBounds="True" Visibility="Hidden">
+          <Rectangle x:Name="BusyShine" Width="200" HorizontalAlignment="Left">
+            <Rectangle.Fill><LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#001F4E79" Offset="0"/><GradientStop Color="#FF2E6DA4" Offset="0.5"/><GradientStop Color="#001F4E79" Offset="1"/></LinearGradientBrush></Rectangle.Fill>
+            <Rectangle.RenderTransform><TranslateTransform/></Rectangle.RenderTransform>
+          </Rectangle>
+        </Border>
+        <DataGrid x:Name="List" Grid.Row="1" RowHeight="34">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Programs and Features name" Width="2.4*" Binding="{Binding Name}"/>
+            <DataGridTextColumn Header="Version" Width="*" Binding="{Binding Version}"/>
+            <DataGridTextColumn Header="Bits" Width="50" Binding="{Binding Bits}"/>
+            <DataGridTextColumn Header="Program file" Width="2.6*" Binding="{Binding Exe}"/>
+            <DataGridTextColumn Header="File version" Width="*" Binding="{Binding ExeVersion}"/>
+          </DataGrid.Columns>
+        </DataGrid>
+      </Grid>
+    </Border>
+    <TextBlock x:Name="Note" Grid.Row="3" Style="{StaticResource Sub}" Margin="22,8,22,8" Text="Click Load. Other devices are read with PowerShell remoting (WinRM)."/>
+    <Border Grid.Row="4" Background="{DynamicResource FooterBg}" Padding="16,10">
+      <DockPanel LastChildFill="False">
+        <Button x:Name="UseFile" DockPanel.Dock="Left" Margin="0" Style="{StaticResource Primary}" IsEnabled="False" Content="Use the program file version"/>
+        <Button x:Name="UseArp" DockPanel.Dock="Left" IsEnabled="False" Content="Use the Programs and Features entry"/>
+        <Button x:Name="UseMsi" DockPanel.Dock="Left" IsEnabled="False" Content="Use the MSI product code"/>
+        <Button x:Name="Cancel" DockPanel.Dock="Right" MinWidth="90" Content="Cancel" IsCancel="True"/>
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>

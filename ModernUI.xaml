@@ -163,14 +163,15 @@
                       <GradientStop Color="#00FFFFFF" Offset="0.3"/><GradientStop Color="#66FFFFFF" Offset="0.5"/><GradientStop Color="#00FFFFFF" Offset="0.7"/>
                     </LinearGradientBrush>
                   </Border.Background>
+                  <!-- On the element itself (no TargetName): a template's own Loaded trigger cannot always find it. -->
+                  <Border.Triggers>
+                    <EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever">
+                      <DoubleAnimation Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)" From="-1" To="1" Duration="0:0:1.6"/>
+                    </Storyboard></BeginStoryboard></EventTrigger>
+                  </Border.Triggers>
                 </Border>
               </Border>
             </Grid>
-            <ControlTemplate.Triggers>
-              <EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever">
-                <DoubleAnimation Storyboard.TargetName="Shine" Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)" From="-1" To="1" Duration="0:0:1.6"/>
-              </Storyboard></BeginStoryboard></EventTrigger>
-            </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -275,10 +276,11 @@
             <RadioButton x:Name="NavPublish" Style="{StaticResource Nav}" Tag="&#xE898;" Content="Publish to SCCM"/>
             <TextBlock Text="SCCM TOOLS" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavScan" Style="{StaticResource Nav}" Tag="&#xE721;" Content="Version scan"/>
+            <RadioButton x:Name="NavDetect" Style="{StaticResource Nav}" Tag="&#xE9F5;" Content="Detection check" ToolTip="Check and fix the detection methods of the applications in SCCM"/>
             <RadioButton x:Name="NavStatus" Style="{StaticResource Nav}" Tag="&#xE9D9;" Content="Deployment status"/>
             <RadioButton x:Name="NavPilot" Style="{StaticResource Nav}" Tag="&#xE7C1;" Content="Pilot rollouts"/>
             <RadioButton x:Name="NavMembers" Style="{StaticResource Nav}" Tag="&#xE716;" Content="Collection members"/>
-            <RadioButton x:Name="NavWinToSccm" Style="{StaticResource Nav}" Tag="&#xE7F8;" Content="Updates to SCCM" ToolTip="Windows updates to SCCM: software update group, package and deployment"/>
+            <RadioButton x:Name="NavWinToSccm" Style="{StaticResource Nav}" Tag="&#xE7F8;" Content="Updates to SCCM" ToolTip="Windows updates and applications in SCCM's Software Updates: update group, package and deployment"/>
             <RadioButton x:Name="NavSccmLog" Style="{StaticResource Nav}" Tag="&#xE81C;" Content="Sync and SCCM log"/>
             <TextBlock Text="VULNERABILITIES" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavCve" Style="{StaticResource Nav}" Tag="&#xE721;" Content="CVE lookup"/>
@@ -575,7 +577,8 @@
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
               <Button x:Name="AppsRemove" Content="Remove from list" Visibility="Collapsed"/>
               <Button x:Name="AppsSchedule" Content="Schedule..."/>
-              <Button x:Name="AppsSccm" Content="Send to SCCM..."/>
+              <Button x:Name="AppsSccm" Content="Send to SCCM..." ToolTip="Create an SCCM application (new installs and upgrades)"/>
+              <Button x:Name="AppsSwUpd" Content="As software update..." ToolTip="Put the downloaded versions into SCCM's Software Updates (upgrades devices that already have the application)"/>
               <Button x:Name="AppsDownload" Content="Download" Style="{StaticResource Primary}"/>
             </StackPanel>
             <WrapPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -625,7 +628,7 @@
               <DataGrid.Columns>
                 <DataGridTextColumn Header="CVE" Binding="{Binding Cve}" Width="135" MinWidth="120" FontWeight="SemiBold"/>
                 <DataGridTemplateColumn Header="Severity" Width="105" MinWidth="95" CellTemplate="{StaticResource SevPill}" SortMemberPath="Rank"/>
-                <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="150" MinWidth="100"/>
+                <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="120" MinWidth="100"/>
                 <DataGridTextColumn Header="What it is" Binding="{Binding Title}" Width="*" MinWidth="120"/>
                 <DataGridTextColumn Header="Fix" Binding="{Binding Fix}" Width="180" MinWidth="120"/>
                 <DataGridTemplateColumn Header="In this tool" Width="185" MinWidth="140" CellTemplate="{StaticResource StatusPill}" SortMemberPath="Pill"/>
@@ -667,29 +670,600 @@
 
       <!-- Publish to SCCM: the proven SCCM screen, hosted here -->
       <Grid x:Name="PagePublish" Visibility="Collapsed">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <StackPanel Margin="28,22,28,10">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel Margin="28,22,28,12">
           <TextBlock Text="Publish to SCCM" Style="{StaticResource H1}"/>
-          <TextBlock Text="Connect to SCCM, pick what to publish, then create the packages (1), create and deploy them (2), or deploy existing ones (3)." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+          <TextBlock Text="Pick what to publish, then create the packages (1), create and deploy them (2), or deploy existing ones (3)." Style="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
+          <WrapPanel Margin="0,10,0,0">
+            <ComboBox x:Name="PubProfile" Width="220" Margin="0,0,8,4" ToolTip="Server profile"/>
+            <Border x:Name="PubChip" CornerRadius="14" Padding="12,5" Margin="0,0,8,4" MaxWidth="460" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal">
+                <Ellipse x:Name="PubChipDot" Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center" Style="{StaticResource PulseDot}"/>
+                <TextBlock x:Name="PubChipText" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <Button x:Name="PubConn" Content="Connection..." Margin="0,0,0,4" ToolTip="SCCM server, site code, distribution point group, source share, account, folders, server profiles; and Test connection"/>
+          </WrapPanel>
         </StackPanel>
-        <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
+        <Grid Grid.Row="1" Margin="28,0,28,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="290"/></Grid.ColumnDefinitions>
+          <!-- Packages -->
+          <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,14,0">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Top" Margin="14,12,14,8">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button x:Name="PubSync" Content="&#x27F3; Sync with downloads" ToolTip="Read the downloaded versions again from the downloads folder"/>
+                    <Button x:Name="PubCols" Content="Columns &#x25BE;" Margin="0"/>
+                  </StackPanel>
+                  <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}" Width="240" HorizontalAlignment="Left" Margin="0,0,10,0">
+                    <DockPanel>
+                      <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                      <TextBox x:Name="PubFind" BorderThickness="0" Background="Transparent" ToolTip="Find a product, app name or collection"/>
+                    </DockPanel>
+                  </Border>
+                </DockPanel>
+                <WrapPanel Margin="0,8,0,0">
+                  <RadioButton x:Name="PubFAll" Style="{StaticResource Chip}" GroupName="pubf" Content="All" IsChecked="True" Tag="All"/>
+                  <RadioButton x:Name="PubFUpd" Style="{StaticResource Chip}" GroupName="pubf" Content="Update available" Tag="Update"/>
+                  <RadioButton x:Name="PubFNotDl" Style="{StaticResource Chip}" GroupName="pubf" Content="Not downloaded" Tag="NotDl"/>
+                  <RadioButton x:Name="PubFTicked" Style="{StaticResource Chip}" GroupName="pubf" Content="Ticked" Tag="Ticked"/>
+                </WrapPanel>
+              </StackPanel>
+              <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" FontSize="12" Margin="14,6,14,10" Text="Click a Detection cell to change how SCCM finds the app. Double-click a row for its package settings, or a failed Result to see why."/>
+              <DataGrid x:Name="PubGrid" SelectionMode="Single" CanUserSortColumns="False" FrozenColumnCount="2">
+                <DataGrid.Columns>
+                  <DataGridTemplateColumn Width="40" MinWidth="40">
+                    <DataGridTemplateColumn.Header><CheckBox x:Name="PubPickAll" Tag="puball" ToolTip="Tick or untick every app shown"/></DataGridTemplateColumn.Header>
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Publish, Mode=OneWay}" Tag="pubpick" HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="120" FontWeight="SemiBold"/>
+                  <DataGridTextColumn Header="Downloaded" Binding="{Binding Downloaded}" Width="90"/>
+                  <DataGridTextColumn Header="In SCCM (newest)" Binding="{Binding InSccm}" Width="150"/>
+                  <DataGridTemplateColumn Header="Status" Width="130" CellTemplate="{StaticResource StatusPill}"/>
+                  <DataGridTemplateColumn Header="Detection (click)" Width="180">
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                      <Border Tag="pubdet" Background="{Binding DetBg}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left" ToolTip="{Binding DetTip}" Cursor="Hand"><TextBlock Text="{Binding Detection}" Foreground="{Binding DetFg}" FontSize="12" TextTrimming="CharacterEllipsis"/></Border>
+                    </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn Header="App name" Binding="{Binding AppName}" Width="150" Visibility="Collapsed"/>
+                  <DataGridTextColumn Header="How to create" Binding="{Binding Mode}" Width="130"/>
+                  <DataGridTextColumn Header="Existing app" Binding="{Binding SourceApp}" Width="160" Visibility="Collapsed"/>
+                  <DataGridTextColumn Header="Supersede" Binding="{Binding SupersedeText}" Width="80" Visibility="Collapsed"/>
+                  <DataGridTextColumn Header="Target collection (2)" Binding="{Binding Collection}" Width="170"/>
+                  <DataGridTextColumn Header="Purpose" Binding="{Binding Purpose}" Width="84"/>
+                  <DataGridTextColumn Header="Console folder" Binding="{Binding Folder}" Width="140" Visibility="Collapsed"/>
+                  <DataGridTemplateColumn Header="Result" Width="150">
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                      <Border Background="{Binding ResBg}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left" ToolTip="{Binding ResTip}"><TextBlock Text="{Binding Result}" Foreground="{Binding ResFg}" FontSize="12" FontWeight="SemiBold"/></Border>
+                    </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+            </DockPanel>
+          </Border>
+          <!-- Right column -->
+          <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                  <TextBlock Text="Packages" Style="{StaticResource H2}" Margin="0,0,0,8"/>
+                  <StackPanel x:Name="PubStrip"/>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,8,0"><TextBlock Text="&#xE787;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                    <TextBlock Text="Schedule" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <TextBlock Text="Available from" Style="{StaticResource Sub}" FontSize="12"/>
+                  <DockPanel Margin="0,4,0,8">
+                    <CheckBox x:Name="PubAvailAsap" DockPanel.Dock="Right" Content="ASAP" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <TextBox x:Name="PubAvailTime" DockPanel.Dock="Right" Width="52" ToolTip="HH:mm"/>
+                    <DatePicker x:Name="PubAvailDate" Margin="0,0,6,0"/>
+                  </DockPanel>
+                  <TextBlock Text="Deadline (Required rows)" Style="{StaticResource Sub}" FontSize="12"/>
+                  <DockPanel Margin="0,4,0,6">
+                    <CheckBox x:Name="PubDeadAsap" DockPanel.Dock="Right" Content="ASAP" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <TextBox x:Name="PubDeadTime" DockPanel.Dock="Right" Width="52" ToolTip="HH:mm"/>
+                    <DatePicker x:Name="PubDeadDate" Margin="0,0,6,0"/>
+                  </DockPanel>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Deadline:" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <Button x:Name="PubD1" Style="{StaticResource Link}" Content="+1 day" Tag="1" Margin="0,0,8,0"/>
+                    <Button x:Name="PubD3" Style="{StaticResource Link}" Content="+3 days" Tag="3" Margin="0,0,8,0"/>
+                    <Button x:Name="PubD7" Style="{StaticResource Link}" Content="+7 days" Tag="7"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,8,0"><TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                    <TextBlock Text="Behaviour" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <TextBlock Text="User notifications" Style="{StaticResource Sub}" FontSize="12"/>
+                  <ComboBox x:Name="PubNotify" Margin="0,4,0,8"/>
+                  <TextBlock Text="Console folder for new apps" Style="{StaticResource Sub}" FontSize="12"/>
+                  <ComboBox x:Name="PubFolder" IsEditable="True" Margin="0,4,0,8" ToolTip="For example Third-party\Browsers. Created if it does not exist. Empty = Applications root. A row's own folder wins."/>
+                  <CheckBox x:Name="PubNoReboot" Content="Suppress restarts" Margin="0,0,0,6"/>
+                  <TextBlock x:Name="PubExtra" Style="{StaticResource Sub}" FontSize="12" Margin="0,0,0,6"/>
+                  <Button x:Name="PubPilot" Style="{StaticResource Link}" Content="Pilot and clean-up settings..." HorizontalAlignment="Left"/>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,8,0"><TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                    <TextBlock Text="Ready to run" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <RadioButton x:Name="PubOpt1" Style="{StaticResource Chip}" GroupName="pubopt" Tag="1" Content="1 - Create packages only" IsChecked="True" Margin="0,0,0,6" HorizontalAlignment="Left" ToolTip="Create the applications in SCCM (content on the DP group), no deployment"/>
+                  <RadioButton x:Name="PubOpt2" Style="{StaticResource Chip}" GroupName="pubopt" Tag="2" Content="2 - Create + deploy to collection" Margin="0,0,0,6" HorizontalAlignment="Left" ToolTip="Create the applications and deploy each one to its Target collection"/>
+                  <RadioButton x:Name="PubOpt3" Style="{StaticResource Chip}" GroupName="pubopt" Tag="3" Content="3 - Deploy existing package" Margin="0,0,0,10" HorizontalAlignment="Left" ToolTip="Deploy applications that are already in SCCM"/>
+                  <TextBlock x:Name="PubPlan" Style="{StaticResource Sub}" FontSize="12" Margin="0,0,0,10"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+        <!-- Progress -->
+        <Border Grid.Row="2" Style="{StaticResource Card}" Margin="28,12,28,16" Padding="14,10">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="2*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock x:Name="PubOverallText" Style="{StaticResource Sub}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="Overall"/>
+              <ProgressBar x:Name="PubOverall" Height="8" Margin="0,4,0,0"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock x:Name="PubCurrentText" Style="{StaticResource Sub}" FontSize="12" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Text="Ready"/>
+              <ProgressBar x:Name="PubCurrent" Height="8" Margin="0,4,0,0" Maximum="1000"/>
+            </StackPanel>
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
+              <Button x:Name="PubCancel" Content="Cancel" IsEnabled="False"/>
+              <Button x:Name="PubSave" Content="Save settings"/>
+              <Button x:Name="PubPre" Content="Pre-flight check" ToolTip="Checks before you run: connection, account, source share, DP group, every ticked installer downloaded and signed, collections, deadline. Nothing changes in SCCM."/>
+              <Button x:Name="PubRun" Style="{StaticResource Primary}" Content="Run" MinWidth="200" Height="36" Margin="0"/>
+            </StackPanel>
+          </Grid>
+        </Border>
+        <!-- The SCCM screen's engine (its controls do the work); shown only if this page cannot load it. -->
+        <Border x:Name="SccmHostBox" Grid.Row="3" Height="0" Margin="28,0,28,0" BorderBrush="{DynamicResource Line}" BorderThickness="0" Background="White">
           <wfi:WindowsFormsHost x:Name="SccmHost"/>
         </Border>
       </Grid>
 
       <!-- SCCM client health: agent health + port check (ClientHealth-GUI.ps1), hosted here -->
       <Grid x:Name="PageHealth" Visibility="Collapsed">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <DockPanel Margin="28,22,28,10">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <DockPanel Margin="28,22,28,6">
           <StackPanel x:Name="HealthStrip" DockPanel.Dock="Right" Width="360" Margin="24,4,0,0" VerticalAlignment="Top" Visibility="Collapsed"/>
           <StackPanel>
           <TextBlock x:Name="HealthTitle" Text="SCCM agent health" Style="{StaticResource H1}"/>
           <TextBlock Text="Read from SCCM the health of every agent (no agent, inactive, health check failed, stale, old version), check machines live and repair them, and check from the SCCM server that the ports SCCM needs to reach each client are open." Style="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
           </StackPanel>
         </DockPanel>
-        <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="28,8,28,10">
+          <RadioButton x:Name="HTabAgents" Style="{StaticResource Tab}" GroupName="htab" IsChecked="True" Content="All agents (from SCCM)"/>
+          <RadioButton x:Name="HTabLive" Style="{StaticResource Tab}" GroupName="htab" Content="Live check (selected machines)"/>
+          <RadioButton x:Name="HTabPorts" Style="{StaticResource Tab}" GroupName="htab" Content="Port check (SCCM server to clients)"/>
+        </StackPanel>
+        <!-- All agents: modern view of what SCCM knows about every agent. -->
+        <Grid x:Name="HealthAgents" Grid.Row="2" Margin="28,0,28,16">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" Margin="0,0,14,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                  <Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,10,0"><TextBlock Text="&#xE968;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                  <TextBlock Text="SCCM site" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBlock Text="Site server (or SMS Provider server)" Style="{StaticResource Sub}" FontSize="12"/>
+                <TextBox x:Name="AgServer" Margin="0,4,0,10" ToolTip="The SCCM site server or the SMS Provider server"/>
+                <DockPanel Margin="0,0,0,10">
+                  <TextBox x:Name="AgSite" DockPanel.Dock="Right" Width="70" CharacterCasing="Upper" MaxLength="3" ToolTip="Empty: the site found on that server"/>
+                  <TextBlock Text="Site code" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Text="Collection (empty = all devices)" Style="{StaticResource Sub}" FontSize="12"/>
+                <TextBox x:Name="AgColl" Margin="0,4,0,10" ToolTip="Only the devices of this collection, for example All Servers. Exact collection name."/>
+                <DockPanel Margin="0,0,0,6">
+                  <TextBox x:Name="AgPolicy" DockPanel.Dock="Right" Width="70" ToolTip="1 to 90 days"/>
+                  <TextBlock Text="Policy older than (days)" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,10">
+                  <TextBox x:Name="AgInv" DockPanel.Dock="Right" Width="70" ToolTip="1 to 180 days"/>
+                  <TextBlock Text="Inventory older than (days)" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,10">
+                  <Button x:Name="AgRunAs" DockPanel.Dock="Right" Content="Run as..." ToolTip="Use another account (with SCCM read rights). Kept in memory only, never saved. Also used by the live check."/>
+                  <TextBlock x:Name="AgAccount" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <Button x:Name="AgRead" Content="Read agent health from SCCM" Style="{StaticResource Primary}" Margin="0,4,0,8"/>
+                <ProgressBar x:Name="AgBusy" Height="6" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,0,8"/>
+                <TextBlock x:Name="AgStatus" Style="{StaticResource Sub}" FontSize="12"/>
+                <TextBlock Text="Reads every device from SCCM: agent installed, active, health check (ccmeval), last contact, policy, inventory, online, version. Needs SCCM read rights." Style="{StaticResource Sub}" FontSize="12" Margin="0,12,0,0"/>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+          <Grid Grid.Column="1">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid Margin="0,0,0,14">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Border Style="{StaticResource Card}" Margin="0,0,14,0">
+                <StackPanel Orientation="Horizontal">
+                  <Grid x:Name="AgDonut" Width="112" Height="112"/>
+                  <StackPanel VerticalAlignment="Center" Margin="16,0,6,0">
+                    <TextBlock Text="Agents read" Style="{StaticResource Sub}"/>
+                    <TextBlock x:Name="AgTotal" Text="-" Style="{StaticResource StatNumber}"/>
+                    <TextBlock x:Name="AgSource" Style="{StaticResource Sub}" FontSize="12" MaxWidth="170"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="1" Style="{StaticResource Card}">
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Top" Text="Problems by kind" Style="{StaticResource H2}"/>
+                  <StackPanel x:Name="AgChart" Margin="0,6,0,0"/>
+                </DockPanel>
+              </Border>
+            </Grid>
+            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="16,12,16,8">
+                  <CheckBox x:Name="AgProblemsOnly" DockPanel.Dock="Right" Content="Problems only" IsChecked="True" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                  <Border DockPanel.Dock="Right" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}" Width="160">
+                    <DockPanel>
+                      <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                      <TextBox x:Name="AgFind" BorderThickness="0" Background="Transparent" ToolTip="Find a machine, a status or an OS"/>
+                    </DockPanel>
+                  </Border>
+                  <TextBlock x:Name="AgShown" Style="{StaticResource H2}" VerticalAlignment="Center" Text="Agents" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <Grid>
+                  <DataGrid x:Name="AgGrid" SelectionMode="Extended">
+                    <DataGrid.Columns>
+                      <DataGridTextColumn Header="Machine" Binding="{Binding Name}" Width="130" MinWidth="100"/>
+                      <DataGridTemplateColumn Header="Status" Width="150" MinWidth="120" CellTemplate="{StaticResource StatusPill}"/>
+                      <DataGridTextColumn Header="Suggested fix" Binding="{Binding Fix}" Width="*" MinWidth="200"/>
+                      <DataGridTextColumn Header="Agent version" Binding="{Binding Version}" Width="110"/>
+                      <DataGridTextColumn Header="Last contact" Binding="{Binding Contact}" Width="100"/>
+                      <DataGridTextColumn Header="Online" Binding="{Binding Online}" Width="64"/>
+                      <DataGridTextColumn Header="OS" Binding="{Binding OS}" Width="170"/>
+                    </DataGrid.Columns>
+                  </DataGrid>
+                  <TextBlock x:Name="AgEmpty" Text="Click &quot;Read agent health from SCCM&quot; to see every agent of the site." Style="{StaticResource Sub}" Margin="16,60,16,0" HorizontalAlignment="Center"/>
+                </Grid>
+              </DockPanel>
+            </Border>
+            <WrapPanel Grid.Row="2" Margin="0,12,0,0" HorizontalAlignment="Right">
+              <TextBlock Text="Selected rows, else every row with a problem:" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              <Button x:Name="AgLive" Content="Live check these" IsEnabled="False"/>
+              <Button x:Name="AgPorts" Content="Port check these" IsEnabled="False"/>
+              <Button x:Name="AgCopy" Content="Copy names" IsEnabled="False"/>
+              <Button x:Name="AgExport" Content="Export report..." Style="{StaticResource Primary}" IsEnabled="False"/>
+            </WrapPanel>
+          </Grid>
+        </Grid>
+        <!-- Live check: machines checked over WMI, with repairs. -->
+        <Grid x:Name="HealthLive" Grid.Row="2" Margin="28,0,28,16" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" Margin="0,0,14,0">
+            <DockPanel>
+              <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,10">
+                <Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,10,0"><TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                <TextBlock Text="Machines" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+              </StackPanel>
+              <StackPanel DockPanel.Dock="Bottom">
+                <DockPanel Margin="0,10,0,10">
+                  <TextBox x:Name="LiveSite" DockPanel.Dock="Right" Width="70" CharacterCasing="Upper" MaxLength="3" ToolTip="Clients assigned to another site are marked Wrong site. Empty: not checked."/>
+                  <TextBlock Text="Expected site code" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,10">
+                  <TextBox x:Name="LiveDays" DockPanel.Dock="Right" Width="70" ToolTip="1 to 90 days"/>
+                  <TextBlock Text="Policy older than (days)" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,10">
+                  <Button x:Name="LiveRunAs" DockPanel.Dock="Right" Content="Run as..." ToolTip="Use another account (admin on the clients). Kept in memory only, never saved."/>
+                  <TextBlock x:Name="LiveAccount" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <Button x:Name="LiveRun" Content="Check machines" Style="{StaticResource Primary}" Margin="0,0,0,6"/>
+                <Button x:Name="LiveStop" Content="Stop" IsEnabled="False" Margin="0,0,0,8"/>
+                <ProgressBar x:Name="LiveBusy" Height="6" Visibility="Collapsed" Margin="0,0,0,8"/>
+                <TextBlock x:Name="LiveStatus" Style="{StaticResource Sub}" FontSize="12"/>
+              </StackPanel>
+              <DockPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                <TextBlock x:Name="LiveCount" DockPanel.Dock="Right" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                <Button x:Name="LiveImport" Content="Import file..." ToolTip="Add the names or IPs from a .txt, .csv or .xlsx file"/>
+                <Button x:Name="LiveClear" Content="Clear"/>
+              </DockPanel>
+              <TextBox x:Name="LiveHosts" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" MinHeight="120" VerticalContentAlignment="Top" TextWrapping="NoWrap" ToolTip="Name or IP, one per line"/>
+            </DockPanel>
+          </Border>
+          <Grid Grid.Column="1">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Result of the live check" Style="{StaticResource H2}" Margin="0,0,0,8"/>
+                <StackPanel x:Name="LiveStrip"/>
+              </DockPanel>
+            </Border>
+            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="16,12,16,8">
+                  <CheckBox x:Name="LiveProblemsOnly" DockPanel.Dock="Right" Content="Problems only" VerticalAlignment="Center"/>
+                  <TextBlock Text="Machines checked" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Grid>
+                  <DataGrid x:Name="LiveGrid" SelectionMode="Extended">
+                    <DataGrid.Columns>
+                      <DataGridTextColumn Header="Machine" Binding="{Binding Name}" Width="120"/>
+                      <DataGridTextColumn Header="IP" Binding="{Binding IP}" Width="96"/>
+                      <DataGridTemplateColumn Header="Status" Width="140" CellTemplate="{StaticResource StatusPill}"/>
+                      <DataGridTextColumn Header="Suggested fix" Binding="{Binding Fix}" Width="260"/>
+                      <DataGridTextColumn Header="Client version" Binding="{Binding Version}" Width="104"/>
+                      <DataGridTextColumn Header="Site" Binding="{Binding Site}" Width="46"/>
+                      <DataGridTextColumn Header="Last policy" Binding="{Binding Policy}" Width="100"/>
+                      <DataGridTextColumn Header="Client WMI" Binding="{Binding Wmi}" Width="78"/>
+                      <DataGridTextColumn Header="MP" Binding="{Binding Mp}" Width="50"/>
+                      <DataGridTextColumn Header="Disk C:" Binding="{Binding Disk}" Width="100"/>
+                      <DataGridTextColumn Header="Reboot" Binding="{Binding Reboot}" Width="60"/>
+                    </DataGrid.Columns>
+                  </DataGrid>
+                  <TextBlock x:Name="LiveEmpty" Text="Paste machines on the left, then click Check machines." Style="{StaticResource Sub}" Margin="16,60,16,0" HorizontalAlignment="Center"/>
+                </Grid>
+              </DockPanel>
+            </Border>
+            <WrapPanel Grid.Row="2" Margin="0,12,0,0" HorizontalAlignment="Right">
+              <Button x:Name="LiveStart" Content="Start CcmExec" IsEnabled="False" ToolTip="Start the SMS Agent Host service on the selected machines"/>
+              <Button x:Name="LiveRepair" Content="Repair client" IsEnabled="False" ToolTip="Run the SCCM client repair on the selected machines (10-20 minutes)"/>
+              <Button x:Name="LivePolicy" Content="Trigger policy" IsEnabled="False" ToolTip="Machine policy, policy evaluation and hardware inventory on the selected machines"/>
+              <Button x:Name="LiveCopy" Content="Copy names" IsEnabled="False" ToolTip="Copy the names of the machines with problems"/>
+              <Button x:Name="LivePorts" Content="Port check these" IsEnabled="False"/>
+              <Button x:Name="LiveExport" Content="Export report..." Style="{StaticResource Primary}" IsEnabled="False"/>
+            </WrapPanel>
+          </Grid>
+        </Grid>
+        <!-- Port check: from the SCCM servers (or this PC) to the clients, as a heat grid. -->
+        <Grid x:Name="HealthPorts" Grid.Row="2" Margin="28,0,28,16" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" Margin="0,0,14,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                  <Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,10,0"><TextBlock Text="&#xE968;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                  <TextBlock Text="Clients to check" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBox x:Name="PortHosts" Height="120" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" VerticalContentAlignment="Top" TextWrapping="NoWrap" ToolTip="Name or IP, one per line"/>
+                <DockPanel Margin="0,6,0,12">
+                  <TextBlock x:Name="PortCount" DockPanel.Dock="Right" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                  <Button x:Name="PortImport" Content="Import file..."/>
+                  <Button x:Name="PortClear" Content="Clear"/>
+                </DockPanel>
+                <TextBlock Text="Test from" FontWeight="SemiBold"/>
+                <RadioButton x:Name="PortFromServer" GroupName="ptfrom" Content="SCCM servers (one per line)" Margin="0,6,0,4" ToolTip="The check runs ON each SCCM server, so it tests exactly the paths the firewall team must open. Needs WinRM to each server."/>
+                <TextBox x:Name="PortServers" Height="48" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="18,0,0,6" VerticalContentAlignment="Top"/>
+                <RadioButton x:Name="PortFromLocal" GroupName="ptfrom" Margin="0,0,0,12"/>
+                <TextBlock Text="Ports (SCCM server to client)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <WrapPanel x:Name="PortList" Margin="0,0,0,8"/>
+                <DockPanel Margin="0,0,0,10">
+                  <TextBox x:Name="PortTimeout" DockPanel.Dock="Right" Width="70" ToolTip="500 to 10000"/>
+                  <TextBlock Text="Timeout (ms)" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Button x:Name="PortRun" Content="Check ports" Style="{StaticResource Primary}" Margin="0,0,0,8"/>
+                <ProgressBar x:Name="PortBusy" Height="6" Visibility="Collapsed" Margin="0,0,0,8"/>
+                <TextBlock x:Name="PortStatus" Style="{StaticResource Sub}" FontSize="12"/>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+          <Grid Grid.Column="1">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Result of the port check" Style="{StaticResource H2}" Margin="0,0,0,8"/>
+                <StackPanel x:Name="PortStrip"/>
+              </DockPanel>
+            </Border>
+            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="16,12,16,8">
+                  <CheckBox x:Name="PortClosedOnly" DockPanel.Dock="Right" Content="Closed only" VerticalAlignment="Center"/>
+                  <TextBlock Text="Port by port" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Grid>
+                  <DataGrid x:Name="PortGrid"/>
+                  <TextBlock x:Name="PortEmpty" Text="Paste clients on the left, then click Check ports. Closed ports turn red." Style="{StaticResource Sub}" Margin="16,60,16,0" HorizontalAlignment="Center"/>
+                </Grid>
+              </DockPanel>
+            </Border>
+            <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,14,0,0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <Button x:Name="PortClient" DockPanel.Dock="Right" Content="Client-side checker..." ToolTip="Copy the small SCCM Port Checker (agent to SCCM) to a folder or share, to run on a client"/>
+                  <StackPanel Orientation="Horizontal">
+                    <Button x:Name="PortCopy" Content="Copy ticket text" IsEnabled="False"/>
+                    <Button x:Name="PortExport" Content="Export report..." Style="{StaticResource Primary}" IsEnabled="False"/>
+                  </StackPanel>
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Ticket text for the security team" Style="{StaticResource H2}" Margin="0,0,0,6"/>
+                <TextBox x:Name="PortTicket" Height="96" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+              </DockPanel>
+            </Border>
+          </Grid>
+        </Grid>
+        <!-- Fallback: the hosted screen, shown only if the modern views cannot load it. -->
+        <Border x:Name="HealthHostBox" Grid.Row="2" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White" Visibility="Collapsed">
           <wfi:WindowsFormsHost x:Name="HealthHost"/>
         </Border>
+      </Grid>
+
+      <!-- Updates to SCCM: Windows updates and applications in SCCM's Software Updates (SoftwareUpdates-Page.ps1) -->
+      <Grid x:Name="PageSwUpd" Margin="28,22,28,16" Visibility="Collapsed">
+        <Grid.Resources>
+          <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+              <Border x:Name="b" CornerRadius="5" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+              <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/></Trigger></ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+          </Style>
+          <Style TargetType="ComboBox">
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="MinHeight" Value="32"/><Setter Property="MaxDropDownHeight" Value="280"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+              <Grid>
+                <Border Name="bd" CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"/>
+                <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                  <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"><TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource SubText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/></Border></ControlTemplate></ToggleButton.Template>
+                </ToggleButton>
+                <ContentPresenter Name="show" IsHitTestVisible="False" Margin="10,5,26,5" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+                <TextBox Name="PART_EditableTextBox" Visibility="Collapsed" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" Margin="4,1,26,1" Padding="4,4" VerticalContentAlignment="Center"/>
+                <Popup Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" PopupAnimation="Slide" Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}">
+                  <Border Margin="0,4,8,8" Padding="4" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                    <Border.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.2"/></Border.Effect>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+                  </Border>
+                </Popup>
+              </Grid>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsEditable" Value="True"><Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/><Setter TargetName="show" Property="Visibility" Value="Collapsed"/></Trigger>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+          </Style>
+        </Grid.Resources>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="SwCheck" Content="Check in SCCM" ToolTip="Reads which of these updates SCCM lists already, and if the software update point is ready"/>
+            <Button x:Name="SwCancel" Content="Cancel" Visibility="Collapsed"/>
+            <Button x:Name="SwPublish" Content="Publish to Software Updates" Style="{StaticResource Primary}"/>
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="Updates to SCCM" Style="{StaticResource H1}"/>
+            <TextBlock Text="Everything here goes to Software Library &gt; Software Updates, not to Applications, and SCCM deploys it like any other update." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+          </StackPanel>
+        </DockPanel>
+        <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,14,0,10" Padding="12,8,12,10">
+          <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel Grid.Column="0" Width="122">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse1" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode1" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon1" Text="&#xE896;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="Prepare" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="read the downloads" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+            <Grid Grid.Column="1" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine1" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
+            <StackPanel Grid.Column="2" Width="122">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse2" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode2" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon2" Text="&#xE753;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="WSUS" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="import or publish" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+            <Grid Grid.Column="3" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine2" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
+            <StackPanel Grid.Column="4" Width="122">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse3" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode3" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon3" Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="SCCM sync" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="appears in the list" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+            <Grid Grid.Column="5" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine3" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
+            <StackPanel Grid.Column="6" Width="122">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse4" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode4" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon4" Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="Group and package" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="files to the DPs" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+            <Grid Grid.Column="7" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine4" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
+            <StackPanel Grid.Column="8" Width="122">
+              <Grid Width="52" Height="52" HorizontalAlignment="Center">
+                <Ellipse x:Name="SwPulse5" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
+                <Border x:Name="SwNode5" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon5" Text="&#xE724;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
+              </Grid>
+              <TextBlock Text="Deploy" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+              <TextBlock Text="to your collection" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
+            </StackPanel>
+          </Grid>
+          <TextBlock x:Name="SwStatus" Style="{StaticResource Sub}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed"/>
+          </StackPanel>
+        </Border>
+        <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,2">
+          <Border Style="{StaticResource Card}" Padding="12,9" Margin="0,0,10,6"><DockPanel>
+            <Grid Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center"><Ellipse x:Name="SwSupDot" Fill="#9AA0A6"/><TextBlock Text="&#xE753;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Software update point" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="SwSupText" Text="not checked" Style="{StaticResource Sub}" TextWrapping="Wrap"/></StackPanel>
+          </DockPanel></Border>
+          <Border Style="{StaticResource Card}" Padding="12,9" Margin="0,0,10,6"><DockPanel>
+            <Grid Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center"><Ellipse x:Name="SwWsusDot" Fill="#9AA0A6"/><TextBlock Text="&#xE968;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="WSUS" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="SwWsusText" Text="not checked" Style="{StaticResource Sub}" TextWrapping="Wrap"/></StackPanel>
+          </DockPanel></Border>
+          <Border Style="{StaticResource Card}" Padding="12,9" Margin="0,0,0,6"><DockPanel>
+            <Grid Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center"><Ellipse x:Name="SwCertDot" Fill="#9AA0A6"/><TextBlock Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+            <Button x:Name="SwSetup" DockPanel.Dock="Right" Content="Set up..." ToolTip="Turns on third-party updates in SCCM, once. Needed for applications only." Visibility="Collapsed" VerticalAlignment="Center" Margin="6,0,0,0"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Signing certificate" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="SwCertText" Text="not checked" Style="{StaticResource Sub}" TextWrapping="Wrap"/></StackPanel>
+          </DockPanel></Border>
+        </UniformGrid>
+        <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,4,0,8">
+          <RadioButton x:Name="SwTabWin" Style="{StaticResource Tab}" GroupName="swtab" IsChecked="True" Content="Windows updates"/>
+          <RadioButton x:Name="SwTabApps" Style="{StaticResource Tab}" GroupName="swtab" Content="Applications"/>
+          <RadioButton x:Name="SwTabResult" Style="{StaticResource Tab}" GroupName="swtab" Content="Result" Visibility="Collapsed"/>
+        </StackPanel>
+        <Grid Grid.Row="4">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" Padding="0">
+            <Grid>
+              <DataGrid x:Name="SwGrid" HorizontalScrollBarVisibility="Disabled">
+                <DataGrid.Columns>
+                  <DataGridTemplateColumn Width="44" MinWidth="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="SwPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
+                  <DataGridTextColumn Header="Update" Binding="{Binding Title}" Width="*" MinWidth="120" FontWeight="SemiBold"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,0"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+                  <DataGridTextColumn Header="KB / version" Binding="{Binding Key}" Width="96" MinWidth="80"/>
+                  <DataGridTemplateColumn Header="In SCCM" Width="122" MinWidth="110" CellTemplate="{StaticResource StatusPill}" SortMemberPath="Pill"/>
+                </DataGrid.Columns>
+                <DataGrid.RowStyle><Style TargetType="DataGridRow"><Setter Property="ToolTip" Value="{Binding Tip}"/></Style></DataGrid.RowStyle>
+              </DataGrid>
+              <DataGrid x:Name="SwResult" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" RowHeight="NaN" MinRowHeight="38">
+                <DataGrid.Columns>
+                  <DataGridTextColumn Header="Item" Binding="{Binding Title}" Width="1.1*" MinWidth="110" FontWeight="SemiBold"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,8"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+                  <DataGridTemplateColumn Header="Status" Width="158" MinWidth="150" CellTemplate="{StaticResource StatusPill}"/>
+                  <DataGridTemplateColumn Header="Details" Width="1.4*" MinWidth="120"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Detail}" TextWrapping="Wrap" TextTrimming="None" Margin="0,8"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+              <StackPanel x:Name="SwEmpty" Visibility="Collapsed" HorizontalAlignment="Center" Margin="20,60,20,0" MaxWidth="420">
+                <TextBlock x:Name="SwEmptyText" Style="{StaticResource Sub}" TextAlignment="Center" Margin="0,0,0,12"/>
+                <Button x:Name="SwEmptyGo" HorizontalAlignment="Center" Content="Open"/>
+              </StackPanel>
+            </Grid>
+          </Border>
+          <Border Grid.Column="1" Style="{StaticResource Card}" Width="296" Margin="12,0,0,0" Padding="14,12,6,12">
+            <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0">
+              <TextBlock Text="Software update group" Style="{StaticResource Sub}"/>
+              <TextBox x:Name="SwSug" Margin="0,3,0,8"/>
+              <TextBlock Text="Deployment package" Style="{StaticResource Sub}"/>
+              <TextBox x:Name="SwPkg" Margin="0,3,0,8"/>
+              <StackPanel x:Name="SwClassBox">
+                <TextBlock Text="Classification in SCCM" Style="{StaticResource Sub}"/>
+                <ComboBox x:Name="SwClass" Margin="0,3,0,8" Padding="6,5"/>
+              </StackPanel>
+              <CheckBox x:Name="SwInternet" Margin="0,0,0,8"><TextBlock Text="SCCM downloads the files from Microsoft (otherwise the tool's downloads are used)" TextWrapping="Wrap" Width="220"/></CheckBox>
+              <TextBlock Text="Deploy to collection (empty = no deployment)" Style="{StaticResource Sub}"/>
+              <ComboBox x:Name="SwCol" IsEditable="True" Margin="0,3,0,8" Padding="6,5"/>
+              <Grid Margin="0,0,0,8"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <StackPanel><TextBlock Text="Purpose" Style="{StaticResource Sub}"/><ComboBox x:Name="SwPurpose" Margin="0,3,0,0" Padding="6,5"/></StackPanel>
+                <StackPanel Grid.Column="2"><TextBlock Text="Deadline" Style="{StaticResource Sub}"/><ComboBox x:Name="SwDeadline" Margin="0,3,0,0" Padding="6,5"/></StackPanel>
+              </Grid>
+              <CheckBox x:Name="SwNoReboot" Margin="0,0,0,8"><TextBlock Text="Suppress restarts" TextWrapping="Wrap" Width="220"/></CheckBox>
+              <CheckBox x:Name="SwAllowCat" Margin="0,0,0,8"><TextBlock Text="Tick missing products and classifications on the software update point" TextWrapping="Wrap" Width="220"/></CheckBox>
+              <CheckBox x:Name="SwSched"><TextBlock Text="Also in scheduled runs (new Windows updates into this month's group)" TextWrapping="Wrap" Width="220"/></CheckBox>
+            </StackPanel></ScrollViewer>
+          </Border>
+        </Grid>
       </Grid>
 
       <!-- SCCM tools, vulnerabilities, schedule: one layout, filled by ModernUI.ps1 -->

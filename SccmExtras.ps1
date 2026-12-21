@@ -12,7 +12,7 @@
 # Every block that talks to SCCM runs through Invoke-Sccm, so it works with the SCCM console on this PC
 # or with PowerShell remoting to the server, exactly like publishing.
 
-$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback', 'VulnMwCheck', 'RunScript', 'RunScriptStatus')
+$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback', 'VulnMwCheck', 'RunScript', 'RunScriptStatus', 'SwUpdCheck', 'SwUpdSetup', 'DetectRead', 'DetectFix')
 # Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
 # so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
 if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
@@ -114,12 +114,21 @@ $script:SccmMembersRemote = {
 
 # ---------------------------------------------------------------- Windows updates to SCCM (runs in SCCM)
 $script:SccmWinUpdRemote = {
-    param($S)   # Items (KB, Title, Name), SugName, PackageName, PackagePath, Location, FromInternet, DPGroup, Collection, Purpose, Available, Deadline, SuppressRestart, UserNotification
+    param($S)   # Items (KB, Title, Name, UpdateId, Published), SugName, PackageName, PackagePath, Location, FromInternet, DPGroup, Collection, Purpose, Available, Deadline, SuppressRestart, UserNotification
     $ErrorActionPreference = 'Stop'
     $out = New-Object System.Collections.Generic.List[object]
     $note = { param($item, $st, $det) $out.Add([pscustomobject]@{ Item = $item; Status = $st; Detail = $det }) }
     $ids = New-Object System.Collections.Generic.List[int]
+    $thirdParty = New-Object System.Collections.Generic.List[int]   # their files come from WSUS, not from the share
     foreach ($i in @($S.Items)) {
+        # The exact update, by the ID it has in the Microsoft Update Catalog and in WSUS.
+        if ($i.UpdateId) {
+            $u = @(Invoke-CMWmiQuery -Query "SELECT CI_ID, LocalizedDisplayName, IsExpired FROM SMS_SoftwareUpdate WHERE CI_UniqueID = '$(([guid]$i.UpdateId).ToString())'" -Option Fast | Where-Object { -not $_.IsExpired })[0]
+            if ($u) {
+                if (-not $ids.Contains([int]$u.CI_ID)) { $ids.Add([int]$u.CI_ID); if ($i.Published) { $thirdParty.Add([int]$u.CI_ID) } }
+                & $note "$($i.Name) $($i.KB)".Trim() 'Found' $u.LocalizedDisplayName; continue
+            }
+        }
         $num = ([string]$i.KB) -replace '[^\d]', ''
         if (-not $num) { & $note $i.Name 'Skipped' 'No KB number: this is not a Windows Update item. Publish it as an application instead.'; continue }
         $cands = @(Get-CMSoftwareUpdate -ArticleId $num -Fast | Where-Object { -not $_.IsExpired })
@@ -153,10 +162,21 @@ $script:SccmWinUpdRemote = {
         New-CMSoftwareUpdateDeploymentPackage -Name $S.PackageName -Path $S.PackagePath -Description 'Customized Patching Tool' | Out-Null
         & $note $S.PackageName 'Package created' $S.PackagePath
     }
-    $save = @{ SoftwareUpdateGroupName = $S.SugName; DeploymentPackageName = $S.PackageName; SoftwareUpdateLanguage = @('English') }
-    if ($S.FromInternet) { $save.DownloadFromInternet = $true } else { $save.DownloadFromInternet = $false; $save.Location = $S.Location }
-    Save-CMSoftwareUpdate @save
-    & $note $S.PackageName 'Content added' $(if ($S.FromInternet) { 'SCCM downloaded the files from Microsoft Update' } else { "from the files this tool downloaded ($($S.Location))" })
+    # Without -Location, Save-CMSoftwareUpdate downloads from the source of each update: Microsoft Update, or WSUS for third-party updates.
+    $msIds = @($ids | Where-Object { -not $thirdParty.Contains($_) })
+    foreach ($part in @(@{ Ids = $msIds; Local = -not $S.FromInternet; Text = $(if ($S.FromInternet) { 'SCCM downloaded the files from Microsoft Update' } else { "from the files this tool downloaded ($($S.Location))" }) },
+                        @{ Ids = $thirdParty.ToArray(); Local = $false; Text = 'the application installers, from WSUS' })) {
+        if (-not @($part.Ids).Count) { continue }
+        $save = @{ SoftwareUpdateId = [string[]]@($part.Ids); DeploymentPackageName = $S.PackageName; SoftwareUpdateLanguage = @('English') }
+        if ($part.Local) { $save.Location = $S.Location }
+        try { Save-CMSoftwareUpdate @save }
+        catch {
+            $m = $_.Exception.Message
+            if (-not $part.Local -and $thirdParty.Count -and $m -match 'signature|certificate|trust|0x800b') { $m += " $env:COMPUTERNAME must trust the WSUS signing certificate: import it (Local Computer) into Trusted Root and Trusted Publishers." }
+            throw "Downloading the files into '$($S.PackageName)' failed: $m"
+        }
+        & $note $S.PackageName 'Content added' "$(@($part.Ids).Count) update(s): $($part.Text)"
+    }
     try { Start-CMContentDistribution -DeploymentPackageName $S.PackageName -DistributionPointGroupName $S.DPGroup -ErrorAction Stop | Out-Null; & $note $S.PackageName 'Distributed' "to distribution point group $($S.DPGroup)" }
     catch { if ($_.Exception.Message -match 'already|exist') { & $note $S.PackageName 'Distributed' 'already on the distribution points; SCCM updates them with the new files' } else { throw } }
 
@@ -173,6 +193,12 @@ $script:SccmWinUpdRemote = {
         # Suppress restarts = updates install, the restart waits for the maintenance window / the admin.
         if ($S.SuppressRestart) { $d.RestartServer = $true; $d.RestartWorkstation = $true }
         New-CMSoftwareUpdateDeployment @d | Out-Null
+        # Read the deployment back: whatever the cmdlet made of the two restart switches, SCCM must hold what was asked for
+        # (SuppressReboot: 0 = restarts allowed, 1 = suppressed on workstations, 2 = on servers, 3 = on both).
+        $wantReboot = if ($S.SuppressRestart) { 3 } else { 0 }
+        $made = @(Get-CMSoftwareUpdateDeployment -Name $d.DeploymentName)[0]
+        if ($made -and [int]$made.SuppressReboot -ne $wantReboot) { $made.SuppressReboot = $wantReboot; $made.Put() }
+        elseif (-not $made) { & $note $d.DeploymentName 'Check' 'The restart setting could not be read back. Look at the deployment''s User Experience tab in SCCM.' }
         $when = "available $($S.Available.ToString('yyyy-MM-dd HH:mm'))$(if ($S.Purpose -eq 'Required') { ", deadline $($S.Deadline.ToString('yyyy-MM-dd HH:mm'))" })"
         & $note $S.SugName 'Deployed' "to '$($S.Collection)' as $($S.Purpose), $when$(if ($S.SuppressRestart) { ', restarts suppressed' })"
     }
@@ -339,7 +365,7 @@ function Publish-SccmWindowsUpdates($Session, $Cfg, $Spec) {
     }
     New-Item -ItemType Directory -Force -Path $pkgPath | Out-Null
     $remote = @{
-        Items = @($Spec.Items | ForEach-Object { @{ KB = [string]$_.KB; Title = [string]$_.Title; Name = [string]$_.Name; Match = [string]$_.Match; All = [bool]$_.All } })
+        Items = @($Spec.Items | ForEach-Object { @{ KB = [string]$_.KB; Title = [string]$_.Title; Name = [string]$_.Name; Match = [string]$_.Match; All = [bool]$_.All; UpdateId = [string]$_.UpdateId; Published = [bool]$_.Published } })
         SugName = $Spec.SugName; PackageName = $Spec.PackageName; PackagePath = $pkgPath; Location = $location; FromInternet = [bool]$Spec.FromInternet
         DPGroup = $Cfg.DPGroup; Collection = $Spec.Collection; Purpose = $(if ($Spec.Purpose) { $Spec.Purpose } else { 'Required' })
         Available = [datetime]$Spec.Available; Deadline = [datetime]$Spec.Deadline; SuppressRestart = [bool]$Spec.SuppressRestart; UserNotification = $Spec.UserNotification
@@ -348,6 +374,9 @@ function Publish-SccmWindowsUpdates($Session, $Cfg, $Spec) {
     $script:Sync.Total = 0; $script:Sync.Bytes = 0
     @(Invoke-Sccm $Session $script:SccmWinUpdRemote @(,$remote))
 }
+
+# Software updates (Microsoft and third-party) through WSUS.
+. (Join-Path $PSScriptRoot 'SoftwareUpdatesCore.ps1')
 
 # ---------------------------------------------------------------- version scan
 # Name of each standard product in "Programs and Features" (SCCM hardware inventory). * = any text.
@@ -494,12 +523,23 @@ function Invoke-SccmExtra($Session, $Cfg, [string]$Action, $Spec) {
             }
         }
         'WinUpd' {
-            $r = @(Publish-SccmWindowsUpdates $Session $Cfg $Spec)
+            $r = @(Publish-SccmSoftwareUpdates $Session $Cfg $Spec)
             $script:Sync.Result = $r
             foreach ($x in $r) {
                 Write-Log "$($x.Item): $($x.Status) - $($x.Detail)" $(if ($x.Status -eq 'FAILED') { 'ERROR' } elseif ($x.Status -eq 'Skipped') { 'SKIP' } else { 'OK' })
                 [pscustomobject]@{ Product = $x.Item; Current = ''; Version = $Spec.SugName; Result = $x.Status; File = $x.Detail; Reason = $x.Detail; Fix = ''; Detail = $x.Detail }
             }
+        }
+        'SwUpdCheck' {
+            $script:Sync.Result = Get-SwUpdSetup $Session $Cfg $Spec
+            Write-Log 'Software update point checked' 'OK'
+        }
+        'SwUpdSetup' {
+            $site = Invoke-Sccm $Session $script:SwUpdSiteRemote
+            foreach ($l in @(Invoke-Sccm $Session $script:SwUpdSetupRemote @(,@{ SiteCode = $site.SiteCode; HasCert = [bool]$Spec.HasCert }))) { Write-Log $l 'OK'; [pscustomobject]@{ Product = 'Third-party updates'; Current = ''; Version = ''; Result = 'Done'; File = $l; Reason = ''; Fix = ''; Detail = $l; Note = $l } }
+            # SCCM makes the certificate during a synchronization.
+            Invoke-Sccm $Session $script:SwUpdStartSyncRemote | Out-Null
+            Write-Log 'Synchronization started: SCCM makes the signing certificate while it runs' 'OK'
         }
         'Status' {
             Set-Status 'Reading deployment status from SCCM'
@@ -588,6 +628,15 @@ function Invoke-SccmExtra($Session, $Cfg, [string]$Action, $Spec) {
         }
         'VulnRollback' {
             $r = @(Invoke-VulnRollback $Session $Cfg $Spec)
+            $script:Sync.Result = $r
+            $r
+        }
+        'DetectRead' {
+            $r = @(Invoke-DetectionRead $Session $Spec)
+            $script:Sync.Result = $r
+        }
+        'DetectFix' {
+            $r = @(Invoke-DetectionFix $Session $Cfg $Spec)
             $script:Sync.Result = $r
             $r
         }

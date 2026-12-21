@@ -1,0 +1,16 @@
+name: WSUS publishing
+
+on:
+  push:
+    paths: ['SoftwareUpdatesCore.ps1', 'tests/Test-WsusPublish.ps1', '.github/workflows/wsus-publish.yml']
+  workflow_dispatch:
+
+jobs:
+  wsus:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish into a real WSUS and install with Windows Update
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-WsusPublish.ps1

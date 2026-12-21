@@ -37,7 +37,7 @@ $sampleWin = @(
     [pscustomobject]@{ KB = ''; Title = 'Microsoft Defender antivirus definitions'; Name = 'Defender'; Severity = ''; Exploited = $false; Cves = ''; SeverityText = 'Definitions'; Size = 120MB; Downloaded = $false; Result = $null }
 )
 $script:ModernProbe = {
-    Check 'window: 17 pages in the sidebar' (@($script:Pages.Keys).Count -eq 17) "$(@($script:Pages.Keys).Count)"
+    Check 'window: 18 pages in the sidebar' (@($script:Pages.Keys).Count -eq 18) "$(@($script:Pages.Keys).Count)"
     Check 'window: footer credit is fixed' ($El.FooterCredit.Text -eq 'Developed by Mostafa Adel Amin')
     Check 'window: every named element was found' (-not @($El.Keys | Where-Object { -not $El[$_] })) (@($El.Keys | Where-Object { -not $El[$_] }) -join ', ')
     Check 'window: standard applications listed' (@($script:StdRows).Count -eq @($ProductInfo.Keys).Count -and @($script:StdRows).Count -gt 5)
@@ -149,8 +149,86 @@ $script:ModernProbe = {
 
     Show-Page 'NavPublish'
     Check 'publish: the SCCM screen is hosted in the window' ([bool]$script:SccmModule -and $script:SccmPanel.Controls.Count -gt 0) $script:SccmError
+    # The modern page: sample versions so the statuses differ, then the page reads the SCCM screen.
+    & $script:SccmModule {
+        $i = 0
+        foreach ($r in $grid.Rows) {
+            $an = [string]$r.Cells['AppName'].Value
+            switch ($i % 4) { 0 { $r.Cells['Downloaded'].Value = '125.0.1'; $r.Cells['InSccm'].Value = "$an 124.0" } 1 { $r.Cells['Downloaded'].Value = '8.2'; $r.Cells['InSccm'].Value = "$an 8.2" } 2 { $r.Cells['Downloaded'].Value = '3.1'; $r.Cells['InSccm'].Value = '(none)' } default { } }
+            $r.Cells['Publish'].Value = ($i -lt 3)
+            if ($i -lt 3) { $r.Cells['Collection'].Value = 'All Workstations'; $r.Cells['Purpose'].Value = 'Required' }
+            $i++
+        }
+        Update-AllStatus
+    }
+    Update-PubPage -Force
+    $mRows = & $script:SccmModule { $grid.Rows.Count }
+    Check 'publish: the modern grid shows every row of the SCCM screen' ($mRows -gt 0 -and @($El.PubGrid.ItemsSource).Count -eq $mRows) "$(@($El.PubGrid.ItemsSource).Count) of $mRows"
+    Check 'publish: status pills and detection cells' (@($El.PubGrid.ItemsSource | Where-Object { $_.Pill -eq 'Update available' -and $_.PillBg }).Count -ge 1 -and @($El.PubGrid.ItemsSource | Where-Object { $_.Detection }).Count -eq $mRows)
+    Check 'publish: packages bar drawn' ($El.PubStrip.Children.Count -ge 2)
+    $k = @($El.PubGrid.ItemsSource)[3].Key
+    Set-PubCells @($k) 'Publish' $true; Update-PubPage
+    Check 'publish: a tick here ticks the row on the SCCM screen' ((& $script:SccmModule { param($k) @($grid.Rows | Where-Object { [string]$_.Tag -eq $k })[0].Cells['Publish'].Value } $k) -eq $true -and "$($El.PubRun.Content)" -like '*4 package*') "$($El.PubRun.Content)"
+    $El.PubOpt2.IsChecked = $true
+    Check 'publish: option 2 changes the Run button' ("$($El.PubRun.Content)" -like '*create + deploy 4*' -and $El.PubPlan.Text -like '*All Workstations*') "$($El.PubRun.Content)"
+    $El.PubFTicked.IsChecked = $true
+    Check 'publish: the Ticked chip filters the list' (@($El.PubGrid.ItemsSource).Count -eq 4) "$(@($El.PubGrid.ItemsSource).Count)"
+    $El.PubFAll.IsChecked = $true
+    # Saves a picture of one of the page's own windows (shown off screen for a moment).
+    $script:SaveWinShot = { param($w, [string]$Name)
+        $w.WindowStartupLocation = 'Manual'; $w.Left = -4000; $w.Top = 0; $w.Show(); $w.UpdateLayout()
+        [void]$w.Dispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        $c = $w.Content; $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap([int]$c.ActualWidth, [int]$c.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32); $rtb.Render($c)
+        $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+        $fs = [IO.File]::Create((Join-Path $Probe $Name)); $enc.Save($fs); $fs.Close(); $w.Hide()
+    }
+    $script:PubEditorProbe = { param($w, $boxes) & $script:SaveWinShot $w 'modern-publish-settings.png'; $boxes['AppName'].Text = 'Probe App'; $boxes['Folder'].Text = 'Third-party\Probe'; $true }
+    Show-PubRowEditor (@($El.PubGrid.ItemsSource)[0])
+    $m = & $script:SccmModule { @($grid.Rows)[0] }
+    Check 'publish: the package settings window writes back' ([string]$m.Cells['AppName'].Value -eq 'Probe App' -and [string]$m.Cells['Folder'].Value -eq 'Third-party\Probe') "$($m.Cells['AppName'].Value)"
+    $script:PubEditorProbe = { param($w, $boxes) & $script:SaveWinShot $w 'modern-publish-preflight.png'; $null }
+    $pfErr = ''; try { Show-PubPreFlight } catch { $pfErr = $_.Exception.Message }
+    Check 'publish: pre-flight runs in a modern window' (-not $pfErr -and @($script:PubPreRows).Count -gt 0 -and $El.PubPlan.Text -like '*Pre-flight*') "$pfErr $(@($script:PubPreRows).Count)"
+    $script:PubEditorProbe = $null
+    & $script:SccmModule { $script:OptButtons[1].Checked = $true }
+    Update-PubPage -Force; $El.Toast.Visibility = 'Collapsed'
+    # Product stays (frozen); scroll right so the picture shows the status and detection pills.
+    $win.UpdateLayout(); $El.PubGrid.ScrollIntoView(@($El.PubGrid.ItemsSource)[0], $El.PubGrid.Columns[6]); $win.UpdateLayout()
     Save-ModernShot 'modern-publish.png' | Out-Null
-    foreach ($n in 'NavScan', 'NavStatus', 'NavPilot', 'NavMembers', 'NavVuln', 'NavScripts', 'NavSchedule') {
+
+    # Updates to SCCM: Windows updates and applications as normal software updates
+    $El.Toast.Visibility = 'Collapsed'; Show-Page 'NavWinToSccm'
+    Check 'updates to SCCM: its own page, 4 Windows updates listed, 3 ticked' ($El.PageSwUpd.Visibility -eq 'Visible' -and @($El.SwGrid.ItemsSource).Count -eq 4 -and $El.SwPublish.Content -eq 'Publish 3 to Software Updates') "$($El.PageSwUpd.Visibility) $(@($El.SwGrid.ItemsSource).Count) $($El.SwPublish.Content)"
+    Check 'updates to SCCM: an item without a KB number says why it cannot go' (@($script:SwWinRows | Where-Object { -not $_.Ok -and $_.Tip }).Count -eq 1)
+    Check 'updates to SCCM: names with the month' ($El.SwSug.Text -match '^Security updates \d{4}-\d\d$' -and $El.SwPkg.Text -match '^Security updates \d{4}$') "$($El.SwSug.Text) / $($El.SwPkg.Text)"
+    Check 'updates to SCCM: updates keep the restart suppressed by default' ([bool]$El.SwNoReboot.IsChecked)
+    $sp = Get-SwSpec
+    Check 'updates to SCCM: the run gets the ticked updates and may import them' (@($sp.Items).Count -eq 3 -and -not @($sp.Products).Count -and $sp.Import -and $sp.AllowCategories -and $sp.Deadline -gt $sp.Available)
+    Save-ModernShot 'modern-wintosccm-start.png' | Out-Null
+    $id = '11111111-1111-1111-1111-111111111111'; $script:SwWinRows[0].Id = $id
+    Show-SwState ([pscustomobject]@{ Site = [pscustomobject]@{ Wsus = 'SUP01.lab.local'; State = 6702; LastSuccess = [datetime]'2026-12-21 06:10' }; WsusError = ''; Products = @(); InSccm = @([pscustomobject]@{ Id = $id; Deployed = $true })
+        Wsus = [pscustomobject]@{ Computer = 'SUP01'; Admin = $true; Cert = ''; CertExpires = $null; CertTrusted = $false } })
+    Check 'updates to SCCM: no signing certificate shows the one-time setup button' ($El.SwSetup.Visibility -eq 'Visible' -and $El.SwCertText.Text -like 'not set up*' -and $El.SwSupText.Text -like 'SUP01.lab.local, synced 2026-12-21*')
+    Check 'updates to SCCM: an update SCCM deployed already is marked, the others will be added' ($script:SwWinRows[0].Pill -eq 'Deployed' -and $script:SwWinRows[1].Pill -eq 'Will be added') "$($script:SwWinRows[0].Pill) $($script:SwWinRows[1].Pill)"
+    $El.SwTabApps.IsChecked = $true
+    Check 'updates to SCCM: the applications tab has its own names and classification' ($El.SwSug.Text -like 'Third-party updates *' -and $El.SwClassBox.Visibility -eq 'Visible' -and $El.SwInternet.Visibility -eq 'Collapsed') $El.SwSug.Text
+    $appRow = [pscustomobject]@{ RowKey = 'a:7Zip'; Pick = $true; Ok = $true; Title = '7-Zip'; Key = '25.01'; Id = ''; Product = '7Zip'; Item = $null; Tip = '' }; Set-SwRowState $appRow
+    $script:SwAppRows = @($appRow); Show-SwTab
+    $sp = Get-SwSpec
+    Check 'updates to SCCM: the applications run gets products, not Windows updates' (@($sp.Products) -join ',' -eq '7Zip' -and -not @($sp.Items).Count -and $sp.Classification -eq 'Security Updates' -and -not $sp.FromInternet)
+    Save-ModernShot 'modern-wintosccm-apps.png' | Out-Null
+    $script:SwJob = [pscustomobject]@{ Action = 'WinUpd'; Sync = @{ Stage = 'Sync'; Status = 'Waiting for SCCM to synchronize: writing to the site database (round 1)'; Done = $false; Total = 0; Bytes = 0 } }
+    $El.SwStatus.Visibility = 'Visible'; Update-SwButtons; & $script:SwTick
+    Check 'updates to SCCM: the running step is step 3, Cancel is there' ($script:SwActive -eq 3 -and $El.SwCancel.Visibility -eq 'Visible' -and -not $El.SwPublish.IsEnabled -and $El.SwStatus.Text -like 'Waiting for SCCM*')
+    Save-ModernShot 'modern-wintosccm-running.png' | Out-Null
+    $s = $script:SwJob.Sync; $s.Stage = 'Deployed'; $s.Done = $true
+    $s.Summary = @([pscustomobject]@{ Product = '7-Zip 25.01'; Result = 'Published into WSUS'; Detail = 'offered to devices that have an older version'; Reason = '' }, [pscustomobject]@{ Product = 'Google Chrome 131.0'; Result = 'FAILED'; Detail = 'SHA256 mismatch'; Reason = 'SHA256 mismatch' }
+        [pscustomobject]@{ Product = 'Third-party updates 2026-12'; Result = 'Update group created'; Detail = '1 update(s)'; Reason = '' }, [pscustomobject]@{ Product = 'Third-party updates 2026-12'; Result = 'Deployed'; Detail = "to 'Pilot devices' as Required"; Reason = '' })
+    & $script:SwTick
+    Check 'updates to SCCM: the result tab lists every step, one failed' ($El.SwResult.Visibility -eq 'Visible' -and @($El.SwResult.ItemsSource).Count -eq 4 -and $El.SwStatus.Text -like '1 item(s) failed*' -and -not $script:SwJob) $El.SwStatus.Text
+    $El.Toast.Visibility = 'Collapsed'; Save-ModernShot 'modern-wintosccm.png' | Out-Null
+    $El.SwTabWin.IsChecked = $true
+    foreach ($n in 'NavScan', 'NavDetect', 'NavStatus', 'NavPilot', 'NavMembers', 'NavVuln', 'NavScripts', 'NavSchedule') {
         Show-Page $n
         Check "page $($n.Substring(3)): title, buttons, steps and cards" ($El.ToolTitle.Text -and $El.ToolButtons.Children.Count -ge 1 -and $El.ToolSteps.Children.Count -ge 3 -and $El.ToolCards.Children.Count -eq 3)
         Save-ModernShot "modern-$($n.Substring(3).ToLower()).png" | Out-Null
@@ -158,12 +236,33 @@ $script:ModernProbe = {
     Show-Page 'NavHealth'
     Check 'client health: the section is hosted in the window' ([bool]$script:HealthModule -and $El.HealthHost.Child.Controls.Count -gt 0)
     Check 'agent health: opens on the All agents tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 0)
-    & $script:HealthModule { $script:AgRows = @([pscustomobject]@{ Name = 'PC1'; Level = 'Ok'; Issues = @() }, [pscustomobject]@{ Name = 'PC2'; Level = 'Ok'; Issues = @() }, [pscustomobject]@{ Name = 'PC3'; Level = 'Bad'; Issues = @([pscustomobject]@{ Status = 'No agent' }) }) }
-    Update-HealthStrip
+    & $script:HealthModule { $script:AgRows = @([pscustomobject]@{ Name = 'PC1'; Level = 'Ok'; Status = 'Healthy'; Issues = @(); OS = 'Windows Server 2022'; Online = 'Yes' }, [pscustomobject]@{ Name = 'PC2'; Level = 'Ok'; Status = 'Healthy'; Issues = @(); OS = 'Windows 11'; Online = 'Yes' }, [pscustomobject]@{ Name = 'PC3'; Level = 'Bad'; Status = 'No agent'; Fix = 'Install the SCCM client, then check the ports'; Issues = @([pscustomobject]@{ Status = 'No agent' }) }) }
+    Update-HealthStrip; Update-HealthAgents
+    Check 'agent health: modern All agents view with ring, chart and list' ($El.HealthAgents.Visibility -eq 'Visible' -and $El.HealthHostBox.Visibility -eq 'Collapsed' -and $El.AgDonut.Children.Count -eq 3 -and $El.AgChart.Children.Count -eq 5 -and @($El.AgGrid.ItemsSource).Count -eq 1 -and $El.AgTotal.Text -eq '3') "$(@($El.AgGrid.ItemsSource).Count) / $($El.AgTotal.Text)"
+    $El.AgProblemsOnly.IsChecked = $false; Update-HealthAgents
+    Check 'agent health: Problems only off shows every agent' (@($El.AgGrid.ItemsSource).Count -eq 3 -and $El.AgShown.Text -eq 'Agents (3 of 3 shown)') $El.AgShown.Text
+    Check 'agent health: site settings copied into the modern form' ($El.AgPolicy.Text -match '^\d+$' -and $El.AgAccount.Text -like 'Account:*')
     Check 'agent health: health bar in the header' ($El.HealthStrip.Visibility -eq 'Visible' -and $El.HealthStrip.Children[0].Text -eq '3 device(s): 1 no agent') $El.HealthStrip.Children[0].Text
     Save-ModernShot 'modern-health.png' | Out-Null
     & $script:HealthModule { $script:AgRows = @() }
+    # Live check view with sample results
+    $liveItems = @(
+        [pscustomobject]@{ Raw = [pscustomobject]@{ Name = 'WS-FIN-014'; Host = 'WS-FIN-014'; IP = '10.20.4.14'; ClientVersion = '5.00.9132.1000'; SiteCode = 'PS1'; CcmWmiOk = $true; MpPing = $true; DiskFreeGB = 40; DiskFreePercent = 35; RebootPending = $false }; Verdict = [pscustomobject]@{ Level = 'Ok'; Status = 'Healthy'; Issues = @() } }
+        [pscustomobject]@{ Raw = [pscustomobject]@{ Name = 'WS-HR-022'; Host = 'WS-HR-022'; IP = '10.20.5.22'; CcmWmiOk = $false }; Verdict = [pscustomobject]@{ Level = 'Bad'; Status = 'Client WMI broken'; Issues = @([pscustomobject]@{ Status = 'Client WMI broken'; Fix = 'Repair the client' }) } }
+        [pscustomobject]@{ Raw = [pscustomobject]@{ Name = 'WS-SAL-031'; Host = 'WS-SAL-031'; IP = '' }; Verdict = [pscustomobject]@{ Level = 'Offline'; Status = 'Offline'; Issues = @([pscustomobject]@{ Status = 'Offline'; Fix = 'Turn it on' }) } })
+    & $script:HealthModule { param($i) $script:ChItems.Clear(); foreach ($x in $i) { $script:ChItems.Add($x) } } $liveItems
+    $El.HTabLive.IsChecked = $true
+    Check 'live check: modern view with a result bar and 3 machines' ($El.HealthLive.Visibility -eq 'Visible' -and (& $script:HealthModule { $chTabs.SelectedIndex }) -eq 1 -and @($El.LiveGrid.ItemsSource).Count -eq 3 -and $El.LiveStrip.Children.Count -eq 3 -and $El.LiveRepair.IsEnabled) "$(@($El.LiveGrid.ItemsSource).Count)"
+    Save-ModernShot 'modern-health-live.png' | Out-Null
+    $El.LiveProblemsOnly.IsChecked = $true; Update-HealthLive
+    Check 'live check: Problems only hides the healthy machine' (@($El.LiveGrid.ItemsSource).Count -eq 2)
+    & $script:HealthModule { $script:ChItems.Clear() }
     Show-Page 'NavHealthPorts'
+    $pPorts = @(& $script:HealthModule { @($script:ServerToClientPorts | Where-Object Default) })
+    $pRows = @([pscustomobject]@{ Host = 'WS-FIN-014'; Name = 'WS-FIN-014'; IP = '10.20.4.14'; Resolved = $true; Problem = ''; From = 'CM01'; FromIP = '10.10.1.20'; Ports = @{} }, [pscustomobject]@{ Host = 'WS-HR-022'; Name = 'WS-HR-022'; IP = '10.20.5.22'; Resolved = $true; Problem = ''; From = 'CM01'; FromIP = '10.10.1.20'; Ports = @{} })
+    foreach ($p in $pPorts) { $pRows[0].Ports[$p.Key] = @{ Status = 'Open'; Detail = '' }; $pRows[1].Ports[$p.Key] = @{ Status = $(if ($p.Kind -eq 'Icmp') { 'Open' } else { 'Closed' }); Detail = 'No answer' } }
+    & $script:HealthModule { param($r, $p) $script:PtPorts = $p; $script:PtRows = @($r); Show-PtRows } $pRows $pPorts
+    Check 'port check: modern heat grid, one column per port' ($El.HealthPorts.Visibility -eq 'Visible' -and @($El.PortGrid.ItemsSource).Count -eq 2 -and $El.PortGrid.Columns.Count -eq ($pPorts.Count + 3) -and $El.PortStrip.Children.Count -eq 3 -and $El.PortTicket.Text -and $El.PortList.Children.Count -ge $pPorts.Count) "$(@($El.PortGrid.ItemsSource).Count) rows, $($El.PortGrid.Columns.Count) columns"
     Check 'agent health: the Port check menu item opens the port tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2 -and $El.NavHealthPorts.IsChecked)
     Save-ModernShot 'modern-health-ports.png' | Out-Null
     & $script:HealthModule { $chTabs.SelectedIndex = 0 }
@@ -176,6 +275,7 @@ $script:ModernProbe = {
     Check 'theme: dark colors applied' ($win.Resources['Bg'].Color.ToString() -eq '#FF1E1F22' -and $script:WinRows[0].SevBg -eq '#42242A')
     Show-Page 'NavDashboard'; Save-ModernShot 'modern-dashboard-dark.png' | Out-Null
     Show-Page 'NavWinUpd'; Save-ModernShot 'modern-winupd-dark.png' | Out-Null
+    Show-Page 'NavWinToSccm'; Save-ModernShot 'modern-wintosccm-dark.png' | Out-Null
     $El.ThemeLight.IsChecked = $true
 
     # Requests from the SCCM console's right-click menu
@@ -301,7 +401,7 @@ foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', '
     Check "screenshot $p" ((Test-Path $f) -and (Get-Item $f).Length -gt 10KB)
 }
 # The new pages as pictures in the log (to look at without downloading the artifact).
-foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-apps-list.png', 'modern-cve.png', 'modern-publish.png', 'modern-scan.png', 'modern-status.png', 'modern-pilot.png', 'modern-members.png', 'modern-vuln.png', 'modern-scripts.png', 'modern-schedule.png', 'modern-health.png', 'modern-health-ports.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
+foreach ($p in 'modern-dashboard.png', 'modern-winupd.png', 'modern-apps.png', 'modern-apps-list.png', 'modern-cve.png', 'modern-publish.png', 'modern-publish-settings.png', 'modern-publish-preflight.png', 'modern-wintosccm-start.png', 'modern-wintosccm-apps.png', 'modern-wintosccm-running.png', 'modern-wintosccm.png', 'modern-wintosccm-dark.png', 'modern-scan.png', 'modern-status.png', 'modern-pilot.png', 'modern-members.png', 'modern-vuln.png', 'modern-scripts.png', 'modern-schedule.png', 'modern-health.png', 'modern-health-live.png', 'modern-health-ports.png', 'modern-settings.png', 'modern-dashboard-dark.png') {
     $f = Join-Path $out $p; if (-not (Test-Path $f)) { continue }
     try {
         $b = New-Object Drawing.Bitmap($f); $ms = New-Object IO.MemoryStream

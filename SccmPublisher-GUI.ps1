@@ -1096,7 +1096,7 @@ $grid.Add_CellDoubleClick({
     param($s, $e)
     if ($e.RowIndex -lt 0) { return }
     if ($grid.Columns[$e.ColumnIndex].Name -eq 'Result' -and $grid.Rows[$e.RowIndex].Cells['Result'].Tag) { return }   # the failure details window opens instead
-    if ($grid.Columns[$e.ColumnIndex].Name -eq 'Publish') { return }
+    if ($grid.Columns[$e.ColumnIndex].Name -in 'Publish', 'Detection') { return }   # Detection: one click opens its own window
     Show-RowDetails $grid.Rows[$e.RowIndex]
 })
 function Show-RowDetails($row) {
@@ -1314,6 +1314,8 @@ Set-BrandButton $btnRun
 # While something runs: no Test and no connection changes (the connection box used to be disabled as a whole).
 $script:OrigSetBusy = ${function:Set-Busy}
 function Set-Busy([bool]$busy) { & $script:OrigSetBusy $busy; $btnTest.Enabled = -not $busy; $btnConn.Enabled = -not $busy; $cmbProfileTop.Enabled = -not $busy }
+# Detection methods: the Detection column, its window, the Detection check and pre-flight lines.
+. (Join-Path $PSScriptRoot 'Detection-GUI.ps1')
 $form.BackColor = [Drawing.Color]::White
 Update-ProfileList
 Update-ConnChip

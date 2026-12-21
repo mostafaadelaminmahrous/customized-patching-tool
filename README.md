@@ -100,6 +100,36 @@ Click **Publish to SCCM...** in the main window (or `Start-SccmPublisher.cmd`).
 - Detection: MSI = product code (automatic). EXE = file version after install
   (WinRAR.exe, Acrobat.exe, vmtoolsd.exe) or java.exe in the jre1.8.0_<update> folder.
   Office = `HKLM\SOFTWARE\Microsoft\Office\ClickToRun\Configuration\VersionToReport` >= build.
+  That is the **Automatic** rule. The **Detection** column changes it per app (see below).
+
+## Detection methods (Publish to SCCM and Detection check)
+
+A wrong detection method is the usual cause of "installed but SCCM says failed" and of endless reinstalls.
+
+- **Detection column** (Publish to SCCM): how SCCM will know each app is installed. ⚠ = a rule known to go
+  wrong (for example the MSI product code of Chrome or Edge, which update themselves). Click the cell:
+  - **Type**: Automatic (what the tool did before), MSI product code (optionally with version ≥), File version,
+    File or folder exists, Registry value (version / text / number, or exists), Programs and Features entry
+    (name + version ≥, 64 and 32 bit), or your own PowerShell script.
+  - **Read from the installer file** (MSI product code and version, EXE product name) or **Pick from an
+    installed device** (this PC or another one: the app's program file and its version, its Programs and
+    Features entry or its MSI product code).
+  - `{version}` in a version becomes each new downloaded version, so the rule is saved once per app
+    (`detection-rules.json` in the data folder) and used by every publish, option 3 and the scheduled run.
+  - **What SCCM will get**: the clause exactly as it goes to SCCM, and the same check in PowerShell.
+  - **Test now** on devices (this PC, or names: PowerShell remoting / WinRM with admin rights; the saved
+    SCCM account is used when the profile has one). Test on a device that has the new version (Detected)
+    and one with an older version or without the app (Not detected).
+  - **Pre-flight check** warns about ticked apps whose rule is risky, not complete or never tested.
+- **Detection check** (Tools menu, or SCCM tools > Detection check in the modern window): reads the
+  detection method of the applications already in SCCM (all, a name filter or one console folder; newest
+  version of each app), shows the known problems (product code on a self-updating app, exact version `=`,
+  no version check, version compared as text, 32-bit view of `%ProgramFiles%`, ...) and tests each rule
+  on a device that has the apps: an installed app that is **Not detected** has a wrong rule.
+  Tick the suggested fixes (or **Change the selected...** for your own rule) and **Apply**: only the
+  detection method of the deployment type changes (Set-CMMsiDeploymentType / Set-CMScriptDeploymentType,
+  a new revision); content and deployments stay. The old rules are saved as `detection-backup-*.json`
+  next to the SCCM log, and the result is read back from SCCM.
 - Supersedes the existing app (upgrade, no uninstall) when ticked.
 - Distributes the content to the DP group and deploys to the collection.
 - Log: `<Downloads>\Logs\SccmLog_<date>.log`.
@@ -245,14 +275,36 @@ to see which machines failed and the error. Export to CSV.
 - **Retire old versions:** after publishing, older versions of the same app made by the tool are retired
   (deployments removed, app retired). Keep the newest N older versions for rollback.
 
-## Windows updates to SCCM
+## Updates to SCCM (Software Updates)
 
-Tab 1 > Windows updates > **Publish to SCCM...**: creates (or reuses) a software update group named after the
-month, adds the ticked KBs, creates/uses a deployment package on the source share, downloads the updates
-(from the files you downloaded, or by SCCM from the internet), distributes to the DP group and optionally
-deploys to a collection (Available/Required, deadline, suppress restart). The updates must be synchronised
-in SCCM (Software Update Point) first; KBs SCCM does not know are listed as "Not in SCCM".
-Tick **Also in scheduled runs** to do this unattended after each Patch Tuesday.
+Sidebar > **Updates to SCCM** puts Windows updates *and* applications into SCCM's normal
+**Software Library > Software Updates > All Software Updates**, not into Applications. SCCM then deploys them like
+any other Microsoft update: update group, deployment package, distribution point group, deployment.
+
+1. **Check in SCCM** shows the software update point, WSUS, the signing certificate and which of the listed updates
+   SCCM has already. Nothing changes.
+2. **Windows updates** tab: the updates found on the Windows updates page. An update SCCM does not list yet is imported
+   from the Microsoft Update Catalog into WSUS by its exact catalog ID; its product and classification are ticked in the
+   software update point when they are not (option *Tick missing products*), and SCCM is synchronized.
+3. **Applications** tab: the downloaded installers. Each one is published into WSUS as a third-party update, signed with
+   the WSUS signing certificate. It is offered only to devices that have an **older version** of that application; new
+   installs are still done with **Publish to SCCM**. An application update is marked as superseding the older ones
+   the tool published. Office is not published this way: tick its own product in SCCM. MSIX packages cannot be updates.
+4. The five steps at the top show where the run is. Every item gets its own result; one that fails does not stop the others,
+   and a second run does not publish anything twice.
+
+One-time setup for **applications** (not needed for Windows updates): **Set up...** (next to *Signing certificate*) turns on third-party
+updates for the software update point, lets SCCM create and manage the signing certificate, and turns on third-party updates
+in the default client settings so that clients trust it. Custom client settings are listed, not changed. On a
+software update point that is not on the site server, SCCM manages the certificate only when WSUS uses SSL.
+The computer that downloads the content (the site server, or the PC with the console) must trust the certificate too.
+
+Needs: an account that is a local administrator on the WSUS server (same account as SCCM), PowerShell remoting to it when
+it is another server, and internet access from it to `catalog.update.microsoft.com` for the import.
+Tick **Also in scheduled runs** to do the Windows updates unattended after each Patch Tuesday.
+
+Tests: `tests/Test-SoftwareUpdates.ps1` (offline, stand-ins for the SCCM cmdlets) and `tests/Test-WsusPublish.ps1`
+(real WSUS on the CI server: publishes, then installs through Windows Update). A real SCCM site is not part of the tests.
 
 ## Version scan (SCCM tab)
 
@@ -420,6 +472,8 @@ Interrupted downloads resume where they stopped. Your original `Configuration.xm
 - `PatchingCore.ps1` – shared engine with the product list and sources
 - `SccmPublisher-GUI.ps1` / `Start-SccmPublisher.cmd` – the SCCM window
 - `SccmCore.ps1` – SCCM engine (how each product is packaged, detection, remote steps)
+- `DetectionCore.ps1` / `Detection-GUI.ps1` – detection methods: rules per app, preview, test on devices, Detection check and fixes
+- `Detection-Editor.xaml` / `Detection-Check.xaml` / `Detection-Picker.xaml` / `Detection-Styles.xaml` – the modern (WPF) detection windows: gradient header, cards, pills and motion (follows the Windows animation setting)
 - `SccmExtras.ps1` / `SccmExtras-GUI.ps1` – collection members, deployment status, pilot rollouts, clean-up, Windows updates to SCCM
 - `TenableCore.ps1` / `Tenable-GUI.ps1` – vulnerabilities from Tenable: fixes, collections per vulnerability, before/after, tracking
 - `ScriptsCore.ps1` / `Scripts-GUI.ps1` / `ScriptLibrary.ps1` – SCCM Run Scripts: the script library, hardening pick-list, publish and results
