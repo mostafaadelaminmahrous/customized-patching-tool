@@ -114,7 +114,7 @@ try {
                 $now = Get-Date
                 $spec = [pscustomobject]@{
                     Items = $catalogItems; SugName = (([string]$wu.SugPattern) -replace '\{month\}', $month.ToString('yyyy-MM')); PackageName = (([string]$wu.PackagePattern) -replace '\{month\}', $month.ToString('yyyy-MM'))
-                    FromInternet = [bool]$wu.FromInternet; Collection = [string]$wu.Collection; Purpose = $(if ($wu.Purpose) { $wu.Purpose } else { 'Required' })
+                    Import = $true; AllowCategories = [bool]$wu.AllowCategories; FromInternet = [bool]$wu.FromInternet; Collection = [string]$wu.Collection; Purpose = $(if ($wu.Purpose) { $wu.Purpose } else { 'Required' })
                     Available = $now; Deadline = $now.AddHours($(if ($wu.DeadlineHours) { [double]$wu.DeadlineHours } else { 168 })); SuppressRestart = [bool]$wu.SuppressRestart; UserNotification = $cfg.UserNotification
                 }
                 if (-not $spec.SugName) { $spec.SugName = "Security updates $($month.ToString('yyyy-MM'))" }

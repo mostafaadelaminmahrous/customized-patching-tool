@@ -502,8 +502,9 @@ function Show-WinUpdPublishDialog($Items, $Month) {
             DeadlineHours = [Math]::Max(0, [Math]::Round(($U.Dead.Value - $U.Avail.Value).TotalHours, 2))
         }
         $spec = [pscustomobject]@{
-            Items = @($sel | ForEach-Object { [pscustomobject]@{ KB = $_.KB; Title = $_.Title; Name = $_.Name; Group = $_.Group } })
+            Items = @($sel | ForEach-Object { [pscustomobject]@{ KB = $_.KB; Title = $_.Title; Name = $_.Name; Group = $_.Group; CatalogId = $_.CatalogId } })
             SugName = $U.Sug.Text.Trim(); PackageName = $U.Pkg.Text.Trim(); FromInternet = $U.Net.Checked; Collection = $col; Purpose = $U.Pur.Text
+            Import = $true; AllowCategories = [bool]$w.AllowCategories
             Available = $U.Avail.Value; Deadline = $U.Dead.Value; SuppressRestart = $U.NoReboot.Checked; UserNotification = @($script:SccmNotifyOptions.Keys)[[Math]::Max(0, $cmbNotify.SelectedIndex)]
         }
         $ok = Start-SccmJob 'WinUpd' $spec {
