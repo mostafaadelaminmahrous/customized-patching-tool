@@ -180,6 +180,11 @@ $script:ModernProbe = {
     Check 'live check: Problems only hides the healthy machine' (@($El.LiveGrid.ItemsSource).Count -eq 2)
     & $script:HealthModule { $script:ChItems.Clear() }
     Show-Page 'NavHealthPorts'
+    $pPorts = @(& $script:HealthModule { @($script:ServerToClientPorts | Where-Object Default) })
+    $pRows = @([pscustomobject]@{ Host = 'WS-FIN-014'; Name = 'WS-FIN-014'; IP = '10.20.4.14'; Resolved = $true; Problem = ''; From = 'CM01'; FromIP = '10.10.1.20'; Ports = @{} }, [pscustomobject]@{ Host = 'WS-HR-022'; Name = 'WS-HR-022'; IP = '10.20.5.22'; Resolved = $true; Problem = ''; From = 'CM01'; FromIP = '10.10.1.20'; Ports = @{} })
+    foreach ($p in $pPorts) { $pRows[0].Ports[$p.Key] = @{ Status = 'Open'; Detail = '' }; $pRows[1].Ports[$p.Key] = @{ Status = $(if ($p.Kind -eq 'Icmp') { 'Open' } else { 'Closed' }); Detail = 'No answer' } }
+    & $script:HealthModule { param($r, $p) $script:PtPorts = $p; $script:PtRows = @($r); Show-PtRows } $pRows $pPorts
+    Check 'port check: modern heat grid, one column per port' ($El.HealthPorts.Visibility -eq 'Visible' -and @($El.PortGrid.ItemsSource).Count -eq 2 -and $El.PortGrid.Columns.Count -eq ($pPorts.Count + 3) -and $El.PortStrip.Children.Count -eq 3 -and $El.PortTicket.Text -and $El.PortList.Children.Count -ge $pPorts.Count) "$(@($El.PortGrid.ItemsSource).Count) rows, $($El.PortGrid.Columns.Count) columns"
     Check 'agent health: the Port check menu item opens the port tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2 -and $El.NavHealthPorts.IsChecked)
     Save-ModernShot 'modern-health-ports.png' | Out-Null
     & $script:HealthModule { $chTabs.SelectedIndex = 0 }
