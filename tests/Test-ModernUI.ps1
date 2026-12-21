@@ -37,7 +37,7 @@ $sampleWin = @(
     [pscustomobject]@{ KB = ''; Title = 'Microsoft Defender antivirus definitions'; Name = 'Defender'; Severity = ''; Exploited = $false; Cves = ''; SeverityText = 'Definitions'; Size = 120MB; Downloaded = $false; Result = $null }
 )
 $script:ModernProbe = {
-    Check 'window: 17 pages in the sidebar' (@($script:Pages.Keys).Count -eq 17) "$(@($script:Pages.Keys).Count)"
+    Check 'window: 18 pages in the sidebar' (@($script:Pages.Keys).Count -eq 18) "$(@($script:Pages.Keys).Count)"
     Check 'window: footer credit is fixed' ($El.FooterCredit.Text -eq 'Developed by Mostafa Adel Amin')
     Check 'window: every named element was found' (-not @($El.Keys | Where-Object { -not $El[$_] })) (@($El.Keys | Where-Object { -not $El[$_] }) -join ', ')
     Check 'window: standard applications listed' (@($script:StdRows).Count -eq @($ProductInfo.Keys).Count -and @($script:StdRows).Count -gt 5)

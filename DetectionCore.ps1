@@ -638,12 +638,13 @@ function Invoke-DetectionOnDevices([scriptblock]$Probe, [object[]]$Arguments, [s
     foreach ($c in @($Computers)) {
         $dev = if (Test-DetectionLocal $c) { $env:COMPUTERNAME } else { $c }
         try {
-            $res = if (Test-DetectionLocal $c) { @(& $runner $Probe.ToString() $Arguments) }
+            # @() around the whole if: one result must stay a list (Windows PowerShell 5.1 has no .Count on one object).
+            $res = @(if (Test-DetectionLocal $c) { & $runner $Probe.ToString() $Arguments }
                    else {
                        $p = @{ ComputerName = $c; ScriptBlock = $runner; ArgumentList = @($Probe.ToString(), $Arguments); ErrorAction = 'Stop' }
                        if ($Credential) { $p.Credential = $Credential }
-                       @(Invoke-Command @p)
-                   }
+                       Invoke-Command @p
+                   })
             for ($i = 0; $i -lt $res.Count; $i++) { $out += [pscustomobject]@{ Device = $dev; Index = $i; Result = $res[$i]; Error = [bool]$res[$i].Error } }
         } catch {
             $m = $_.Exception.Message
