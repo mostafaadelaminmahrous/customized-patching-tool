@@ -28,13 +28,16 @@ function ConvertTo-UpdateVersion([string]$Version) {
 }
 
 # Programs and Features entries (64-bit and 32-bit) whose name matches and whose version is in the range.
+# A value or file that is missing counts as version 0.0.0.0, "older" than everything: so both rules also ask that it exists.
+# ($Rule['Contains'], not $Rule.Contains: that is a method of the hashtable.)
 #   $Rule: Name, Match (EqualTo / BeginsWith), Contains, Exclude (texts), Floor (lowest version that counts), Version (the new one)
 function New-ArpRule($Rule, [string]$Comparison) {
     $key = 'Key="HKEY_LOOP_TARGET" Subkey="\"'
     $loops = foreach ($bit in '', ' RegType32="true"') {
         $parts = @("<bar:RegSz $key$bit Value=`"DisplayName`" Comparison=`"$($Rule.Match)`" Data=`"$(ConvertTo-XmlText $Rule.Name)`"/>")
-        foreach ($c in @($Rule.Contains | Where-Object { $_ })) { $parts += "<bar:RegSz $key$bit Value=`"DisplayName`" Comparison=`"Contains`" Data=`"$(ConvertTo-XmlText $c)`"/>" }
-        foreach ($x in @($Rule.Exclude | Where-Object { $_ })) { $parts += "<lar:Not><bar:RegSz $key$bit Value=`"DisplayName`" Comparison=`"Contains`" Data=`"$(ConvertTo-XmlText $x)`"/></lar:Not>" }
+        foreach ($c in @($Rule['Contains'] | Where-Object { $_ })) { $parts += "<bar:RegSz $key$bit Value=`"DisplayName`" Comparison=`"Contains`" Data=`"$(ConvertTo-XmlText $c)`"/>" }
+        foreach ($x in @($Rule['Exclude'] | Where-Object { $_ })) { $parts += "<lar:Not><bar:RegSz $key$bit Value=`"DisplayName`" Comparison=`"Contains`" Data=`"$(ConvertTo-XmlText $x)`"/></lar:Not>" }
+        $parts += "<bar:RegValueExists $key$bit Value=`"DisplayVersion`"/>"
         if ($Rule.Floor) { $parts += "<bar:RegSzToVersion $key$bit Value=`"DisplayVersion`" Comparison=`"GreaterThanOrEqualTo`" Data=`"$($Rule.Floor)`"/>" }
         $parts += "<bar:RegSzToVersion $key$bit Value=`"DisplayVersion`" Comparison=`"$Comparison`" Data=`"$($Rule.Version)`"/>"
         "<bar:RegKeyLoop Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall`"$bit TrueIf=`"Any`"><lar:And>$($parts -join '')</lar:And></bar:RegKeyLoop>"
@@ -43,7 +46,8 @@ function New-ArpRule($Rule, [string]$Comparison) {
 }
 # File version under %ProgramFiles% (CSIDL 38).
 function New-FileRule($Rule, [string]$Comparison) {
-    "<bar:FileVersion Csidl=`"38`" Path=`"$(ConvertTo-XmlText $Rule.Path)`" Comparison=`"$Comparison`" Version=`"$($Rule.Version)`"/>"
+    $f = "Csidl=`"38`" Path=`"$(ConvertTo-XmlText $Rule.Path)`""
+    "<lar:And><bar:FileExists $f/><bar:FileVersion $f Comparison=`"$Comparison`" Version=`"$($Rule.Version)`"/></lar:And>"
 }
 function New-UpdateRules($Pkg) {
     $r = $Pkg.Rule

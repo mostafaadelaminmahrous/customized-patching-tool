@@ -36,6 +36,11 @@ $loops = @($x.GetElementsByTagName('bar:RegKeyLoop'))
 Check 'rule: 64-bit and 32-bit Programs and Features, special characters kept' ($loops.Count -eq 2 -and @($loops | Where-Object { $_.RegType32 -eq 'true' }).Count -eq 1 -and @($x.GetElementsByTagName('bar:RegSz'))[0].Data -eq 'Tom & "Jerry" <x>')
 Check 'rule: installable = older version on x64, installed = same or newer' ($r.Installable -match 'Processor Architecture="9"' -and $r.Installable -match 'Comparison="LessThan" Data="8.0.11.0"' -and $r.Installed -match 'Comparison="GreaterThanOrEqualTo" Data="8.0.11.0"' -and $r.Installed -notmatch 'Processor')
 
+$r = Test-Rules ([pscustomobject]@{ X64 = $true; Rule = @{ Kind = 'Arp'; Name = 'Plain'; Match = 'EqualTo'; Version = '1.0.0.0' } })
+Check 'rule: a plain name has only the name and version conditions' (@(([xml]"<r $ns>$($r.Installable)</r>").GetElementsByTagName('bar:RegSz')).Count -eq 2 -and $r.Installable -match 'RegValueExists') $r.Installable
+$r = Test-Rules ([pscustomobject]@{ X64 = $true; Rule = @{ Kind = 'File'; Path = 'A\b.exe'; Version = '1.0.0.0' } })
+Check 'rule: a missing file is not an old version' ($r.Installable -match 'FileExists Csidl="38" Path="A\\b.exe"')
+
 # ---------------------------------------------------------------- which product is ticked
 $cat = @(foreach ($n in 'Windows 10', 'Windows 10 LTSB', 'Windows 11', 'Windows Server 2019', 'Microsoft Server operating system-21H2') { [pscustomobject]@{ Type = 'Product'; Name = $n; On = $n -eq 'Windows 11' } })
 Check 'products: nothing is ticked when one of them is synchronized already' (-not (Select-MissingProduct @('Windows 10', 'Windows 11') 'Windows 10' $cat))

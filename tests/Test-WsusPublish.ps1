@@ -56,29 +56,12 @@ function New-UpdateRulesControl { [pscustomobject]@{ Installed = '<lar:Not><bar:
 $real = ${function:New-UpdateRules}; ${function:New-UpdateRules} = ${function:New-UpdateRulesControl}
 $ctl = New-Sample '9.0'; $ctl.Key = 'control'; $ctl.Name = 'CPT Control'
 $ids['Control'] = (Publish-WsusPackage $local $ctl 'Updates' 'Important').Id; ${function:New-UpdateRules} = $real
-# PROBE: which rule form does Windows Update understand?
-$un = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; $T = 'Key="HKEY_LOOP_TARGET" Subkey="\"'; $H = "Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un\CptSample`""
-$loop = { param($in, $x = '') "<bar:RegKeyLoop Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un`"$x TrueIf=`"Any`">$in</bar:RegKeyLoop>" }
-$nm = { param($k, $c = 'BeginsWith', $d = 'CPT Sample App') "<bar:RegSz $k Value=`"DisplayName`" Comparison=`"$c`" Data=`"$d`"/>" }
-$vr = { param($k) "<bar:RegSzToVersion $k Value=`"DisplayVersion`" Comparison=`"LessThan`" Data=`"2.0.0.0`"/>" }
-$tru = '<bar:Processor Architecture="9"/>'; $fal = "<lar:Not>$tru</lar:Not>"; $full = & $real (New-Sample '2.0'); $un32 = 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'
-$T32 = "$T RegType32=`"true`""; $x32 = ' RegType32="true"'
-$ge = { param($k) "<bar:RegSzToVersion $k Value=`"DisplayVersion`" Comparison=`"GreaterThanOrEqualTo`" Data=`"2.0.0.0`"/>" }
-$script:Probe = [ordered]@{
-    Q01fullInstallable = @($fal, $full.Installable); Q02fullInstalled = @($full.Installed, $tru); Q03security = @($fal, $tru, 'Security Updates')
-    Q04loop32child32 = @($fal, (& $loop (& $nm $T32) $x32)); Q05wowPath = @($fal, ((& $loop (& $nm $T)).Replace($un, $un32))); Q06direct32 = @($fal, (& $nm "$H$x32"))
-    Q07directWow = @($fal, (& $nm "Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un32\CptSample`"")); Q08loop32 = @($fal, (& $loop (& $nm $T) $x32))
-    Q09installed64 = @((& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>"), $tru); Q10installedVersionOnly = @((& $ge $H), $tru); Q11installedOr = @("<lar:Or>$(& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>")</lar:Or>", $tru)
-    Q12both64 = @((& $loop "<lar:And>$(& $nm $T)$(& $ge $T)</lar:And>"), (& $loop "<lar:And>$(& $nm $T)$(& $vr $T)</lar:And>"))
-}
-foreach ($k in @($Probe.Keys)) {
-    $script:ProbeRule = $Probe[$k]; ${function:New-UpdateRules} = { [pscustomobject]@{ Installed = $script:ProbeRule[0]; Installable = $script:ProbeRule[1] } }
-    $q = New-Sample '9.0'; $q.Key = $k; $q.Name = $k; try { $ids[$k] = (Publish-WsusPackage $local $q $(if ($Probe[$k][2]) { $Probe[$k][2] } else { 'Updates' }) 'Important').Id } catch { Write-Host "      $($k): $_" }
-}
-${function:New-UpdateRules} = $real
+# A rule on a file.
+$q = New-Sample '9.0'; $q.Key = 'file'; $q.Name = 'CPT File'; $q.Rule = @{ Kind = 'File'; Path = 'CptSample\old.exe'; Version = '9.0.0.0' }
+$ids['File'] = (Publish-WsusPackage $local $q 'Updates' 'Important').Id
 if ($ids['EXE 2.0']) { Check 'publish again: found, not published twice' ((Publish-WsusPackage $local (New-Sample '2.0') 'Security Updates' 'Important').Status -eq 'Already in WSUS') }
 $get = { param($id) $w.GetUpdate((New-Object Microsoft.UpdateServices.Administration.UpdateRevisionId ([guid]$id))) }
-if ($ids.Count -lt 4) { Write-Host 'Not all packages were published: the rest cannot be checked.'; exit 1 }
+if ($ids.Count -lt 5) { Write-Host 'Not all packages were published: the rest cannot be checked.'; exit 1 }
 $u = & $get $ids['EXE 2.0']
 $u | Select-Object Title, UpdateSource, UpdateClassificationTitle, MsrcSeverity, State, IsSuperseded, HasSupersededUpdates | Format-List | Out-String | Write-Host
 Check 'WSUS: title, vendor, product and classification' ($u.Title -eq 'CPT Sample App 2.0 (x64)' -and @($u.CompanyTitles)[0] -eq $script:SwUpdVendor -and @($u.ProductTitles)[0] -eq $script:SwUpdProduct -and $u.UpdateClassificationTitle -eq 'Security Updates')
@@ -114,16 +97,21 @@ Write-Host "      offered: $(($r | ForEach-Object Title) -join ' | ')"
 $control = [bool]@($r | Where-Object Title -like 'CPT Control*').Count
 Check 'control: Windows Update offers updates from this WSUS' $control
 if (-not $control) { Show-ScanState }
-Check 'not offered: the sample application is not on the device' (-not @($r | Where-Object { $_.Title -like 'CPT Sample*' }).Count)
+Check 'not offered: the applications are not on the device (Programs and Features, and file)' (-not @($r | Where-Object { $_.Title -match 'CPT (Sample|File|Long)|7-Zip' }).Count)
 foreach ($hive in 'SOFTWARE', 'SOFTWARE\WOW6432Node') {
     $k = "HKLM:\$hive\Microsoft\Windows\CurrentVersion\Uninstall\CptSample"
     New-Item $k -Force | Out-Null; Set-ItemProperty $k DisplayName 'CPT Sample App 1.5'; Set-ItemProperty $k DisplayVersion '1.5.0'
     $r = & $scan 'IsInstalled=0'
-    Write-Host "      PROBE $($hive): $(($r | ForEach-Object Title | Sort-Object) -join ' | ')"
     Check "offered: version 1.5 in $hive" (@($r | Where-Object Title -eq 'CPT Sample App 2.0 (x64)').Count -eq 1) (($r | ForEach-Object Title) -join ' | ')
-    if ($hive -notlike '*WOW*') { Show-ScanState }
     if ($hive -like '*WOW*') { Remove-Item $k -Force } elseif (Test-Path $k) { Remove-Item $k -Force }
 }
+New-Item $arp -Force | Out-Null; Set-ItemProperty $arp DisplayName 'CPT Sample App'
+New-Item -ItemType Directory -Force "$env:ProgramFiles\CptSample" | Out-Null; Copy-Item "$work\sample.exe" "$env:ProgramFiles\CptSample\old.exe"
+$r = & $scan 'IsInstalled=0'
+Check 'not offered: an entry without a version' (-not @($r | Where-Object { $_.Title -like 'CPT Sample*' }).Count)
+Check 'offered: an older file' (@($r | Where-Object { $_.Title -like 'CPT File*' }).Count -eq 1) (($r | ForEach-Object Title) -join ' | ')
+foreach ($v in '1.5.0.24276846', '2.0.0.24276846') { Set-ItemProperty $arp DisplayVersion $v; $r = & $scan 'IsInstalled=0'; Write-Host "      version $v with a long last part: offered = $([bool]@($r | Where-Object { $_.Title -like 'CPT Sample*' }).Count)" }
+Remove-Item $arp -Force
 Start-Process msiexec.exe "/i `"$work\7z2408-x64.msi`" /qn" -Wait
 New-Item $arp -Force | Out-Null; Set-ItemProperty $arp DisplayName 'CPT Sample App 1.5'; Set-ItemProperty $arp DisplayVersion '1.5.0'
 $r = & $scan 'IsInstalled=0'
