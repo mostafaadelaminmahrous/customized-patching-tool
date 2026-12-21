@@ -160,9 +160,10 @@ $grid.Add_CellMouseLeave({ param($s, $e) $grid.Cursor = [Windows.Forms.Cursors]:
 # The Detection method, Detection check and Pick-from-device windows are WPF windows (Detection-*.xaml) with the
 # look of the modern main window: gradient header, cards, pills, and motion (cards slide in, busy shine, counters
 # count up, the header badge pulses). Motion follows the Windows "show animations" setting.
-Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase -ErrorAction SilentlyContinue
+# WPF is loaded on first use only: loading it changes how Windows scales the classic WinForms windows.
 $script:DetStylesText = $null
 function New-DetWindow([string]$File) {
+    Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase -ErrorAction SilentlyContinue
     if (-not $script:DetStylesText) {
         $s = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Detection-Styles.xaml'))
         $script:DetStylesText = [regex]::Match($s, '(?s)<ResourceDictionary[^>]*>(.*)</ResourceDictionary>').Groups[1].Value
@@ -274,7 +275,8 @@ function Show-DetectionDialog($Row) {
 function Show-DetectionEditor([string]$Title, $Rule, [string]$AppName, [string]$Version, [string]$Product = '', $Info = $null, [string]$SaveText = 'Save') {
     $E = New-DetWindow 'Detection-Editor.xaml'
     $w = $E.Window
-    $D = @{ Product = $Product; Info = $Info; AppName = $AppName; Version = $Version; Types = [ordered]@{}; F = @{}; E = $E; W = $w; Result = $null; Loading = $false; Tested = $null; LastTest = $null }
+    # Loading until Set-DetDialogRule: no preview while the fields are still being made.
+    $D = @{ Product = $Product; Info = $Info; AppName = $AppName; Version = $Version; Types = [ordered]@{}; F = @{}; E = $E; W = $w; Result = $null; Loading = $true; Tested = $null; LastTest = $null }
     $script:DetD = $D
     foreach ($k in 'Preview', 'ScriptView', 'Devices', 'TestBtn', 'TestNote', 'FromInstaller', 'FromDevice', 'FromNote', 'TypeNote', 'Fields', 'Save', 'Reset', 'WarnText') { $D[$k] = $E[$k] }
     $D.Warn = $E.WarnBox; $D.Lv = $E.Results
