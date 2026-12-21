@@ -326,8 +326,8 @@
           </Border>
           <Border Grid.Column="1" Style="{StaticResource Card}">
             <DockPanel>
-              <DockPanel DockPanel.Dock="Top"><TextBlock x:Name="DashChartSum" DockPanel.Dock="Right" Style="{StaticResource Sub}"/><TextBlock Text="Published to SCCM, last 14 days" Style="{StaticResource H2}"/></DockPanel>
-              <Grid x:Name="DashChart" Margin="0,12,0,0"/>
+              <StackPanel DockPanel.Dock="Top"><TextBlock Text="Published to SCCM, last 14 days" Style="{StaticResource H2}" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="DashChartSum" Style="{StaticResource Sub}" FontSize="12" Margin="0,2,0,0"/></StackPanel>
+              <Grid x:Name="DashChart" Margin="0,8,0,0"/>
             </DockPanel>
           </Border>
         </Grid>
@@ -375,10 +375,13 @@
       <!-- Windows updates -->
       <Grid x:Name="PageWinUpd" Margin="28,22,28,16" Visibility="Collapsed">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <StackPanel>
+        <DockPanel>
+          <StackPanel x:Name="WinStrip" DockPanel.Dock="Right" Width="360" Margin="24,4,0,0" VerticalAlignment="Top" Visibility="Collapsed"/>
+          <StackPanel>
           <TextBlock Text="Windows updates" Style="{StaticResource H1}"/>
           <TextBlock Text="Security updates from Microsoft only (Update Catalog, .NET release data, Microsoft download links). Every file is checked by SHA-512 or Microsoft signature." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
-        </StackPanel>
+          </StackPanel>
+        </DockPanel>
         <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,12" Padding="12">
           <DockPanel>
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
@@ -499,6 +502,7 @@
           <StackPanel>
             <TextBlock Text="Third-party applications" Style="{StaticResource H1}"/>
             <TextBlock Text="Latest installers from official vendor sites only. &quot;Latest&quot; is looked up at run time." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+            <StackPanel x:Name="AppsStrip" MaxWidth="460" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
           </StackPanel>
         </DockPanel>
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,16,0,10">
@@ -572,6 +576,7 @@
         <StackPanel>
           <TextBlock Text="CVE lookup" Style="{StaticResource H1}"/>
           <TextBlock Text="Type or paste CVE numbers. The tool searches the web (DuckDuckGo, Bing, Mojeek, your SearXNG) to see which product it is, then asks Microsoft (MSRC, the only source of KB numbers), the official CVE record (CVE.org), the vendor (Google Chrome Releases), NVD, OSV and CISA, and only when none of them knows the fix, the free AI and then your AI API. Select a CVE to read what it is, what it affects and how to fix it; for an application, download the latest version and create the SCCM package from here." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+          <StackPanel x:Name="CveStrip" MaxWidth="460" HorizontalAlignment="Left" Margin="0,12,0,0" Visibility="Collapsed"/>
         </StackPanel>
         <Border Grid.Row="1" Style="{StaticResource Card}" Margin="0,16,0,12" Padding="12">
           <DockPanel>

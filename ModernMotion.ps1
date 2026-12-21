@@ -6,6 +6,7 @@
 #   Set-ProgressValue $pb $v  a progress bar glides to its value
 #   New-DonutChart / Update-DonutChart   a ring with the share in the middle
 #   Update-BarChart $panel $values $labels   a small column chart that grows from the bottom
+#   Update-StackBar $panel $segments         a bar split by kind (severity, status) with its legend
 # Every animation ends at the final value, so with motion off the page simply shows the end state.
 
 Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase
@@ -25,12 +26,12 @@ function Start-CptAnimation($Target, $Property, [double]$From, [double]$To, [int
     $Target.BeginAnimation($Property, $a)
 }
 
-# Cards (Border with the Card style) of a page, in reading order.
+# Cards (Border with the Card style, or Tag 'Rise') of a page, in reading order.
 function Get-CptCards($Root) {
     $out = New-Object System.Collections.ArrayList
     $walk = $null
     $walk = { param($e)
-        if ($e -is [Windows.Controls.Border] -and $e.Style -and $script:CardStyle -and [object]::ReferenceEquals($e.Style, $script:CardStyle)) { [void]$out.Add($e); return }
+        if ($e -is [Windows.Controls.Border] -and (($e.Style -and $script:CardStyle -and [object]::ReferenceEquals($e.Style, $script:CardStyle)) -or $e.Tag -eq 'Rise')) { [void]$out.Add($e); return }
         $n = 0; try { $n = [Windows.Media.VisualTreeHelper]::GetChildrenCount($e) } catch { }
         for ($i = 0; $i -lt $n; $i++) { & $walk ([Windows.Media.VisualTreeHelper]::GetChild($e, $i)) }
     }
@@ -150,4 +151,46 @@ function Update-BarChart($Panel, [double[]]$Values, [string[]]$Labels, $Brush, $
             Start-CptAnimation $sc ([Windows.Media.ScaleTransform]::ScaleYProperty) 0 1 520 (35 * $i)
         }
     }
+}
+
+# A bar split by kind (good/warn/bad/info/none) with a legend under it, e.g. updates by severity.
+# Segments: @(@('bad', 'Critical or exploited', 3), @('warn', 'Important', 5), ...). The bar grows from the left.
+# Drawn again only when the numbers change, so typing in a search box does not replay it.
+function Update-StackBar($Panel, $Segments, [string]$Caption = '') {
+    $sig = (@($Segments | ForEach-Object { "$($_[0]):$($_[2])" }) -join ',') + "|$Caption|$script:IsDark"
+    if ($Panel.Tag -eq $sig) { return }
+    $Panel.Tag = $sig
+    $Panel.Children.Clear()
+    $total = (@($Segments | ForEach-Object { [double]$_[2] }) | Measure-Object -Sum).Sum
+    if ($Caption) {
+        $c = New-Object Windows.Controls.TextBlock -Property @{ Text = $Caption; FontSize = 12; Margin = '0,0,0,6'; TextWrapping = 'Wrap' }
+        $c.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText'); [void]$Panel.Children.Add($c)
+    }
+    $track = New-Object Windows.Controls.Border -Property @{ Height = 10; CornerRadius = 5 }
+    $track.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Hover')
+    $bar = New-Object Windows.Controls.Grid
+    $shown = @($Segments | Where-Object { [double]$_[2] -gt 0 })
+    for ($i = 0; $i -lt $shown.Count; $i++) {
+        $s = $shown[$i]
+        $bar.ColumnDefinitions.Add((New-Object Windows.Controls.ColumnDefinition -Property @{ Width = New-Object Windows.GridLength([double]$s[2], 'Star') }))
+        $left = if ($i -eq 0) { 5 } else { 0 }; $right = if ($i -eq $shown.Count - 1) { 5 } else { 0 }
+        $seg = New-Object Windows.Controls.Border -Property @{ CornerRadius = (New-Object Windows.CornerRadius($left, $right, $right, $left)); Margin = $(if ($i -lt $shown.Count - 1) { '0,0,2,0' } else { '0' }); ToolTip = "$($s[1]): $($s[2])" }
+        $seg.Background = ConvertTo-Brush (Get-PillColor $s[0])[1]
+        [Windows.Controls.Grid]::SetColumn($seg, $i); [void]$bar.Children.Add($seg)
+    }
+    $track.Child = $bar
+    [void]$Panel.Children.Add($track)
+    if ($total -gt 0 -and (Test-Motion)) {
+        $sc = New-Object Windows.Media.ScaleTransform(0, 1); $bar.RenderTransformOrigin = '0,0.5'; $bar.RenderTransform = $sc
+        Start-CptAnimation $sc ([Windows.Media.ScaleTransform]::ScaleXProperty) 0 1 650 120
+    }
+    $legend = New-Object Windows.Controls.WrapPanel -Property @{ Margin = '0,8,0,0' }
+    foreach ($s in $Segments) {
+        $row = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; Margin = '0,0,16,2' }
+        [void]$row.Children.Add((New-Object Windows.Shapes.Ellipse -Property @{ Width = 9; Height = 9; Margin = '0,0,6,0'; Fill = (ConvertTo-Brush (Get-PillColor $s[0])[1]) }))
+        $l = New-Object Windows.Controls.TextBlock -Property @{ Text = "$($s[1]) "; FontSize = 12 }; $l.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText'); [void]$row.Children.Add($l)
+        $n = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 12; FontWeight = 'SemiBold' }; Set-CountUp $n $s[2]; [void]$row.Children.Add($n)
+        [void]$legend.Children.Add($row)
+    }
+    [void]$Panel.Children.Add($legend)
 }

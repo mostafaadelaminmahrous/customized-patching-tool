@@ -118,7 +118,7 @@ function Set-PrefValue([string]$Name, $Value) { $Pref | Add-Member -NoteProperty
 $xamlText = [IO.File]::ReadAllText((Join-Path $Root 'ModernUI.xaml'))
 $win = [Windows.Markup.XamlReader]::Parse($xamlText)
 $El = @{}
-foreach ($m in [regex]::Matches($xamlText, 'x:Name="(\w+)"')) { $n = $m.Groups[1].Value; if ($n -ne 'b') { $El[$n] = $win.FindName($n) } }
+foreach ($m in [regex]::Matches($xamlText, 'x:Name="(\w+)"')) { $n = $m.Groups[1].Value; if ($n -notin 'b', 'bar', 'Shine', 'PART_Track', 'PART_Indicator') { $El[$n] = $win.FindName($n) } }   # names inside templates are not window elements
 . (Join-Path $Root 'ModernMotion.ps1')   # Test-Motion, Start-PageEntrance, Set-CountUp, Update-DonutChart, Update-BarChart
 $script:CardStyle = $win.Resources['Card']
 # WinForms windows opened from here (schedule, SCCM tools, Tenable) use this window as their owner.
@@ -311,6 +311,8 @@ function Show-Page([string]$Nav) {
         'NavDashboard' { Update-Dashboard }
         'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { } } }
         'NavSettings' { $El.SetMsg.Text = '' }
+        'NavWinUpd' { Update-WinStrip }
+        'NavApps' { Update-AppsStrip }
         'NavHealth' { Initialize-Health; Select-HealthTab 'Agents' }
         'NavHealthPorts' { Initialize-Health; Select-HealthTab 'Ports' }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
@@ -396,7 +398,9 @@ function New-Card([string]$Label, [string]$Value, [string]$Sub) {
     $b = New-Object Windows.Controls.Border -Property @{ Margin = '0,0,12,12' }; $b.Style = $win.FindResource('Card')
     $sp = New-Object Windows.Controls.StackPanel
     [void]$sp.Children.Add((New-TextBlock $Label 'Sub'))
-    $v = New-TextBlock $Value '' 26; $v.FontWeight = 'SemiBold'; $v.Margin = '0,6,0,2'; [void]$sp.Children.Add($v)
+    $v = New-TextBlock '' '' 26; $v.FontWeight = 'SemiBold'; $v.Margin = '0,6,0,2'; [void]$sp.Children.Add($v); Set-CountUp $v $Value
+    $bar = New-Object Windows.Controls.Border -Property @{ Width = 28; Height = 3; CornerRadius = 2; HorizontalAlignment = 'Left'; Margin = '0,0,0,8' }
+    $bar.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Accent'); $sp.Children.Insert(0, $bar)
     if ($Sub) { [void]$sp.Children.Add((New-TextBlock $Sub 'Sub' 12)) }
     $b.Child = $sp; $b
 }
@@ -467,7 +471,7 @@ function Show-ToolPage([string]$Nav) {
         foreach ($f in $d.Flow) {
             $n++
             if ($n -gt 1) { $a = New-TextBlock ([string][char]0xE72A) ''; $a.FontFamily = 'Segoe MDL2 Assets'; $a.FontSize = 14; $a.VerticalAlignment = 'Center'; $a.Margin = '4,0,4,10'; $a.Foreground = $win.FindResource('SubText'); [void]$El.ToolFlow.Children.Add($a) }
-            $box = New-Object Windows.Controls.Border -Property @{ Width = 190; MinHeight = 150; CornerRadius = 8; BorderThickness = 1; Padding = '12,10,12,10'; Margin = '0,0,0,10' }
+            $box = New-Object Windows.Controls.Border -Property @{ Width = 190; MinHeight = 150; CornerRadius = 8; BorderThickness = 1; Padding = '12,10,12,10'; Margin = '0,0,0,10'; Tag = 'Rise' }
             $box.BorderBrush = $win.FindResource('Line'); $box.Background = $win.FindResource('AccentSoft')
             $sp = New-Object Windows.Controls.StackPanel
             $head = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal' }
@@ -648,6 +652,15 @@ function Show-WinUpdItems($List) {
     $script:WinItems = @($List)
     $script:WinRows = @(foreach ($i in $script:WinItems) { ConvertTo-WinRow $i })
     Update-WinGrid
+    Update-WinStrip
+}
+# Graphic over the list: the updates found, by severity, and how many are downloaded.
+function Update-WinStrip {
+    $r = @($script:WinRows)
+    $El.WinStrip.Visibility = if ($r) { 'Visible' } else { 'Collapsed' }
+    if (-not $r) { return }
+    $done = @($r | Where-Object { $_.Item.Downloaded }).Count
+    Update-StackBar $El.WinStrip @(@('bad', 'Critical or exploited', @($r | Where-Object SevKind -eq 'bad').Count), @('warn', 'Important', @($r | Where-Object SevKind -eq 'warn').Count), @('info', 'Other', @($r | Where-Object { $_.SevKind -notin 'bad', 'warn' }).Count)) "$($r.Count) update(s) found, $done downloaded"
 }
 function Update-WinGrid {
     $q = $El.WinFind.Text.Trim()
@@ -756,6 +769,16 @@ $El.ListAdd.Add_Click({
     Update-ListGrid; Update-AppsTabs
 })
 $El.ListGrid.Add_MouseDoubleClick({ $i = $El.ListGrid.SelectedItem; if ($i) { $before = $script:Added.Count; Add-CatalogApp $i.Item; if ($script:Added.Count -gt $before) { Show-Toast "$($i.Name) added" '' 'good' }; Update-ListGrid } })
+# Graphic under the title: the applications by their last check.
+function Update-AppsStrip {
+    $all = @(@($script:StdRows) + @($script:Added))
+    $checked = @($all | Where-Object Result)
+    $El.AppsStrip.Visibility = if ($checked) { 'Visible' } else { 'Collapsed' }
+    if (-not $checked) { return }
+    $new = @($checked | Where-Object { $_.Result.Result -in 'Update available', 'Not downloaded' }).Count
+    $bad = @($checked | Where-Object { $_.Result.Result -like 'FAILED*' }).Count
+    Update-StackBar $El.AppsStrip @(@('good', 'Up to date', ($checked.Count - $new - $bad)), @('warn', 'New version', $new), @('bad', 'Failed', $bad), @('none', 'Not checked', ($all.Count - $checked.Count))) "Last check: $($checked.Count) of $($all.Count) application(s)"
+}
 function Update-AppsTabs {
     $list = [bool]$El.TabList.IsChecked; $added = [bool]$El.TabAdded.IsChecked
     $El.ListPanel.Visibility = if ($list) { 'Visible' } else { 'Collapsed' }
@@ -769,6 +792,7 @@ function Update-AppsTabs {
     }
     $El.TabAdded.Content = "Added by you ($($script:Added.Count))"
     Update-AppsSelection
+    Update-AppsStrip
 }
 function Update-AppsSelection {
     $n = @(@($script:StdRows) + @($script:Added) | Where-Object Pick).Count
@@ -887,6 +911,13 @@ function Show-CveResult($Result, $Items) {
     $El.CveEmpty.Visibility = if ($script:CveRows) { 'Collapsed' } else { 'Visible' }
     $apps = @($script:CveRows | Where-Object App).Count
     $El.CveInfo.Text = if (-not $script:CveRows) { '' } else { "$($script:CveRows.Count) CVE(s): $(@($script:CveRows | Where-Object { $_.Info.Kbs }).Count) fixed by Microsoft updates ($(@($script:CveItems).Count) download(s)), $apps by an application this tool downloads, $(@($script:CveRows | Where-Object { $_.Info.Exploited }).Count) exploited in the wild." }
+    $El.CveStrip.Visibility = if ($script:CveRows) { 'Visible' } else { 'Collapsed' }
+    if ($script:CveRows) {
+        $ex = @($script:CveRows | Where-Object { $_.Info.Exploited }).Count
+        $hi = @($script:CveRows | Where-Object { -not $_.Info.Exploited -and [string]$_.Info.Severity -in 'Critical', 'High', 'Important' }).Count
+        $fix = @($script:CveRows | Where-Object { $_.Info.Kbs -or $_.App }).Count
+        Update-StackBar $El.CveStrip @(@('bad', 'Exploited', $ex), @('warn', 'Critical or high', $hi), @('info', 'Other', ($script:CveRows.Count - $ex - $hi))) "$($script:CveRows.Count) CVE(s), $fix can be fixed from this tool"
+    }
     $El.CveWin.IsEnabled = [bool]@($script:CveItems).Count
     $El.CveApps.IsEnabled = [bool]$apps
     if ($script:CveRows) { $El.CveGrid.SelectedIndex = 0 }
@@ -1187,9 +1218,9 @@ function Update-Dashboard {
     # Columns: what was published to SCCM on each of the last 14 days (from the run reports).
     $days = @(13..0 | ForEach-Object { (Get-Date).Date.AddDays(-$_) })
     $perDay = @(foreach ($d in $days) { [double]@($reports | Where-Object { $_.Time.Date -eq $d } | ForEach-Object { $_.Rows } | Where-Object { $_.Result -in 'Published', 'Deployed', 'Update group created', 'Update group updated', 'Promoted' }).Count })
-    Update-BarChart $El.DashChart $perDay @($days | ForEach-Object { $_.ToString('dd') }) 'AccentSoft' 'Accent'
+    Update-BarChart $El.DashChart $perDay @($days | ForEach-Object { $_.ToString('dd') }) 'AccentSoft' 'Accent' 96
     $sum14 = ($perDay | Measure-Object -Sum).Sum
-    $El.DashChartSum.Text = if ($sum14) { "$sum14 item(s)" } else { 'nothing published yet' }
+    $El.DashChartSum.Text = if ($sum14) { "$sum14 item(s) in total" } else { 'Nothing published in the last 14 days' }
     # Schedule
     $sch = $null; try { $sch = Get-ToolSchedule $Root } catch { }
     $El.DashScheduleText.Text = if ($sch) {

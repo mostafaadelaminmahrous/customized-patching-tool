@@ -117,6 +117,10 @@ $script:ModernProbe = {
     Show-Page 'NavDashboard'
     Check 'dashboard: attention lists new apps and Windows updates' (@($El.AttnGrid.ItemsSource).Count -ge 5) "$(@($El.AttnGrid.ItemsSource).Count)"
     Check 'dashboard: new card counts apps and updates' ($El.CardNew.Text -eq '4') $El.CardNew.Text
+    Check 'windows: severity bar over the list (3 kinds)' ($El.WinStrip.Visibility -eq 'Visible' -and $El.WinStrip.Children.Count -eq 3 -and $El.WinStrip.Children[2].Children.Count -eq 3)
+    Check 'apps: status bar under the title' ($El.AppsStrip.Visibility -eq 'Visible' -and $El.AppsStrip.Children.Count -eq 3)
+    Check 'cve: severity bar under the title' ($El.CveStrip.Visibility -eq 'Visible')
+    Check 'tool pages: number cards have the accent stripe' (@($El.ToolCards.Children).Count -eq 3 -and $El.ToolCards.Children[0].Child.Children[0].Height -eq 3)
     Check 'dashboard: ring chart drawn with its legend' ($El.DashDonut.Children.Count -eq 3 -and $El.DashDonutLegend.Children.Count -eq 3)
     Check 'dashboard: 14 columns in the published chart' ($El.DashChart.ColumnDefinitions.Count -eq 14) "$($El.DashChart.ColumnDefinitions.Count)"
     Check 'motion: off while testing, so pages show their end state' (-not (Test-Motion))
