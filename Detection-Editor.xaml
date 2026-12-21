@@ -5,7 +5,7 @@
         Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <!-- The Detection method window (Detection-GUI.ps1 fills the types and the fields). -->
   <Window.Resources><!--DETECTION-STYLES--></Window.Resources>
-  <Grid>
+  <Grid Background="{DynamicResource Bg}">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
     <!-- Header: gradient band with soft circles, the app and a live status badge. -->
@@ -112,7 +112,7 @@
                 <Rectangle.RenderTransform><TranslateTransform/></Rectangle.RenderTransform>
               </Rectangle>
             </Border>
-            <ScrollViewer MaxHeight="138" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
+            <ScrollViewer MaxHeight="112" VerticalScrollBarVisibility="Auto" Margin="0,4,0,0">
               <StackPanel x:Name="Results"/>
             </ScrollViewer>
           </StackPanel>

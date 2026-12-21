@@ -5,7 +5,7 @@
         Background="{DynamicResource Bg}" Foreground="{DynamicResource Text}" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
   <!-- Picks an app from Programs and Features on a device and turns it into a detection rule (Detection-GUI.ps1). -->
   <Window.Resources><!--DETECTION-STYLES--></Window.Resources>
-  <Grid>
+  <Grid Background="{DynamicResource Bg}">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
     <Border x:Name="Header" Background="{DynamicResource HeaderBrush}" Padding="22,14">
       <StackPanel Orientation="Horizontal">

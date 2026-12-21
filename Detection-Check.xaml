@@ -36,7 +36,7 @@
     </DataTemplate>
     <DataTemplate x:Key="FixCell"><TextBlock Text="{Binding FixText}" TextWrapping="Wrap" FontSize="12" VerticalAlignment="Center" MaxHeight="34" TextTrimming="CharacterEllipsis"/></DataTemplate>
   </Window.Resources>
-  <Grid>
+  <Grid Background="{DynamicResource Bg}">
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
     <!-- Header with live counters -->
@@ -79,8 +79,8 @@
     <Border x:Name="CardFilter" Grid.Row="1" Style="{StaticResource Card}" Margin="16,14,16,0">
       <Grid>
         <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="Auto"/><ColumnDefinition Width="170"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="190"/>
-          <ColumnDefinition Width="Auto"/><ColumnDefinition Width="170"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
+          <ColumnDefinition Width="Auto"/><ColumnDefinition Width="150"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="180"/>
+          <ColumnDefinition Width="Auto"/><ColumnDefinition Width="160"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
         <TextBlock Text="Applications" VerticalAlignment="Center" Margin="0,0,8,0"/>
@@ -93,10 +93,10 @@
           <Button x:Name="Read" Style="{StaticResource Primary}">
             <StackPanel Orientation="Horizontal"><TextBlock x:Name="ReadGlyph" Text="&#xE895;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0" RenderTransformOrigin="0.5,0.5"><TextBlock.RenderTransform><RotateTransform/></TextBlock.RenderTransform></TextBlock><TextBlock Text="Read from SCCM"/></StackPanel>
           </Button>
-          <Button x:Name="TestAgain" IsEnabled="False">
-            <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource Accent}"/><TextBlock Text="Test on device"/></StackPanel>
-          </Button>
         </StackPanel>
+        <Button x:Name="TestAgain" Grid.Row="1" Grid.Column="5" IsEnabled="False" Margin="0,10,0,0" HorizontalAlignment="Left">
+          <StackPanel Orientation="Horizontal"><TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource Accent}"/><TextBlock Text="Test on device"/></StackPanel>
+        </Button>
         <CheckBox x:Name="Newest" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Margin="0,10,0,0" IsChecked="True" Content="Newest version of each app only"/>
       </Grid>
     </Border>
