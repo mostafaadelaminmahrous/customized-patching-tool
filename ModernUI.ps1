@@ -313,7 +313,7 @@ function Show-Page([string]$Nav) {
         'NavSettings' { $El.SetMsg.Text = '' }
         'NavWinUpd' { Update-WinStrip }
         'NavApps' { Update-AppsStrip }
-        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents' }
+        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents'; Update-HealthStrip }
         'NavHealthPorts' { Initialize-Health; Select-HealthTab 'Ports' }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
     }
@@ -364,11 +364,21 @@ function Initialize-Health {
             $n = if ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2) { 'NavHealthPorts' } else { 'NavHealth' }
             if ($script:CurrentNav -in 'NavHealth', 'NavHealthPorts' -and $script:CurrentNav -ne $n) { $script:CurrentNav = $n; $El[$n].IsChecked = $true }
         }
+        & $script:HealthModule { param($h) $script:AgHook = $h } { Update-HealthStrip }
     } catch {
         $script:HealthModule = $false
         $El.HealthHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
             Text = "The SCCM client health section could not be loaded here:`n$($_.Exception.Message)`n`nYou can still open it on its own with CustomizedPatchingTool-ClientHealth.cmd." }
     }
+}
+# Graphic in the header: the agents read from SCCM, healthy or not.
+function Update-HealthStrip {
+    $c = $null
+    if ($script:HealthModule) { try { $c = & $script:HealthModule { if (@($script:AgRows).Count) { Get-SccmAgentCounts $script:AgRows | Add-Member -NotePropertyName Warn -NotePropertyValue @($script:AgRows | Where-Object Level -eq 'Warn').Count -PassThru } } } catch { } }
+    $El.HealthStrip.Visibility = if ($c -and $c.Total) { 'Visible' } else { 'Collapsed' }
+    if (-not ($c -and $c.Total)) { return }
+    $parts = @(@(@('no agent', $c.NoAgent), @('inactive', $c.Inactive), @('check failed', $c.CheckFailed), @('stale', $c.Stale), @('old version', $c.OldVersion)) | Where-Object { $_[1] } | ForEach-Object { "$($_[1]) $($_[0])" })
+    Update-StackBar $El.HealthStrip @(@('good', 'Healthy', $c.Healthy), @('warn', 'Warning', $c.Warn), @('bad', 'Needs a fix', ($c.Problems - $c.Warn))) "$($c.Total) device(s)$(if ($parts) { ': ' + ($parts -join ', ') })"
 }
 function Invoke-Sccm([scriptblock]$Block, [object[]]$ArgList = @()) {
     if (-not (Initialize-Sccm)) { Show-Toast 'The SCCM screen is not available' $script:SccmError 'bad'; return }

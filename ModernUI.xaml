@@ -663,10 +663,13 @@
       <!-- SCCM client health: agent health + port check (ClientHealth-GUI.ps1), hosted here -->
       <Grid x:Name="PageHealth" Visibility="Collapsed">
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <StackPanel Margin="28,22,28,10">
+        <DockPanel Margin="28,22,28,10">
+          <StackPanel x:Name="HealthStrip" DockPanel.Dock="Right" Width="360" Margin="24,4,0,0" VerticalAlignment="Top" Visibility="Collapsed"/>
+          <StackPanel>
           <TextBlock x:Name="HealthTitle" Text="SCCM agent health" Style="{StaticResource H1}"/>
           <TextBlock Text="Read from SCCM the health of every agent (no agent, inactive, health check failed, stale, old version), check machines live and repair them, and check from the SCCM server that the ports SCCM needs to reach each client are open." Style="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
-        </StackPanel>
+          </StackPanel>
+        </DockPanel>
         <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
           <wfi:WindowsFormsHost x:Name="HealthHost"/>
         </Border>
@@ -714,7 +717,7 @@
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="170"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-              <TextBlock Text="Folders" Style="{StaticResource H2}" Grid.ColumnSpan="3" Margin="0,0,0,10"/>
+              <StackPanel Orientation="Horizontal" Grid.ColumnSpan="3" Margin="0,0,0,10"><Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,10,0"><TextBlock Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock Text="Folders" Style="{StaticResource H2}" VerticalAlignment="Center"/></StackPanel>
               <TextBlock Grid.Row="1" Text="Save installers to" VerticalAlignment="Center"/>
               <TextBox x:Name="SetTarget" Grid.Row="1" Grid.Column="1" Margin="0,4"/>
               <Button x:Name="SetTargetBrowse" Grid.Row="1" Grid.Column="2" Content="Browse..."/>
@@ -729,7 +732,7 @@
           </Border>
           <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
-              <TextBlock Text="Appearance" Style="{StaticResource H2}" Margin="0,0,0,10"/>
+              <StackPanel Orientation="Horizontal" Margin="0,0,0,10"><Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,10,0"><TextBlock Text="&#xE790;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock Text="Appearance" Style="{StaticResource H2}" VerticalAlignment="Center"/></StackPanel>
               <StackPanel Orientation="Horizontal">
                 <RadioButton x:Name="ThemeLight" Content="Light" GroupName="theme" Margin="0,0,18,0"/>
                 <RadioButton x:Name="ThemeDark" Content="Dark" GroupName="theme" Margin="0,0,18,0"/>
@@ -742,7 +745,7 @@
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="170"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
               <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-              <TextBlock Text="Branding" Style="{StaticResource H2}" Grid.ColumnSpan="3" Margin="0,0,0,10"/>
+              <StackPanel Orientation="Horizontal" Grid.ColumnSpan="3" Margin="0,0,0,10"><Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,10,0"><TextBlock Text="&#xE8EC;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><TextBlock Text="Branding" Style="{StaticResource H2}" VerticalAlignment="Center"/></StackPanel>
               <TextBlock Grid.Row="1" Text="Company name" VerticalAlignment="Center"/>
               <TextBox x:Name="SetCompany" Grid.Row="1" Grid.Column="1" Margin="0,4"/>
               <TextBlock Grid.Row="2" Text="Brand color (#RRGGBB)" VerticalAlignment="Center"/>

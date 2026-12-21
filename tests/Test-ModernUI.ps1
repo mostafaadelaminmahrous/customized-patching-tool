@@ -158,7 +158,11 @@ $script:ModernProbe = {
     Show-Page 'NavHealth'
     Check 'client health: the section is hosted in the window' ([bool]$script:HealthModule -and $El.HealthHost.Child.Controls.Count -gt 0)
     Check 'agent health: opens on the All agents tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 0)
+    & $script:HealthModule { $script:AgRows = @([pscustomobject]@{ Name = 'PC1'; Level = 'Ok'; Issues = @() }, [pscustomobject]@{ Name = 'PC2'; Level = 'Ok'; Issues = @() }, [pscustomobject]@{ Name = 'PC3'; Level = 'Bad'; Issues = @([pscustomobject]@{ Status = 'No agent' }) }) }
+    Update-HealthStrip
+    Check 'agent health: health bar in the header' ($El.HealthStrip.Visibility -eq 'Visible' -and $El.HealthStrip.Children[0].Text -eq '3 device(s): 1 no agent') $El.HealthStrip.Children[0].Text
     Save-ModernShot 'modern-health.png' | Out-Null
+    & $script:HealthModule { $script:AgRows = @() }
     Show-Page 'NavHealthPorts'
     Check 'agent health: the Port check menu item opens the port tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2 -and $El.NavHealthPorts.IsChecked)
     Save-ModernShot 'modern-health-ports.png' | Out-Null
