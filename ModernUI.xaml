@@ -696,7 +696,7 @@
                     <Button x:Name="PubSync" Content="&#x27F3; Sync with downloads" ToolTip="Read the downloaded versions again from the downloads folder"/>
                     <Button x:Name="PubCols" Content="Columns &#x25BE;" Margin="0"/>
                   </StackPanel>
-                  <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}" MaxWidth="320" HorizontalAlignment="Left" Margin="0,0,10,0">
+                  <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}" Width="240" HorizontalAlignment="Left" Margin="0,0,10,0">
                     <DockPanel>
                       <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
                       <TextBox x:Name="PubFind" BorderThickness="0" Background="Transparent" ToolTip="Find a product, app name or collection"/>

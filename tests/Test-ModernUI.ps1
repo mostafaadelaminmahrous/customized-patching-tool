@@ -192,7 +192,9 @@ $script:ModernProbe = {
     $script:PubEditorProbe = $null
     & $script:SccmModule { $script:OptButtons[1].Checked = $true }
     Update-PubPage -Force; $El.Toast.Visibility = 'Collapsed'
+    $ow = $win.Width; $win.Width = 1560   # wide enough to show every default column
     Save-ModernShot 'modern-publish.png' | Out-Null
+    $win.Width = $ow
 
     # Updates to SCCM: Windows updates and applications as normal software updates
     $El.Toast.Visibility = 'Collapsed'; Show-Page 'NavWinToSccm'
