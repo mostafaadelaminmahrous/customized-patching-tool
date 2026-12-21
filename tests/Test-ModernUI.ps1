@@ -155,7 +155,20 @@ $script:ModernProbe = {
     Check 'console: the request opens its page' ($script:CurrentNav -eq 'NavPilot' -and $El.ToolTitle.Text -eq 'Pilot rollouts')
     Invoke-ConsoleRequest ([pscustomobject]@{ Page = 'Dashboard' })
     Check 'console: dashboard request' ($script:CurrentNav -eq 'NavDashboard')
-    Check 'settings: Add to SCCM console button' ($El.SetConsole -and $El.SetConsole.Content -eq 'Add to SCCM console...' -and $El.SetConsoleCab)
+    Check 'settings: Add to SCCM console button' ($El.SetConsole -and $El.SetConsoleCab)
+    # The SCCM console card in each state (pictures), and its two moving pictures.
+    foreach ($st in @{ S = 'NoConsole'; D = 0 }, @{ S = 'None'; D = 1 }, @{ S = 'Installed'; D = 2 }) {
+        Show-Page 'NavSettings'; Update-ConsoleCard $st.S
+        $done = @(1..3 | Where-Object { $El["ConNum$_"].Text -eq [string][char]0x2713 }).Count
+        Check "console card: $($st.S) shows $($st.D) steps done" ($done -eq $st.D -and $El.ConText.Text) "$done"
+        Save-ModernShot "modern-console-$($st.S.ToLower()).png" | Out-Null
+    }
+    $El.SetConsoleCab.RaiseEvent((New-Object Windows.RoutedEventArgs([Windows.Controls.Button]::ClickEvent)))
+    Check 'console card: the extension file is made' ($El.ConNoteText.Text -like 'The file is ready*') $El.ConNoteText.Text
+    Save-ModernShot 'modern-console-file.png' | Out-Null
+    try { $script:ConsoleDemo.Begin($win, $true); $script:ConsoleDemo.Seek($win, [TimeSpan]::FromSeconds(6), 'BeginTime'); $script:ConsoleDemo.Pause($win); $win.UpdateLayout(); [void]$win.Dispatcher.Invoke([Action]{ }, 'ApplicationIdle'); $m = $El.ConTool.Opacity; Save-ModernShot 'modern-console-motion.png' | Out-Null; $script:ConsoleDemo.Stop($win); $script:ConsoleBusy.Begin($win, $true); $script:ConsoleBusy.Stop($win); $e1 = '' } catch { $e1 = "$_"; $m = -1 }
+    Check 'console card: the animation plays (the tool window is open at 6 s)' ($m -gt 0.9) "$m $e1"
+    $Pref.Theme = 'Dark'; Set-Theme; Update-ConsoleCard 'Installed'; Save-ModernShot 'modern-console-dark.png' | Out-Null; $Pref.Theme = 'Light'; Set-Theme
     foreach ($pg in 'Health', 'Cve', 'WinUpd', 'Apps') { Check "console: page $pg is known" ($script:Pages.Contains($script:ConsolePages[$pg])) }
 
     Save-Settings

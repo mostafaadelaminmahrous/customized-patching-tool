@@ -1260,24 +1260,83 @@ $script:ConsoleTimer.Add_Tick({ $r = Read-ConsoleRequest; if ($r) { Invoke-Conso
 function Get-ConsoleMenuState {
     try { (& (Join-Path $Root 'Install-ConsoleExtension.ps1') -Check -PassThru -Quiet).State } catch { 'NoConsole' }
 }
-$El.SetConsole.Add_Click({
-    $inst = Join-Path $Root 'Install-ConsoleExtension.ps1'
-    if ((Get-ConsoleMenuState) -eq 'NoConsole') {
-        $El.SetMsg.Text = "The SCCM console is not installed on this PC ($env:COMPUTERNAME). Install the tool with Setup.exe on the PC or server where you open the SCCM console, and add the menu there."
-        return
+# Motion follows Windows (Settings > Accessibility > Visual effects > Animation effects); test pictures stand still.
+function Test-Motion { -not $Probe -and [Windows.SystemParameters]::ClientAreaAnimation }
+function Show-ConsoleNote([string]$Text) {
+    $El.ConNoteText.Text = $Text; $El.ConNote.Visibility = $(if ($Text) { 'Visible' } else { 'Collapsed' })
+    if ($Text -and (Test-Motion)) { $El.ConNote.BeginAnimation([Windows.UIElement]::OpacityProperty, (New-Object Windows.Media.Animation.DoubleAnimation(0, 1, [Windows.Duration][TimeSpan]::FromMilliseconds(350)))) }
+}
+$script:ConsoleUi = @{
+    NoConsole = @{ Pill = 'No console on this PC'; Kind = 'warn'; Done = 0; Button = 'Add to SCCM console'
+        Text = 'The menu goes on the PC or server where you open the SCCM console. Run Setup.exe there: it installs the tool and adds the menu.' }
+    None = @{ Pill = 'Menu not added yet'; Kind = 'warn'; Done = 1; Button = 'Add to SCCM console'
+        Text = 'Right-click a collection, application, device or software update in the console and open it here, already filled in.' }
+    Old = @{ Pill = 'Menu needs an update'; Kind = 'warn'; Done = 1; Button = 'Update the menu'
+        Text = 'The menu in the console is from another version or folder of the tool. Update it to get every entry.' }
+    Installed = @{ Pill = 'Menu is in place'; Kind = 'good'; Done = 2; Button = 'Add the menu again'
+        Text = 'Right-click a collection, application, device or software update in the console. No menu there? The site only allows approved extensions: make the console extension file and import it.' }
+}
+function Update-ConsoleCard([string]$State = (Get-ConsoleMenuState)) {
+    $u = $script:ConsoleUi[$State]; $script:ConsoleState = $State
+    $good = '#2E9E63'; $warn = '#B7791F'
+    $El.ConPillText.Text = $u.Pill; $El.ConText.Text = $u.Text; $El.SetConsole.Content = $u.Button
+    $El.ConPill.Background = ConvertTo-Brush $(if ($u.Kind -eq 'good') { '#262E9E63' } else { '#26D9922B' })
+    $El.ConPillText.Foreground = ConvertTo-Brush $(if ($u.Kind -eq 'good') { $(if ($script:IsDark) { '#6FD6A0' } else { '#1E7A4A' }) } else { $(if ($script:IsDark) { '#F0C070' } else { '#8A5A12' }) })
+    $El.ConSub1.Text = if ($u.Done -ge 1) { $env:COMPUTERNAME } else { "Not on $env:COMPUTERNAME" }
+    $El.ConSub2.Text = if ($State -eq 'Installed') { 'Collections, applications, devices, updates' } elseif ($State -eq 'Old') { 'An older menu is there' } else { 'Asks for administrator rights' }
+    foreach ($i in 1..3) {
+        $dot = $El["ConDot$i"]; $num = $El["ConNum$i"]
+        if ($i -le $u.Done) { $dot.Background = ConvertTo-Brush $good; $num.Text = [string][char]0x2713; $num.Foreground = ConvertTo-Brush '#FFFFFF' }
+        elseif ($i -eq $u.Done + 1) { $num.Text = "$i"; $dot.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Accent'); $num.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'AccentText') }
+        else { $num.Text = "$i"; $dot.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Hover'); $num.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText') }
+        if ($i -le 2) { if ($i -le $u.Done) { $El["ConLine$i"].Stroke = ConvertTo-Brush $good } else { $El["ConLine$i"].SetResourceReference([Windows.Shapes.Shape]::StrokeProperty, 'Line') } }
     }
+    if (Test-Motion) {
+        foreach ($i in 1..3) {   # the steps pop in one after another
+            $st = New-Object Windows.Media.ScaleTransform(0.8, 0.8); $El["ConStep$i"].RenderTransform = $st
+            $an = New-Object Windows.Media.Animation.DoubleAnimation(0.8, 1, [Windows.Duration][TimeSpan]::FromMilliseconds(450))
+            $an.BeginTime = [TimeSpan]::FromMilliseconds(140 * $i); $an.EasingFunction = New-Object Windows.Media.Animation.BackEase -Property @{ EasingMode = 'EaseOut'; Amplitude = 0.4 }
+            $st.BeginAnimation([Windows.Media.ScaleTransform]::ScaleXProperty, $an); $st.BeginAnimation([Windows.Media.ScaleTransform]::ScaleYProperty, $an)
+        }
+    }
+}
+# The moving picture runs only while Settings is open.
+$script:ConsoleDemo = $win.FindResource('ConsoleDemo'); $script:ConsoleBusy = $win.FindResource('ConsoleBusy')
+$El.PageSettings.Add_IsVisibleChanged({
+    if ($El.PageSettings.IsVisible) {
+        Show-ConsoleNote ''
+        if (-not $script:ConsoleJob) { Update-ConsoleCard }
+        if (Test-Motion) { $script:ConsoleDemo.Begin($win, $true) }
+    } elseif (Test-Motion) { $script:ConsoleDemo.Stop($win) }
+})
+function Set-ConsoleBusy([bool]$On) {
+    $El.SetConsole.IsEnabled = -not $On; $El.ConSpin.Visibility = $(if ($On) { 'Visible' } else { 'Collapsed' })
+    if ($On) { $El.ConPillText.Text = 'Adding the menu...'; if (Test-Motion) { $script:ConsoleBusy.Begin($win, $true) } } elseif (Test-Motion) { $script:ConsoleBusy.Stop($win) }
+}
+$script:ConsoleJob = $null
+$script:ConsoleJobTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(400) }
+$script:ConsoleJobTimer.Add_Tick({
+    if (-not $script:ConsoleJob.HasExited) { return }
+    $script:ConsoleJobTimer.Stop(); $script:ConsoleJob = $null
+    Set-ConsoleBusy $false; Update-ConsoleCard
+    if ($script:ConsoleState -eq 'Installed') { Show-ConsoleNote 'Done. Close and reopen the SCCM console, then right-click a collection > Customized Patching Tool.'; Show-Toast 'The menu is in the SCCM console' 'Close and reopen the console to see it.' 'good' }
+    else { Show-ConsoleNote 'The menu was not added. Close the SCCM console and try again; the account needs administrator rights on this PC.'; Show-Toast 'The menu was not added' '' 'bad' }
+})
+$El.SetConsole.Add_Click({
+    if ((Get-ConsoleMenuState) -eq 'NoConsole') { Show-ConsoleNote "$env:COMPUTERNAME has no SCCM console. Copy the install folder (Setup.exe and the .msi) to the PC or server where you open the console, and run Setup.exe there."; return }
+    $inst = Join-Path $Root 'Install-ConsoleExtension.ps1'
     try {
-        Start-Process powershell.exe -Verb RunAs -ArgumentList ((ConvertTo-CptArgumentString (@(Get-CptPowerShellArgs) + '-NoExit')) + " -File `"$inst`"")
-        $El.SetMsg.Text = 'Adding the menu to the SCCM console (as administrator). Close and reopen the console when it is done.'
-    } catch { $El.SetMsg.Text = "Not added: $($_.Exception.Message)" }
+        $script:ConsoleJob = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -PassThru -ArgumentList ((ConvertTo-CptArgumentString (Get-CptPowerShellArgs -Hidden)) + " -File `"$inst`" -Quiet")
+        Show-ConsoleNote ''; Set-ConsoleBusy $true; $script:ConsoleJobTimer.Start()
+    } catch { $script:ConsoleJob = $null; Show-ConsoleNote "Not added: $($_.Exception.Message)" }
 })
 $El.SetConsoleCab.Add_Click({
     try {
         $d = Get-CptDataFolder 'ConsoleExtension'
         & (Join-Path $Root 'Install-ConsoleExtension.ps1') -ExportCab $d -Quiet
-        $El.SetMsg.Text = "Made CustomizedPatchingTool-ConsoleExtension.cab in $d. In the SCCM console: Administration > Updates and Servicing > Console Extensions > Import Console Extension (tick Allow extension to be unsigned), then Approve Installation and Install."
+        Show-ConsoleNote "The file is ready: $d\CustomizedPatchingTool-ConsoleExtension.cab`n1. In Sites > Hierarchy Settings, tick `"Hierarchy approved console extensions can be unsigned`".`n2. Administration > Updates and Servicing > Console Extensions > Import Console Extension, and allow the unsigned file.`n3. Approve Installation, Install, then reopen the console."
         if (-not $Probe) { Open-Folder $d }
-    } catch { $El.SetMsg.Text = "Not made: $($_.Exception.Message)" }
+    } catch { Show-ConsoleNote "Not made: $($_.Exception.Message)" }
 })
 
 # Tests: save a picture of each page (the SCCM screen is WinForms inside the window, drawn on top).
@@ -1328,7 +1387,7 @@ $script:WindowStarted = $true
 $win.Add_ContentRendered({
     $script:ConsoleTimer.Start()
     if ($script:ConsoleReq) { $r = $script:ConsoleReq; $script:ConsoleReq = $null; Invoke-ConsoleRequest $r }
-    elseif ((Get-ConsoleMenuState) -in 'None', 'Old') { Show-Toast 'Use this tool inside the SCCM console' 'This PC has the console, but the right-click menu is missing or out of date. Settings > Add to SCCM console.' 'info' }
+    elseif ((Get-ConsoleMenuState) -in 'None', 'Old') { Show-Toast 'Use this tool inside the SCCM console' 'This PC has the console, but the right-click menu is missing or out of date. Add it on the Settings page.' 'info' }
 })
 if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win }   # tool icon in the taskbar
 [void]$win.ShowDialog()

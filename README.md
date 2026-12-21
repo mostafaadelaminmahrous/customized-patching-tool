@@ -194,7 +194,7 @@ Main window > **Schedule...**: run the tool **once**, **daily** or **weekly** (p
 
 `Install-ConsoleExtension.ps1` adds a **Customized Patching Tool** menu to the Configuration Manager console (also on the
 Home ribbon). **Install the tool on each PC or server where the SCCM console is opened**: Setup.exe finds the console and
-adds the menu (or modern window > Settings > **Add to SCCM console...**, or run the script as administrator). Then close
+adds the menu (or modern window > Settings > **Add to SCCM console**, or run the script as administrator). Then close
 and reopen the console.
 
 - Right-click a **device collection**: *Add or remove devices*, *Deployment status* (that collection is filled in), and the
@@ -209,7 +209,7 @@ and reopen the console.
 **The menu does not show?** Sites installed from version 2103 or later only allow approved console extensions, and hide
 others without a message. Either untick *Only allow console extensions that are approved for the hierarchy*
 (Administration > Site Configuration > Sites > Hierarchy Settings > General), or keep it and import the menu as an approved extension:
-modern window > Settings > **Console extension file...** makes `CustomizedPatchingTool-ConsoleExtension.cab`; import it in
+modern window > Settings > **Console extension file** makes `CustomizedPatchingTool-ConsoleExtension.cab`; import it in
 Administration > Updates and Servicing > Console Extensions (version 2111 or later; the file is not signed, so tick
 *Hierarchy approved console extensions can be unsigned* in Hierarchy Settings), then Approve Installation and Install.
 
