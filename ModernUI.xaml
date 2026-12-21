@@ -662,15 +662,116 @@
 
       <!-- SCCM client health: agent health + port check (ClientHealth-GUI.ps1), hosted here -->
       <Grid x:Name="PageHealth" Visibility="Collapsed">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <DockPanel Margin="28,22,28,10">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
+        <DockPanel Margin="28,22,28,6">
           <StackPanel x:Name="HealthStrip" DockPanel.Dock="Right" Width="360" Margin="24,4,0,0" VerticalAlignment="Top" Visibility="Collapsed"/>
           <StackPanel>
           <TextBlock x:Name="HealthTitle" Text="SCCM agent health" Style="{StaticResource H1}"/>
           <TextBlock Text="Read from SCCM the health of every agent (no agent, inactive, health check failed, stale, old version), check machines live and repair them, and check from the SCCM server that the ports SCCM needs to reach each client are open." Style="{StaticResource Sub}" Margin="0,2,0,0" TextWrapping="Wrap"/>
           </StackPanel>
         </DockPanel>
-        <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="28,8,28,10">
+          <RadioButton x:Name="HTabAgents" Style="{StaticResource Tab}" GroupName="htab" IsChecked="True" Content="All agents (from SCCM)"/>
+          <RadioButton x:Name="HTabLive" Style="{StaticResource Tab}" GroupName="htab" Content="Live check (selected machines)"/>
+          <RadioButton x:Name="HTabPorts" Style="{StaticResource Tab}" GroupName="htab" Content="Port check (SCCM server to clients)"/>
+        </StackPanel>
+        <!-- All agents: modern view of what SCCM knows about every agent. -->
+        <Grid x:Name="HealthAgents" Grid.Row="2" Margin="28,0,28,16">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" Margin="0,0,14,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                  <Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,10,0"><TextBlock Text="&#xE968;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                  <TextBlock Text="SCCM site" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBlock Text="Site server (or SMS Provider server)" Style="{StaticResource Sub}" FontSize="12"/>
+                <TextBox x:Name="AgServer" Margin="0,4,0,10" ToolTip="The SCCM site server or the SMS Provider server"/>
+                <DockPanel Margin="0,0,0,10">
+                  <TextBox x:Name="AgSite" DockPanel.Dock="Right" Width="70" CharacterCasing="Upper" MaxLength="3" ToolTip="Empty: the site found on that server"/>
+                  <TextBlock Text="Site code" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Text="Collection (empty = all devices)" Style="{StaticResource Sub}" FontSize="12"/>
+                <TextBox x:Name="AgColl" Margin="0,4,0,10" ToolTip="Only the devices of this collection, for example All Servers. Exact collection name."/>
+                <DockPanel Margin="0,0,0,6">
+                  <TextBox x:Name="AgPolicy" DockPanel.Dock="Right" Width="70" ToolTip="1 to 90 days"/>
+                  <TextBlock Text="Policy older than (days)" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,10">
+                  <TextBox x:Name="AgInv" DockPanel.Dock="Right" Width="70" ToolTip="1 to 180 days"/>
+                  <TextBlock Text="Inventory older than (days)" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <DockPanel Margin="0,0,0,10">
+                  <Button x:Name="AgRunAs" DockPanel.Dock="Right" Content="Run as..." ToolTip="Use another account (with SCCM read rights). Kept in memory only, never saved. Also used by the live check."/>
+                  <TextBlock x:Name="AgAccount" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                </DockPanel>
+                <Button x:Name="AgRead" Content="Read agent health from SCCM" Style="{StaticResource Primary}" Margin="0,4,0,8"/>
+                <ProgressBar x:Name="AgBusy" Height="6" IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,0,8"/>
+                <TextBlock x:Name="AgStatus" Style="{StaticResource Sub}" FontSize="12"/>
+                <TextBlock Text="Reads every device from SCCM: agent installed, active, health check (ccmeval), last contact, policy, inventory, online, version. Needs SCCM read rights." Style="{StaticResource Sub}" FontSize="12" Margin="0,12,0,0"/>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+          <Grid Grid.Column="1">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Grid Margin="0,0,0,14">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+              <Border Style="{StaticResource Card}" Margin="0,0,14,0">
+                <StackPanel Orientation="Horizontal">
+                  <Grid x:Name="AgDonut" Width="112" Height="112"/>
+                  <StackPanel VerticalAlignment="Center" Margin="16,0,6,0">
+                    <TextBlock Text="Agents read" Style="{StaticResource Sub}"/>
+                    <TextBlock x:Name="AgTotal" Text="-" Style="{StaticResource StatNumber}"/>
+                    <TextBlock x:Name="AgSource" Style="{StaticResource Sub}" FontSize="12" MaxWidth="170"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="1" Style="{StaticResource Card}">
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Top" Text="Problems by kind" Style="{StaticResource H2}"/>
+                  <Grid x:Name="AgChart" Margin="0,8,0,0"/>
+                </DockPanel>
+              </Border>
+            </Grid>
+            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="16,12,16,8">
+                  <CheckBox x:Name="AgProblemsOnly" DockPanel.Dock="Right" Content="Problems only" IsChecked="True" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                  <Border DockPanel.Dock="Right" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}" Width="200">
+                    <DockPanel>
+                      <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                      <TextBox x:Name="AgFind" BorderThickness="0" Background="Transparent" ToolTip="Find a machine, a status or an OS"/>
+                    </DockPanel>
+                  </Border>
+                  <TextBlock x:Name="AgShown" Style="{StaticResource H2}" VerticalAlignment="Center" Text="Agents"/>
+                </DockPanel>
+                <Grid>
+                  <DataGrid x:Name="AgGrid" SelectionMode="Extended">
+                    <DataGrid.Columns>
+                      <DataGridTextColumn Header="Machine" Binding="{Binding Name}" Width="130" MinWidth="100"/>
+                      <DataGridTemplateColumn Header="Status" Width="150" MinWidth="120" CellTemplate="{StaticResource StatusPill}"/>
+                      <DataGridTextColumn Header="Suggested fix" Binding="{Binding Fix}" Width="*" MinWidth="200"/>
+                      <DataGridTextColumn Header="Agent version" Binding="{Binding Version}" Width="110"/>
+                      <DataGridTextColumn Header="Last contact" Binding="{Binding Contact}" Width="100"/>
+                      <DataGridTextColumn Header="Online" Binding="{Binding Online}" Width="64"/>
+                      <DataGridTextColumn Header="OS" Binding="{Binding OS}" Width="170"/>
+                    </DataGrid.Columns>
+                  </DataGrid>
+                  <TextBlock x:Name="AgEmpty" Text="Click &quot;Read agent health from SCCM&quot; to see every agent of the site." Style="{StaticResource Sub}" Margin="16,60,16,0" HorizontalAlignment="Center"/>
+                </Grid>
+              </DockPanel>
+            </Border>
+            <WrapPanel Grid.Row="2" Margin="0,12,0,0" HorizontalAlignment="Right">
+              <TextBlock Text="Selected rows, else every row with a problem:" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" Margin="0,0,10,0"/>
+              <Button x:Name="AgLive" Content="Live check these" IsEnabled="False"/>
+              <Button x:Name="AgPorts" Content="Port check these" IsEnabled="False"/>
+              <Button x:Name="AgCopy" Content="Copy names" IsEnabled="False"/>
+              <Button x:Name="AgExport" Content="Export report..." Style="{StaticResource Primary}" IsEnabled="False"/>
+            </WrapPanel>
+          </Grid>
+        </Grid>
+        <!-- Live check and port check: their screens, hosted. -->
+        <Border x:Name="HealthHostBox" Grid.Row="2" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White" Visibility="Collapsed">
           <wfi:WindowsFormsHost x:Name="HealthHost"/>
         </Border>
       </Grid>

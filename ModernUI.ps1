@@ -313,7 +313,7 @@ function Show-Page([string]$Nav) {
         'NavSettings' { $El.SetMsg.Text = '' }
         'NavWinUpd' { Update-WinStrip }
         'NavApps' { Update-AppsStrip }
-        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents'; Update-HealthStrip }
+        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents'; Update-HealthStrip; Update-HealthAgents }
         'NavHealthPorts' { Initialize-Health; Select-HealthTab 'Ports' }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
     }
@@ -349,9 +349,97 @@ function Initialize-Sccm {
 # "Agent health" and its sub-item "Port check" in the menu open the same page on another tab.
 $script:HealthModule = $null
 function Select-HealthTab([string]$Name) {
-    if (-not $script:HealthModule) { return }
+    if (-not $script:HealthModule) { Show-HealthView; return }
     try { & $script:HealthModule { param($n) Select-ChTab $n } $Name } catch { }
+    Show-HealthView
 }
+# All agents is drawn here (WPF); the live check and the port check are their screens, hosted.
+function Show-HealthView {
+    $i = if ($script:HealthModule) { try { & $script:HealthModule { $chTabs.SelectedIndex } } catch { 0 } } else { -1 }
+    $El.HealthAgents.Visibility = if ($i -eq 0) { 'Visible' } else { 'Collapsed' }
+    $El.HealthHostBox.Visibility = if ($i -eq 0) { 'Collapsed' } else { 'Visible' }
+    $chip = switch ($i) { 1 { 'HTabLive' } 2 { 'HTabPorts' } default { 'HTabAgents' } }
+    if (-not $El[$chip].IsChecked) { $script:HealthChipSync = $true; $El[$chip].IsChecked = $true; $script:HealthChipSync = $false }
+    $El.HTabAgents.Parent.Visibility = if ($script:HealthModule) { 'Visible' } else { 'Collapsed' }
+}
+foreach ($c in @(@('HTabAgents', 'Agents'), @('HTabLive', 'Live'), @('HTabPorts', 'Ports'))) {
+    $El[$c[0]].Tag = $c[1]
+    $El[$c[0]].Add_Checked({ param($s) if (-not $script:HealthChipSync) { Select-HealthTab $s.Tag; Start-PageEntrance $El.HealthAgents } })
+}
+function ConvertTo-AgDate($d) { if ($d) { try { $x = [datetime]$d; if ($x.Date -eq (Get-Date).Date) { 'Today ' + $x.ToString('HH:mm') } else { $x.ToString('d MMM yyyy') } } catch { '-' } } else { '-' } }
+# The All agents view: ring, problems by kind, the list.
+function Update-HealthAgents {
+    if (-not $script:HealthModule) { return }
+    $all = @(& $script:HealthModule { @($script:AgRows) })
+    $src = & $script:HealthModule { $script:AgSource }
+    $c = if ($all.Count) { & $script:HealthModule { Get-SccmAgentCounts $script:AgRows } } else { $null }
+    $good = ConvertTo-Brush (Get-PillColor 'good')[1]
+    if ($c -and $c.Total) {
+        Update-DonutChart $El.AgDonut ($c.Healthy / $c.Total) "$([int][Math]::Round(100 * $c.Healthy / $c.Total))%" 'healthy' $good 112 12
+        Set-CountUp $El.AgTotal $c.Total; $El.AgSource.Text = $src
+        Update-BarChart $El.AgChart @([double]$c.NoAgent, $c.Inactive, $c.CheckFailed, $c.Stale, $c.OldVersion) @('No agent', 'Inactive', 'Check failed', 'Stale', 'Old version') (ConvertTo-Brush (Get-PillColor 'bad')[0]) (ConvertTo-Brush (Get-PillColor 'bad')[1]) 70
+    } else {
+        Update-DonutChart $El.AgDonut 0 '-' 'not read yet' $good 112 12
+        $El.AgTotal.Text = '-'; $El.AgSource.Text = 'Read from SCCM to see them'
+        Update-BarChart $El.AgChart @(0, 0, 0, 0, 0) @('No agent', 'Inactive', 'Check failed', 'Stale', 'Old version') 'Hover' $null 70
+    }
+    $find = $El.AgFind.Text.Trim(); $order = @{ Bad = 0; Warn = 1; Ok = 2 }
+    $rows = @(foreach ($r in @($all | Sort-Object { $order[[string]$_.Level] }, Name)) {
+        if ($El.AgProblemsOnly.IsChecked -and $r.Level -eq 'Ok') { continue }
+        if ($find -and $r.Name -notlike "*$find*" -and $r.Status -notlike "*$find*" -and $r.OS -notlike "*$find*") { continue }
+        $st = [string]$r.Status; if (@($r.Issues).Count -gt 1) { $st += " (+$(@($r.Issues).Count - 1))" }
+        $o = [pscustomobject]@{ Name = $r.Name; Fix = $r.Fix; Version = $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }); Contact = (ConvertTo-AgDate $r.LastActive); Online = $r.Online; OS = $r.OS; Row = $r }
+        Set-Pill $o $st $(switch ([string]$r.Level) { 'Bad' { 'bad' } 'Warn' { 'warn' } default { 'good' } }); $o
+    } | Select-Object -First 5000)
+    $script:AgViewRows = $rows
+    $El.AgGrid.ItemsSource = @($rows)
+    $El.AgShown.Text = if ($all.Count) { "Agents ($($rows.Count) of $($all.Count) shown)" } else { 'Agents' }
+    $El.AgEmpty.Visibility = if ($rows) { 'Collapsed' } else { 'Visible' }
+    if ($all.Count -and -not $rows) { $El.AgEmpty.Text = 'No agent matches. Untick Problems only or clear the search.' }
+    foreach ($b in 'AgLive', 'AgPorts', 'AgCopy', 'AgExport') { $El[$b].IsEnabled = [bool]$all.Count }
+}
+# Selected rows, else every row with a problem.
+function Get-AgViewTargets {
+    $sel = @($El.AgGrid.SelectedItems | ForEach-Object { $_.Row })
+    if ($sel.Count -gt 1) { return $sel }
+    @(& $script:HealthModule { @($script:AgRows) } | Where-Object Level -ne 'Ok')
+}
+function Get-AgDays([string]$Text, [int]$Max, [int]$Default) { $n = 0; if ([int]::TryParse($Text.Trim(), [ref]$n)) { [Math]::Max(1, [Math]::Min($Max, $n)) } else { $Default } }
+# Copies the site settings between this view and the agent health screen (which keeps and saves them).
+function Sync-AgForm([switch]$ToModule) {
+    if (-not $script:HealthModule) { return }
+    if ($ToModule) {
+        & $script:HealthModule { param($s, $c, $co, $p, $i) $agTxtServer.Text = $s; $agTxtSite.Text = $c; $agTxtColl.Text = $co; if ($agNumPolicy.Value -ne $p) { $agNumPolicy.Value = $p }; if ($agNumInv.Value -ne $i) { $agNumInv.Value = $i } } `
+            $El.AgServer.Text.Trim() $El.AgSite.Text.Trim() $El.AgColl.Text.Trim() (Get-AgDays $El.AgPolicy.Text 90 7) (Get-AgDays $El.AgInv.Text 180 14)
+    } else {
+        $v = & $script:HealthModule { @($agTxtServer.Text, $agTxtSite.Text, $agTxtColl.Text, [int]$agNumPolicy.Value, [int]$agNumInv.Value, $agLblRunAs.Text) }
+        $El.AgServer.Text = $v[0]; $El.AgSite.Text = $v[1]; $El.AgColl.Text = $v[2]; $El.AgPolicy.Text = [string]$v[3]; $El.AgInv.Text = [string]$v[4]; $El.AgAccount.Text = $v[5]
+    }
+}
+$script:AgPoll = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(300) }
+$script:AgPoll.Add_Tick({
+    $st = & $script:HealthModule { @(($script:AgSync -and -not $script:AgSync.Done), $chStatus.Text) }
+    $El.AgStatus.Text = $st[1]
+    if (-not $st[0]) { $script:AgPoll.Stop(); $El.AgBusy.Visibility = 'Collapsed'; $El.AgRead.IsEnabled = $true }
+})
+$El.AgRead.Add_Click({
+    Sync-AgForm -ToModule
+    & $script:HealthModule { Start-AgRead }
+    $El.AgStatus.Text = & $script:HealthModule { $chStatus.Text }
+    if (& $script:HealthModule { $script:AgSync -and -not $script:AgSync.Done }) { $El.AgBusy.Visibility = 'Visible'; $El.AgRead.IsEnabled = $false; $script:AgPoll.Start() }
+})
+$El.AgRunAs.Add_Click({ & $script:HealthModule { & $script:ChRunAs }; Sync-AgForm })
+foreach ($t in 'AgPolicy', 'AgInv') { $El[$t].Add_LostFocus({ Sync-AgForm -ToModule }) }
+$El.AgFind.Add_TextChanged({ Update-HealthAgents })
+$El.AgProblemsOnly.Add_Click({ Update-HealthAgents })
+$El.AgLive.Add_Click({ & $script:HealthModule { param($n) Send-AgToLive $n } @(Get-AgViewTargets | Where-Object IsClient | ForEach-Object Name); Show-HealthView })
+$El.AgPorts.Add_Click({ & $script:HealthModule { param($n) Send-AgToPorts $n } @(Get-AgViewTargets | ForEach-Object Name); Show-HealthView })
+$El.AgCopy.Add_Click({
+    $n = @(Get-AgViewTargets | ForEach-Object Name)
+    if (-not $n.Count) { Show-Toast 'No machines with problems' '' 'good'; return }
+    try { [Windows.Clipboard]::SetText($n -join "`r`n"); Show-Toast "$($n.Count) name(s) copied" '' 'good' } catch { Show-Toast 'Another program holds the clipboard' 'Try again.' 'warn' }
+})
+$El.AgExport.Add_Click({ & $script:HealthModule { Export-AgReport }; $El.AgStatus.Text = & $script:HealthModule { $chStatus.Text } })
 function Initialize-Health {
     if ($null -ne $script:HealthModule) { return }
     try {
@@ -359,12 +447,17 @@ function Initialize-Health {
         $El.HealthHost.Child = $panel
         $script:HealthModule = New-Module -Name CptHealthModern -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $panel -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
         [void](Set-UiScale $panel); Set-ModernTheme $panel
+        # The tab headers of that screen are the chips above it here.
+        & $script:HealthModule { $chTabs.Appearance = 'FlatButtons'; $chTabs.SizeMode = 'Fixed'; $chTabs.ItemSize = New-Object Drawing.Size(0, 1) }
+        Sync-AgForm
         # Opening the Port check tab by hand lights up its menu item (and back).
         & $script:HealthModule { param($h) $chTabs.Add_SelectedIndexChanged($h) } {
             $n = if ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2) { 'NavHealthPorts' } else { 'NavHealth' }
             if ($script:CurrentNav -in 'NavHealth', 'NavHealthPorts' -and $script:CurrentNav -ne $n) { $script:CurrentNav = $n; $El[$n].IsChecked = $true }
+            Show-HealthView
         }
-        & $script:HealthModule { param($h) $script:AgHook = $h } { Update-HealthStrip }
+        & $script:HealthModule { param($h) $script:AgHook = $h } { Update-HealthStrip; Update-HealthAgents }
+        Update-HealthAgents
     } catch {
         $script:HealthModule = $false
         $El.HealthHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'

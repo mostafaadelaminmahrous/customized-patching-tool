@@ -709,7 +709,8 @@ function Get-AgTargets {
 }
 $script:AgSync = $null
 $script:AgTimer = New-Object Windows.Forms.Timer -Property @{ Interval = 300 }
-$agBtnRun.Add_Click({
+# Read, hand-over and export are functions so the modern window can call them from its own buttons.
+function Start-AgRead {
     if ($script:AgSync -and -not $script:AgSync.Done) { return }
     $server = $agTxtServer.Text.Trim()
     if (-not $server) { Set-ChStatus 'Enter the SCCM site server.' 'Bad'; return }
@@ -727,7 +728,8 @@ $agBtnRun.Add_Click({
     $agBtnRun.Enabled = $false
     Set-ChStatus "Reading the agents from SCCM on $server..."
     $script:AgTimer.Start()
-})
+}
+$agBtnRun.Add_Click({ Start-AgRead })
 $script:AgTimer.Add_Tick({
     $s = $script:AgSync; if (-not $s) { $script:AgTimer.Stop(); return }
     $sec = [int]((Get-Date) - $s.Started).TotalSeconds
@@ -751,26 +753,28 @@ $agChkProblems.Add_CheckedChanged({ Show-AgRows })
 $agTxtFind.Add_TextChanged({ Show-AgRows })
 $agNumPolicy.Add_ValueChanged({ if ($script:AgRaw) { Set-AgRaw $script:AgRaw } })
 $agNumInv.Add_ValueChanged({ if ($script:AgRaw) { Set-AgRaw $script:AgRaw } })
-$agBtnLive.Add_Click({
-    $n = @(Get-AgTargets | Where-Object IsClient | ForEach-Object Name)
+function Send-AgToLive($Names) {
+    $n = @($Names)
     if (-not $n.Count) { Set-ChStatus 'No machines with an agent to check.' 'Bad'; return }
     $chTxtHosts.Text = $n -join "`r`n"; $chTabs.SelectedTab = $tabHealth
     Set-ChStatus "$($n.Count) machine(s) ready: click ""Check machines""."
-})
-$agBtnPorts.Add_Click({
-    $n = @(Get-AgTargets | ForEach-Object Name)
+}
+$agBtnLive.Add_Click({ Send-AgToLive @(Get-AgTargets | Where-Object IsClient | ForEach-Object Name) })
+function Send-AgToPorts($Names) {
+    $n = @($Names)
     if (-not $n.Count) { Set-ChStatus 'No machines with problems.' 'Ok'; return }
     $ptTxtHosts.Text = $n -join "`r`n"
     if (-not $ptTxtServer.Text.Trim() -and $agTxtServer.Text.Trim()) { $ptTxtServer.Text = $agTxtServer.Text.Trim() }
     $chTabs.SelectedTab = $tabPorts
     Set-ChStatus "$($n.Count) machine(s) ready: click ""Check ports""."
-})
+}
+$agBtnPorts.Add_Click({ Send-AgToPorts @(Get-AgTargets | ForEach-Object Name) })
 $agBtnCopy.Add_Click({
     $n = @(Get-AgTargets | ForEach-Object Name)
     if (-not $n.Count) { Set-ChStatus 'No machines with problems.' 'Ok'; return }
     try { [Windows.Forms.Clipboard]::SetText($n -join "`r`n"); Set-ChStatus "$($n.Count) name(s) copied." 'Ok' } catch { Set-ChStatus 'Another program holds the clipboard; try again.' 'Bad' }
 })
-$agBtnExport.Add_Click({
+function Export-AgReport {
     $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'HTML report (*.html)|*.html'; FileName = "SCCM-agent-health-$(Get-Date -Format 'yyyyMMdd-HHmm').html"; Title = 'Save the agent health report (a CSV with every device is saved too)' }
     if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
     $b = Get-ChBrand
@@ -781,7 +785,8 @@ $agBtnExport.Add_Click({
     ConvertTo-AgentCsvRows $rows | Export-Csv -LiteralPath $csv -NoTypeInformation -Encoding UTF8
     Set-ChStatus "Saved $($d.FileName) and $([IO.Path]::GetFileName($csv))." 'Ok'
     try { Start-Process $d.FileName } catch { }
-})
+}
+$agBtnExport.Add_Click({ Export-AgReport })
 # ================================================================ tab 2: live check (client health)
 $chCol = New-HostColumn $hp 'Machines (name or IP, one per line)' ([string]$script:ChState.HealthHosts)
 $chTxtHosts = $chCol.Text
