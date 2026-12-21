@@ -4,6 +4,8 @@
 # Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ClientHealth.ps1
 # Writes tests\results\clienthealth-results.txt, screenshots and sample reports.
 $ErrorActionPreference = 'Stop'
+# Saved files of this test run go to a temporary folder, not this PC's %ProgramData%\CustomizedPatchingTool.
+$env:CPT_DATA = Join-Path $env:TEMP ("cpt-data-" + [IO.Path]::GetFileNameWithoutExtension($PSCommandPath) + "-$PID")
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $PSScriptRoot 'results'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -162,7 +164,7 @@ $h2 = New-PortScanHtml $two $p445
 Check 'several servers: report has a From column' ($h2 -match '<th>From</th>' -and $h2 -match 'DP02')
 
 # 6b. All agents from SCCM: verdicts from SMS_CombinedDeviceResources + SMS_CH_ClientSummary rows.
-$now = Get-Date '2026-12-04 12:00'
+$now = (Get-Date).Date.AddHours(12)   # sample data relative to today (the window compares with the clock)
 $dev = @(
     [pscustomobject]@{ ResourceID = 1; Name = 'WS-OK-01'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 1; ClientVersion = '5.0.9132.1000'; LastActiveTime = $now.AddHours(-2); LastPolicyRequest = $now.AddHours(-3); LastHardwareScan = $now.AddDays(-2); CNIsOnline = $true; LastMPServerName = 'CM01.contoso.local'; DeviceOS = 'Microsoft Windows NT Workstation 10.0' }
     [pscustomobject]@{ ResourceID = 2; Name = 'WS-NOAGENT'; IsClient = 0; ClientActiveStatus = $null; ClientCheckPass = $null; ClientVersion = ''; DeviceOS = '' }
@@ -170,7 +172,7 @@ $dev = @(
     [pscustomobject]@{ ResourceID = 4; Name = 'SRV-CHKFAIL'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 2; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = $now.AddHours(-5); LastHardwareScan = $now.AddDays(-1) }
     [pscustomobject]@{ ResourceID = 5; Name = 'WS-OLDVER'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 1; ClientVersion = '5.0.9068.1008'; LastPolicyRequest = $now.AddHours(-5); LastHardwareScan = $now.AddDays(-1) }
     [pscustomobject]@{ ResourceID = 6; Name = 'WS-STALE'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = 1; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = $now.AddDays(-12); LastHardwareScan = $now.AddDays(-30) }
-    [pscustomobject]@{ ResourceID = 7; Name = 'WS-EVALFAIL'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = $null; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = '2026-12-04 08:00:00'; LastHardwareScan = $now.AddDays(-1) }
+    [pscustomobject]@{ ResourceID = 7; Name = 'WS-EVALFAIL'; IsClient = 1; ClientActiveStatus = 1; ClientCheckPass = $null; ClientVersion = '5.0.9132.1000'; LastPolicyRequest = $now.AddHours(-4).ToString('yyyy-MM-dd HH:mm:ss'); LastHardwareScan = $now.AddDays(-1) }
 )
 $sum = @([pscustomobject]@{ ResourceID = 7; LastHealthEvaluationResult = 3; ClientStateDescription = 'Active/Fail' })
 $ar = @(ConvertTo-SccmAgentRows ([pscustomobject]@{ Devices = $dev; Summary = $sum }) @{ PolicyDays = 7; InventoryDays = 14; Now = $now })
@@ -274,7 +276,7 @@ try {
     $p = Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $solo1 'SccmPortChecker.ps1')`" -Servers 127.0.0.1 -NoGui -NoDomainController -OutFolder `"$cli2`" -Ports 135,10123" -Wait -PassThru -NoNewWindow
     Check 'own folder: agent to SCCM checker runs alone' ($p.ExitCode -eq 1 -and @(Get-ChildItem -LiteralPath $cli2 -Filter *.html).Count -eq 1) "exit $($p.ExitCode)"
     $solo2 = Join-Path $tmp 'solo-sccm-to-agent'; New-Item -ItemType Directory -Force -Path $solo2 | Out-Null
-    foreach ($n in 'SccmToAgentPortChecker.cmd', 'ClientHealth-GUI.ps1', 'ClientHealthCore.ps1', 'StartupCheck.ps1', 'Branding.ps1') { Copy-Item -LiteralPath (Join-Path $root $n) -Destination $solo2 }
+    foreach ($n in 'SccmToAgentPortChecker.cmd', 'ClientHealth-GUI.ps1', 'ClientHealthCore.ps1', 'StartupCheck.ps1', 'Branding.ps1', 'CptNative.dll') { Copy-Item -LiteralPath (Join-Path $root $n) -Destination $solo2 }
     $env:SPT_TEST = 'clienthealth'
     try { & $m2 { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } } catch { }   # section 8 holds the one-window lock
     $m3 = New-Module -Name TestSoloPorts -ArgumentList (Join-Path $solo2 'ClientHealth-GUI.ps1') -ScriptBlock { param($Path) . $Path -PortsOnly }

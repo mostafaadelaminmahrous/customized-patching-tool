@@ -496,14 +496,16 @@ function Show-WinUpdPublishDialog($Items, $Month) {
         $dep = if ($col) { "`nDeploy as $($U.Pur.Text) to '$col' (available $($U.Avail.Text)$(if ($U.Pur.Text -eq 'Required') { ", deadline $($U.Dead.Text)" }))" } else { "`nNo deployment (group and package only)" }
         if ([Windows.Forms.MessageBox]::Show("Software update group: $($U.Sug.Text)`nDeployment package: $($U.Pkg.Text)`n$($sel.Count) update(s)$dep`n`nContinue?", 'Windows updates to SCCM', 'YesNo', 'Question') -ne 'Yes') { return }
         # Remember the settings ({month}/{year} keep the names right next month).
-        $script:Extra.WinUpd = [pscustomobject]@{
+        $allowCat = [bool]$script:Extra.WinUpd.AllowCategories   # set on the Updates to SCCM page of the modern window
+        $script:Extra.WinUpd = [pscustomobject]@{ AllowCategories = $allowCat
             SugPattern = $U.Sug.Text.Trim().Replace($script:WuYm, '{month}'); PackagePattern = $U.Pkg.Text.Trim().Replace($script:WuYm.Substring(0, 4), '{year}')
             FromInternet = $U.Net.Checked; Collection = $col; Purpose = $U.Pur.Text; SuppressRestart = $U.NoReboot.Checked; Scheduled = $U.Sched.Checked
             DeadlineHours = [Math]::Max(0, [Math]::Round(($U.Dead.Value - $U.Avail.Value).TotalHours, 2))
         }
         $spec = [pscustomobject]@{
-            Items = @($sel | ForEach-Object { [pscustomobject]@{ KB = $_.KB; Title = $_.Title; Name = $_.Name; Group = $_.Group } })
+            Items = @($sel | ForEach-Object { [pscustomobject]@{ KB = $_.KB; Title = $_.Title; Name = $_.Name; Group = $_.Group; CatalogId = $_.CatalogId } })
             SugName = $U.Sug.Text.Trim(); PackageName = $U.Pkg.Text.Trim(); FromInternet = $U.Net.Checked; Collection = $col; Purpose = $U.Pur.Text
+            Import = $true; AllowCategories = $allowCat
             Available = $U.Avail.Value; Deadline = $U.Dead.Value; SuppressRestart = $U.NoReboot.Checked; UserNotification = @($script:SccmNotifyOptions.Keys)[[Math]::Max(0, $cmbNotify.SelectedIndex)]
         }
         $ok = Start-SccmJob 'WinUpd' $spec {

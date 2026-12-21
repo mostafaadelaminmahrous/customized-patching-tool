@@ -521,10 +521,11 @@ function Show-VulnerabilitiesDialog {
         $m = @(Test-VulnScript $T.Detect.Text)
         if ($m) { $T.Note.Text = "Not run: $($m -join '  |  ')"; $T.Note.ForeColor = $script:VulnColors.Red; return }
         $T.Note.Text = 'Running the detection script on this PC...'; $T.Note.Refresh()
-        $f = Join-Path $env:TEMP ("cpt-detect-$PID.ps1")
+        $w = New-CptWorkScript $T.Detect.Text 'cpt-detect'   # %ProgramData%\CustomizedPatchingTool\work, signed when the tool is
+        $f = $w.Path
         try {
-            Set-Content -LiteralPath $f -Value $T.Detect.Text -Encoding UTF8
-            $out = @(& powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $f 2>&1 | ForEach-Object { "$_" })
+            $psArgs = @(Get-CptPowerShellArgs -NonInteractive -Bypass $w.Bypass) + @('-File', $f)
+            $out = @(& powershell.exe @psArgs 2>&1 | ForEach-Object { "$_" })
             $code = $LASTEXITCODE
         } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
         $what = switch ($code) { 1 { 'AFFECTED' } 0 { 'not affected' } default { "unexpected exit code $code" } }

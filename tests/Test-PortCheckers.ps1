@@ -3,6 +3,8 @@
 # Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckers.ps1 [-Tag 100]
 param([string]$Tag = '', [switch]$NoFail, [switch]$Print)
 $ErrorActionPreference = 'Stop'
+# Saved files of this test run go to a temporary folder, not this PC's %ProgramData%\CustomizedPatchingTool.
+$env:CPT_DATA = Join-Path $env:TEMP ("cpt-data-" + [IO.Path]::GetFileNameWithoutExtension($PSCommandPath) + "-$PID")
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $PSScriptRoot 'results'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -97,7 +99,7 @@ $env:SPT_TEST = ''; $env:SPT_SHOT = ''; $env:SPT_SIZE = ''; $global:SptProbe = $
 try {
     $env:SPT_TEST = 'clienthealth'
     $work = Join-Path $env:TEMP "spt-ports2-$PID"; New-Item -ItemType Directory -Force -Path $work | Out-Null
-    foreach ($n in 'SccmToAgentPortChecker.cmd', 'ClientHealth-GUI.ps1', 'ClientHealthCore.ps1', 'StartupCheck.ps1', 'Branding.ps1') { Copy-Item -LiteralPath (Join-Path $root $n) -Destination $work }
+    foreach ($n in 'SccmToAgentPortChecker.cmd', 'ClientHealth-GUI.ps1', 'ClientHealthCore.ps1', 'StartupCheck.ps1', 'Branding.ps1', 'CptNative.dll') { Copy-Item -LiteralPath (Join-Path $root $n) -Destination $work }
     $m = New-Module -Name PortsUi -ArgumentList (Join-Path $work 'ClientHealth-GUI.ps1') -ScriptBlock { param($Path) . $Path -PortsOnly }
     $w = & $m { $chWin }
     $ports = & $m { @($script:ServerToClientPorts | Where-Object Default) }

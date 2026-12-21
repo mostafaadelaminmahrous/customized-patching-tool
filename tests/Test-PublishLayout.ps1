@@ -4,6 +4,8 @@
 # -DpiAware: like inside the modern window (125% / 150% displays). -Print: screenshots as text in the log (CI).
 param([switch]$DpiAware, [string]$Tag = '', [switch]$Print)
 $ErrorActionPreference = 'Stop'
+# Saved files of this test run go to a temporary folder, not this PC's %ProgramData%\CustomizedPatchingTool.
+$env:CPT_DATA = Join-Path $env:TEMP ("cpt-data-" + [IO.Path]::GetFileNameWithoutExtension($PSCommandPath) + "-$PID")
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $PSScriptRoot 'results'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -63,7 +65,7 @@ try {
     Check 'main screen: every button text fits' (-not $cl.Count) ($cl -join ' | ')
     Check 'old button rows are hidden, still on the screen' (-not $btnPublish.Visible -and -not $btnVerScan.Visible -and $btnVerScan.Parent -eq $form)
     Check 'connection box moved to its window' (-not $grpConn.Visible -and $txtServer.Parent -eq $pnlConn -and $txtDl.Parent -eq $pnlConn)
-    Check 'Tools menu: 7 tools + sync + log' (@($script:ToolItems).Count -eq 9) "$(@($script:ToolItems).Count)"
+    Check 'Tools menu: 8 tools + sync + log' (@($script:ToolItems).Count -eq 10) "$(@($script:ToolItems).Count)"
     Check 'options 1, 2, 3 keep their numbers' ((@($script:OptButtons | ForEach-Object Text) -join '|') -eq '1 · Create packages only|2 · Create + deploy to collection|3 · Deploy existing package')
 
     # Status column from Downloaded vs In SCCM.
@@ -145,6 +147,19 @@ try {
 } catch {
     $script:fail++; Say "FAIL  GUI: $($_.Exception.Message) at $($_.InvocationInfo.ScriptName):$($_.InvocationInfo.ScriptLineNumber)"
 } finally { try { $host1.Close() } catch { } }
+
+# A branded window taller than the screen: it must open scrolled to the top (the top row was hidden under the header).
+try {
+    $tall = New-Object Windows.Forms.Form -Property @{ ClientSize = New-Object Drawing.Size(600, 2400); StartPosition = 'Manual'; Location = New-Object Drawing.Point(-3000, 0); ShowInTaskbar = $false }
+    $topLbl = New-Object Windows.Forms.Label -Property @{ Text = 'Profile'; Location = '10,10'; AutoSize = $true }
+    $lowBox = New-Object Windows.Forms.TextBox -Property @{ Location = '10,2000'; Width = 200 }
+    $tall.Controls.AddRange(@($topLbl, $lowBox)); $tall.ActiveControl = $lowBox
+    Set-Branding $tall 'Scroll test'
+    $tall.Show(); [Windows.Forms.Application]::DoEvents()
+    $pnl = @($tall.Controls | Where-Object { $_ -is [Windows.Forms.Panel] -and $_.AutoScroll })[0]
+    Check 'branded window opens scrolled to the top' ($pnl.AutoScrollPosition.Y -eq 0 -and $topLbl.Top -ge 0) "scroll $($pnl.AutoScrollPosition) label top $($topLbl.Top)"
+    $tall.Close()
+} catch { $script:fail++; Say "FAIL  scroll test: $($_.Exception.Message)" }
 
 Say ''
 Say $(if ($fail) { "RESULT: $fail check(s) failed" } else { 'RESULT: all checks passed' })

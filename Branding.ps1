@@ -4,7 +4,11 @@
 
 $script:ToolName = 'Customized Patching Tool'
 $script:DeveloperCredit = 'Developed by Mostafa Adel Amin'     # fixed, not configurable
-$script:BrandFile = Join-Path $PSScriptRoot 'branding.json'
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
+$script:BrandFile = Join-Path $script:CptData 'branding.json'
 $script:BrandHeaderHeight = 64
 $script:BrandFooterHeight = 24
 $script:BrandForms = New-Object System.Collections.ArrayList
@@ -25,7 +29,7 @@ function Get-TextColorFor([Drawing.Color]$bg) {
 }
 function Get-LogoPath($b) {
     if (-not $b.Logo) { return $null }
-    $p = if ([IO.Path]::IsPathRooted($b.Logo)) { $b.Logo } else { Join-Path $PSScriptRoot $b.Logo }
+    $p = if ([IO.Path]::IsPathRooted($b.Logo)) { $b.Logo } else { Join-Path $script:CptData $b.Logo }
     if (Test-Path -LiteralPath $p) { $p }
 }
 
@@ -61,7 +65,9 @@ function Set-FitToScreen([Windows.Forms.Form]$Form) {
 # longer enlarges the classic screens as a picture: their text is drawn bigger but the places and sizes
 # of their controls stay in 100% pixels and the text runs into the next control. Set-UiScale enlarges a
 # finished screen by the same factor as its text. (Not DPI aware, as the classic window is: factor 1.)
-if (-not ('CptDpi.W' -as [type])) { Add-Type -Namespace CptDpi -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsProcessDPIAware();' }
+# Native helpers (DPI check, winget index reader) come precompiled in CptNative.dll (src\CptNative.cs), so
+# PowerShell does not compile C# while the tool runs.
+if (-not ('CptDpi.W' -as [type]) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'CptNative.dll'))) { Add-Type -Path (Join-Path $PSScriptRoot 'CptNative.dll') }
 function Get-UiScale {
     try {
         if (-not [CptDpi.W]::IsProcessDPIAware()) { return 1.0 }
@@ -233,6 +239,13 @@ function Set-Branding([Windows.Forms.Form]$Form, [string]$Subtitle = '', [script
     if ($f -gt 1.01) { $content.AutoScrollMinSize = New-Object Drawing.Size([int]($cw * $f), [int]($ch * $f)) }
     # Fit small screens: the content panel scrolls instead of the window being cut off.
     Set-FitToScreen $Form
+    # When the screen is smaller than the window's content, the content panel scrolls. Windows Forms scrolls it to
+    # the control that gets the focus first, which hid the top row under the header: start at the top instead.
+    $Form.Add_Shown({ param($s, $e)
+        foreach ($p in @($s.Controls | Where-Object { $_ -is [Windows.Forms.Panel] -and $_.AutoScroll })) {
+            if ($p.ContainsFocus) { $s.ActiveControl = $null }
+            $p.AutoScrollPosition = New-Object Drawing.Point(0, 0)
+        } })
     [void]$script:BrandForms.Add($state)
     Update-Branding $state
 }
@@ -310,9 +323,9 @@ function Show-BrandingDialog([Windows.Forms.Form]$Owner) {
             # Copy the logo into the tool folder so it travels with the tool.
             $ext = [IO.Path]::GetExtension($txtLogo.Text).ToLowerInvariant()
             $logoRel = "branding-logo$ext"
-            $dest = Join-Path $PSScriptRoot $logoRel
+            $dest = Join-Path $script:CptData $logoRel
             if ((Resolve-Path -LiteralPath $txtLogo.Text).ProviderPath -ne $dest) {
-                Get-ChildItem -LiteralPath $PSScriptRoot -Filter 'branding-logo.*' | Remove-Item -Force -ErrorAction SilentlyContinue
+                Get-ChildItem -LiteralPath $script:CptData -Filter 'branding-logo.*' | Remove-Item -Force -ErrorAction SilentlyContinue
                 Copy-Item -LiteralPath $txtLogo.Text -Destination $dest -Force
             }
         }

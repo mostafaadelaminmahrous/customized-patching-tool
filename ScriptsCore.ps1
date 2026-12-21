@@ -6,7 +6,11 @@
 # IDs), Aliases (names / IDs in Qualys, Rapid7, OpenVAS), Cves, Severity, Description, Detect (exit 1 = needs the fix,
 # 0 = fine), Fix, Rollback, Reboot, ReadOnly (diagnostics: safe to run anywhere), Note, Source, Version.
 
-$script:ScriptLibPath = Join-Path $PSScriptRoot 'script-library'
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
+$script:ScriptLibPath = Join-Path $script:CptData 'script-library'
 $script:ScriptCategories = @('Vulnerability fix', 'CIS hardening', 'Diagnostics', 'Maintenance', 'My scripts')
 $script:ScriptPackFormat = 'CustomizedPatchingTool-Scripts/1'
 
@@ -176,10 +180,12 @@ function Test-RunScript([string]$Code) {
     $r.ToArray()
 }
 # Runs a script on this PC in a separate Windows PowerShell (only detections and read-only scripts are offered for this).
+# The script is written to %ProgramData%\CustomizedPatchingTool\work (not %TEMP%), signed when the tool is signed,
+# and started with -ExecutionPolicy Bypass only when the execution policy would refuse it (ToolHost.ps1).
 function Invoke-ScriptHere([string]$Code, [hashtable]$Params = @{}, [int]$TimeoutSec = 120) {
-    $f = Join-Path $env:TEMP ("cpt-script-" + [guid]::NewGuid().ToString('n') + '.ps1')
-    Set-Content -LiteralPath $f -Value $Code -Encoding UTF8
-    $args2 = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $f)
+    $w = New-CptWorkScript $Code 'cpt-script'
+    $f = $w.Path
+    $args2 = @(Get-CptPowerShellArgs -NonInteractive -Bypass $w.Bypass) + @('-File', $f)
     foreach ($k in $Params.Keys) { $args2 += "-$k"; $args2 += [string]$Params[$k] }
     $psi = New-Object Diagnostics.ProcessStartInfo -Property @{ FileName = (Join-Path $PSHOME 'powershell.exe'); UseShellExecute = $false; RedirectStandardOutput = $true; RedirectStandardError = $true; CreateNoWindow = $true }
     if (-not (Test-Path -LiteralPath $psi.FileName)) { $psi.FileName = 'powershell.exe' }
@@ -194,7 +200,7 @@ function Invoke-ScriptHere([string]$Code, [hashtable]$Params = @{}, [int]$Timeou
 # Signs the script text with a code-signing certificate (for clients with the AllSigned execution policy).
 function Set-ScriptTextSignature([string]$Code, $Certificate, [string]$TimestampServer = '') {
     if (-not $Certificate) { throw 'No code-signing certificate.' }
-    $f = Join-Path $env:TEMP ("cpt-sign-" + [guid]::NewGuid().ToString('n') + '.ps1')
+    $f = New-CptWorkFile 'cpt-sign' '.ps1'
     $clean = [regex]::Replace($Code, '(?s)\r?\n# SIG # Begin signature block.*$', '')
     Set-Content -LiteralPath $f -Value $clean -Encoding UTF8
     try {
@@ -355,8 +361,8 @@ function Invoke-RunScriptJob($Session, $Spec) {
     }
     [pscustomobject]@{ Publish = $pub; Run = $run }
 }
-# Run history (script-runs.json in the tool folder): what ran where, to read the results later.
-$script:ScriptRunsPath = Join-Path $PSScriptRoot 'script-runs.json'
+# Run history (script-runs.json in %ProgramData%\CustomizedPatchingTool): what ran where, to read the results later.
+$script:ScriptRunsPath = Join-Path $script:CptData 'script-runs.json'
 function Read-ScriptRuns { if (Test-Path -LiteralPath $script:ScriptRunsPath) { try { @(Get-Content -LiteralPath $script:ScriptRunsPath -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ }) } catch { @() } } else { @() } }
 function Add-ScriptRun($Run) {
     $all = @(@(Read-ScriptRuns) + @($Run) | Select-Object -Last 200)

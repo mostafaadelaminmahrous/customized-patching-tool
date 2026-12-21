@@ -28,10 +28,10 @@ $started = Get-Date
 
 # Main window settings for this computer (defaults = the tool's own folder).
 $main = $null
-$mf = (Get-SettingsFile $here 'settings').Load
+$mf = (Get-SettingsFile $script:CptData 'settings').Load
 if ($mf) { try { $main = Get-Content $mf -Raw | ConvertFrom-Json } catch { } }
-$target = (Resolve-SavedPath $main.TargetFolder (Join-Path $here 'Downloads')).Path
-$office = (Resolve-SavedPath $main.OfficeConfig (Join-Path $here 'Configuration.xml')).Path
+$target = (Resolve-SavedPath $main.TargetFolder (Join-Path $script:CptData 'Downloads')).Path
+$office = (Resolve-SavedPath $main.OfficeConfig (Join-Path $script:CptData 'Configuration.xml')).Path
 $logDir = (Resolve-SavedPath $main.LogFolder '').Path
 $products = @($main.Products | Where-Object { $script:AllProducts -contains $_ -or ($_ -like 'cat:*' -and (Get-AppCatalog)[$_.Substring(4)]) })
 if (-not $products) { $products = $script:AllProducts }
@@ -85,7 +85,7 @@ try {
 
     # ---- 3. SCCM
     if ($Publish) {
-        $sf = (Get-SettingsFile $here 'sccm-settings').Load
+        $sf = (Get-SettingsFile $script:CptData 'sccm-settings').Load
         if (-not $sf) { throw 'Publishing was requested, but the SCCM screen has no saved settings on this computer. Open "Publish to SCCM...", fill it in and click Save settings.' }
         $cfg = Get-Content $sf -Raw | ConvertFrom-Json
         $cfg | Add-Member -NotePropertyName DownloadsFolder -NotePropertyValue $target -Force
@@ -114,7 +114,7 @@ try {
                 $now = Get-Date
                 $spec = [pscustomobject]@{
                     Items = $catalogItems; SugName = (([string]$wu.SugPattern) -replace '\{month\}', $month.ToString('yyyy-MM')); PackageName = (([string]$wu.PackagePattern) -replace '\{month\}', $month.ToString('yyyy-MM'))
-                    FromInternet = [bool]$wu.FromInternet; Collection = [string]$wu.Collection; Purpose = $(if ($wu.Purpose) { $wu.Purpose } else { 'Required' })
+                    Import = $true; AllowCategories = [bool]$wu.AllowCategories; FromInternet = [bool]$wu.FromInternet; Collection = [string]$wu.Collection; Purpose = $(if ($wu.Purpose) { $wu.Purpose } else { 'Required' })
                     Available = $now; Deadline = $now.AddHours($(if ($wu.DeadlineHours) { [double]$wu.DeadlineHours } else { 168 })); SuppressRestart = [bool]$wu.SuppressRestart; UserNotification = $cfg.UserNotification
                 }
                 if (-not $spec.SugName) { $spec.SugName = "Security updates $($month.ToString('yyyy-MM'))" }
@@ -146,7 +146,7 @@ try {
 
 # ---- 3b. vulnerability SLA alert (Vulnerabilities window > tab 4 > Settings: send the SLA alert after every scheduled run)
 try {
-    if (Test-Path -LiteralPath (Join-Path $here 'vuln-settings.json')) {
+    if (Test-Path -LiteralPath (Join-Path $script:CptData 'vuln-settings.json')) {
         if (-not (Get-Command Send-VulnSlaAlert -ErrorAction SilentlyContinue)) { . (Join-Path $here 'TenableCore.ps1') }
         $vset = Get-VulnSettings
         if ($vset.SlaAlerts) { foreach ($m in @(Send-VulnSlaAlert $vset)) { Write-RunLine "Vulnerabilities: $m" } }

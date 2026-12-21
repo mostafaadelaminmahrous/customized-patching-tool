@@ -2,6 +2,8 @@
 # Run with Windows PowerShell 5.1:  powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ConsoleExtension.ps1
 # The menu files are written to a temporary fake console folder, checked, then removed.
 $ErrorActionPreference = 'Stop'
+# Saved files of this test run go to a temporary folder, not this PC's %ProgramData%\CustomizedPatchingTool.
+$env:CPT_DATA = Join-Path $env:TEMP ("cpt-data-" + [IO.Path]::GetFileNameWithoutExtension($PSCommandPath) + "-$PID")
 $root = Split-Path -Parent $PSScriptRoot
 $out = Join-Path $PSScriptRoot 'results'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
@@ -22,15 +24,38 @@ try {
 
     New-Item -ItemType Directory -Force -Path $fake | Out-Null
     $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    # A console with its own GUIDs in ConsoleRoot (one this tool does not know), and a file of the older version.
+    $rootDir = Join-Path $fake 'XmlStorage\ConsoleRoot'; New-Item -ItemType Directory -Force -Path $rootDir | Out-Null
+    Set-Content -LiteralPath (Join-Path $rootDir 'AssetManagementNode.xml') -Value '<R NamespaceGuid="F12615D6-9df3-49ba-a8c9-6ecb0e8b956b"/>'
+    $act = Join-Path $fake 'XmlStorage\Extensions\Actions'
+    $oldFile = Join-Path $act '968164ab-76f9-41f6-9b1f-9b5ae3d9ab7d\CustomizedPatchingTool.xml'
+    New-Item -ItemType Directory -Force -Path (Split-Path $oldFile) | Out-Null; Set-Content -LiteralPath $oldFile -Value '<a/>'
+    Check 'check: menu missing is reported' ((& $inst -Check -PassThru -ConsolePath $fake -ToolPath $root).State -eq 'None')
     & $ps -NoProfile -ExecutionPolicy Bypass -File $inst -ConsolePath $fake -ToolPath $root -Quiet
     Check 'install: exit code 0' ($LASTEXITCODE -eq 0) "exit $LASTEXITCODE"
-    $apps = Join-Path $fake 'XmlStorage\Extensions\Actions\968164ab-76f9-41f6-9b1f-9b5ae3d9ab7d\CustomizedPatchingTool.xml'
+    $apps = Join-Path $fake 'XmlStorage\Extensions\Actions\968164ab-af86-459c-b89e-d3a49c05d367\CustomizedPatchingTool.xml'
     $cols = Join-Path $fake 'XmlStorage\Extensions\Actions\a92615d6-9df3-49ba-a8c9-6ecb0e8b956b\CustomizedPatchingTool.xml'
     Check 'install: application and collection menus written' ((Test-Path $apps) -and (Test-Path $cols))
     $xa = [xml](Get-Content -LiteralPath $apps -Raw); $xc = [xml](Get-Content -LiteralPath $cols -Raw)
     Check 'menu: one group named Customized Patching Tool' ($xa.ActionDescription.Class -eq 'Group' -and $xa.ActionDescription.DisplayName -eq 'Customized Patching Tool')
     $aa = @($xa.ActionDescription.ActionGroups.ActionDescription); $ca = @($xc.ActionDescription.ActionGroups.ActionDescription)
-    Check 'menu: 3 actions on applications, 3 on collections' ($aa.Count -eq 3 -and $ca.Count -eq 3)
+    Check 'menu: 5 actions on applications, 7 on collections' ($aa.Count -eq 5 -and $ca.Count -eq 7) "$($aa.Count), $($ca.Count)"
+    Check 'install: the old wrong application folder is cleaned' (-not (Test-Path $oldFile))
+    Check 'install: a collection GUID found in the console files gets the menu' (Test-Path (Join-Path $act 'f12615d6-9df3-49ba-a8c9-6ecb0e8b956b\CustomizedPatchingTool.xml'))
+    foreach ($g in 'e92615d6-9df3-49ba-a8c9-6ecb0e8b956b', 'ed9dee86-eadd-4ac8-82a1-7234a4646e62', '3fd01cd1-9e01-461e-92cd-94866b8d1f39', '84703961-b1a7-4185-bc9c-d1a428050a46', '6d357b6b-96b3-45f4-ba09-b74e8ce5a509') {
+        Check "install: menu on $g" (Test-Path (Join-Path $act "$g\CustomizedPatchingTool.xml"))
+    }
+    Check 'check: menu in place is reported' ((& $inst -Check -PassThru -ConsolePath $fake -ToolPath $root).State -eq 'Installed')
+    $cabDir = Join-Path $fake 'cab out'
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $inst -ConsolePath $fake -ToolPath $root -ExportCab $cabDir -Quiet
+    $cab = Join-Path $cabDir 'CustomizedPatchingTool-ConsoleExtension.cab'
+    Check 'cab: made, nothing else left behind' ($LASTEXITCODE -eq 0 -and (Test-Path $cab) -and @(Get-ChildItem $cabDir).Count -eq 1) "exit $LASTEXITCODE"
+    $x = Join-Path $fake 'x'; New-Item -ItemType Directory -Path $x | Out-Null
+    & (Join-Path $env:SystemRoot 'System32\expand.exe') -F:* $cab $x | Out-Null
+    $man = [xml](Get-Content -LiteralPath (Join-Path $x 'manifest.xml') -Raw)
+    $deps = @($man.CustomExtensionManifest.Deployments.ActionExtensionDeployment)
+    $badHash = @($deps | Where-Object { (Get-FileHash (Join-Path $x $_.FileList.File.Name) -Algorithm SHA256).Hash -ne $_.FileList.File.Hash.'#text' })
+    Check 'cab: every menu is in the manifest with the right hash' ($deps.Count -ge 12 -and -not $badHash -and @(Get-ChildItem $x).Count -eq ($deps.Count + 1)) "$($deps.Count) entries, $($badHash.Count) bad"
     Check 'menu: right-click and ribbon' (@($aa[0].ShowOn.string) -contains 'ContextMenu' -and @($aa[0].ShowOn.string) -contains 'DefaultHomeTab')
     $p = [string]$aa[0].Executable.Parameters
     Check 'application: Version scan gets the application name' ($p -match '-Page Scan' -and $p -match '-App "##SUB:LocalizedDisplayName##"' -and $p -match [regex]::Escape((Join-Path $root 'ModernUI.ps1')))

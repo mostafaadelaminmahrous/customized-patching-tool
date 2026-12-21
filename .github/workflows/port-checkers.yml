@@ -1,0 +1,45 @@
+name: Port checkers (compiled)
+
+on:
+  push:
+    paths:
+      - 'src/PortCheckers/**'
+      - 'src/Build-Binaries.ps1'
+      - 'tests/Test-PortCheckerExe.ps1'
+      - '.github/workflows/port-checkers.yml'
+  workflow_dispatch:
+
+jobs:
+  port-checkers:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build (csc.exe of the .NET Framework, no SDK)
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\src\Build-Binaries.ps1
+
+      - name: Test at 100% (checks, reports, no TEMP, no PowerShell inside, pictures)
+        shell: powershell
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "Set-DisplayResolution: $($_.Exception.Message)" }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckerExe.ps1 -Tag 100 -Print
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Pictures at 150%
+        if: always()
+        shell: powershell
+        run: |
+          Add-Type -Namespace T -Name S -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, int b, System.IntPtr c, uint d);'
+          Write-Host ("display scale 150%: " + [T.S]::SystemParametersInfo(0x9F, 2, [IntPtr]::Zero, 1))
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-PortCheckerExe.ps1 -Tag 150 -Print -NoFail
+          [void][T.S]::SystemParametersInfo(0x9F, 0, [IntPtr]::Zero, 1)
+
+      - name: Print the two programs (base64, for the release build)
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($n in 'portable\SccmPortChecker.exe', 'portable\SccmToAgentPortChecker.exe') {
+            Write-Host ("{0} {1:N0} bytes SHA256 {2}" -f $n, (Get-Item $n).Length, (Get-FileHash $n).Hash)
+            Write-Host "BIN-BEGIN $n"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($n)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host "BIN $_" }; Write-Host "BIN-END $n"
+          }

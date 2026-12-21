@@ -24,6 +24,10 @@ param(
     [switch]$NoDomainController,
     [string[]]$Ports = @()     # only these keys (for example 80,443); default: all
 )
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
 $ErrorActionPreference = 'Stop'
 
 # ---------------------------------------------------------------- ports: client -> SCCM servers
@@ -241,7 +245,13 @@ function New-ReportHtml($Rows, $Local, [string]$Company = '', [string]$Color = '
 }
 
 function Save-Report($Rows, $Local, [string]$Folder, $Brand) {
-    if (-not $Folder) { $Folder = [Environment]::GetFolderPath('Desktop') }
+    # Default: a Reports folder next to the checker (portable copy); where that is not writable
+    # (Program Files, a read-only share) the Desktop. Never the TEMP folder.
+    if (-not $Folder) {
+        $r = Join-Path $PSScriptRoot 'Reports'
+        try { [void](New-Item -ItemType Directory -Force -Path $r -ErrorAction Stop); $t = Join-Path $r '.write-test'; [IO.File]::WriteAllText($t, ''); Remove-Item -LiteralPath $t -Force; $Folder = $r }
+        catch { $Folder = [Environment]::GetFolderPath('Desktop') }
+    }
     if (-not $Folder -or -not (Test-Path -LiteralPath $Folder)) { $Folder = $PSScriptRoot }
     $base = Join-Path $Folder ("SCCM-Ports-{0}-{1:yyyyMMdd-HHmm}" -f $Local.Name, (Get-Date))
     [IO.File]::WriteAllText("$base.html", (New-ReportHtml $Rows $Local $Brand.Company $Brand.Color), (New-Object Text.UTF8Encoding($true)))
@@ -253,7 +263,7 @@ function Save-Report($Rows, $Local, [string]$Folder, $Brand) {
 
 function Get-PortBrand {
     $b = [pscustomobject]@{ Company = ''; Color = '#1F4E79' }
-    $f = Join-Path $PSScriptRoot 'branding.json'
+    $f = Join-Path $script:CptData 'branding.json'
     if (Test-Path -LiteralPath $f) { try { $s = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; if ($s.Company) { $b.Company = $s.Company }; if ($s.Color) { $b.Color = $s.Color } } catch { } }
     $b
 }
@@ -662,7 +672,9 @@ if ($env:SPT_TEST -eq 'portchecker') {
         } catch { $global:SptPortChecker = [pscustomobject]@{ Error = $_.Exception.Message; Rows = @(); ClosedRed = 0 } }
         $win.Close()
     })
+    if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win 'AgentPorts' }   # tool icon in the taskbar
     [void]$win.ShowDialog()
     return
 }
+if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win 'AgentPorts' }   # tool icon in the taskbar
 [void]$win.ShowDialog()

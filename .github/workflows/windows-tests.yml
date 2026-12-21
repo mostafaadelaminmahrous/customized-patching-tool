@@ -12,7 +12,34 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Build the launchers and CptNative.dll (csc.exe of the .NET Framework)
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\src\Build-Binaries.ps1
+
+      - name: Launch modes, data folder and signing (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-ToolHost.ps1
+
+      - name: Setup wizard - picture of every page
+        if: always()
+        shell: powershell
+        run: |
+          $d = Join-Path $PWD 'tests\results\setup'
+          $p = Start-Process .\setup\Setup.exe -ArgumentList '/screens', "`"$d`"" -Wait -PassThru
+          Write-Host "Setup.exe /screens exit $($p.ExitCode)"
+          foreach ($f in Get-ChildItem $d -Filter *.png) { Write-Host "IMG-BEGIN $($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host "IMG $_" }; Write-Host "IMG-END $($f.Name)" }
+
+      - name: Print the built binaries (base64, for the release build)
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($n in 'CustomizedPatchingTool.exe', 'CustomizedPatchingTool-SCCM.exe', 'CptNative.dll', 'setup\Setup.exe', 'portable\SccmPortChecker.exe', 'portable\SccmToAgentPortChecker.exe') {
+            Write-Host "BIN-BEGIN $n"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($n)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host $_ }; Write-Host "BIN-END $n"
+          }
+
       - name: Tenable feature (offline, Windows PowerShell 5.1)
+        if: always()
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-Tenable.ps1
 
@@ -26,10 +53,21 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-VersionScan.ps1
 
+      - name: Updates to SCCM Software Updates (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tests\Test-SoftwareUpdates.ps1
+
       - name: Modern window (WPF, offline, Windows PowerShell 5.1)
         if: always()
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ModernUI.ps1
+
+      - name: Pictures of the SCCM console card
+        if: always()
+        shell: powershell
+        run: |
+          foreach ($f in Get-ChildItem tests\results -Filter modern-console-*.png) { Write-Host "IMG-BEGIN $($f.Name)"; [Convert]::ToBase64String([IO.File]::ReadAllBytes($f.FullName)) -split '(.{4000})' | Where-Object { $_ } | ForEach-Object { Write-Host "IMG $_" }; Write-Host "IMG-END $($f.Name)" }
 
       - name: SCCM console menu (no console needed)
         if: always()
@@ -40,6 +78,11 @@ jobs:
         if: always()
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ClientHealth.ps1
+
+      - name: Detection methods - rules, SCCM XML, test on this PC, windows (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Detection.ps1 -Print
 
       - name: Publish to SCCM screen layout (offline, Windows PowerShell 5.1)
         if: always()

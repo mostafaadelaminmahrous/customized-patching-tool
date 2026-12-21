@@ -16,10 +16,10 @@ try {
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
 # Files copied from another computer or downloaded are often "blocked" by Windows; unblock them
-# so dot-sourcing the other scripts works.
-Get-ChildItem -LiteralPath $PSScriptRoot -File -ErrorAction SilentlyContinue |
-    Where-Object { $_.Extension -in '.ps1', '.cmd', '.xml', '.json' } |
-    ForEach-Object { Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue }
+# so dot-sourcing the other scripts works. Not needed (and not done) for a signed install.
+if ($env:CPT_LAUNCH_MODE -ne 'Signed') { Get-ChildItem -LiteralPath $PSScriptRoot -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.Extension -in '.ps1', '.cmd', '.xml', '.json', '.dll' } |
+    ForEach-Object { Unblock-File -LiteralPath $_.FullName -ErrorAction SilentlyContinue } }
 
 # Only one copy of each window per user: a second start just brings a message and exits, so
 # double-clicking several times (or a slow start) can never pile up windows.
@@ -35,16 +35,5 @@ function Enter-SingleInstance([string]$Name) {
     }
 }
 
-# Hide the black console window behind the tool once it is running (the launcher keeps it for errors).
-function Hide-ConsoleWindow {
-    try {
-        if (-not ('SPT.Win32' -as [type])) {
-            Add-Type -Namespace SPT -Name Win32 -MemberDefinition @'
-[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow();
-[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hWnd, int nCmdShow);
-'@
-        }
-        $h = [SPT.Win32]::GetConsoleWindow()
-        if ($h -ne [IntPtr]::Zero) { [void][SPT.Win32]::ShowWindow($h, 0) }
-    } catch { }
-}
+# (The console behind the windows is not hidden by the tool any more: CustomizedPatchingTool.exe starts
+# PowerShell with no console at all, and the .cmd launchers keep theirs for troubleshooting.)

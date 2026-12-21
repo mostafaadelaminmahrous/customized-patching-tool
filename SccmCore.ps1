@@ -35,14 +35,20 @@ $script:SccmProducts = [ordered]@{
 # Saved credential: Export-Clixml encrypts the password with Windows DPAPI, so only the same
 # Windows user on the same PC can read it back. The password is never stored as plain text.
 # The file name includes the computer and user, so a copied tool folder keeps one per person/PC.
-$script:SccmCredentialPath = Join-Path $PSScriptRoot ("sccm-credential.{0}.{1}.xml" -f $env:COMPUTERNAME, $env:USERNAME)
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+# Detection methods chosen per app (Detection column of Publish to SCCM) and the Detection check.
+. (Join-Path $PSScriptRoot 'DetectionCore.ps1')
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
+$script:SccmCredentialPath = Join-Path $script:CptData ("sccm-credential.{0}.{1}.xml" -f $env:COMPUTERNAME, $env:USERNAME)
 $script:SccmCredentialProblem = $null
 # One saved account per server profile (each SCCM server can be in another domain).
 # A profile without its own file falls back to the older single file.
 $script:SccmCredentialLegacy = $script:SccmCredentialPath
 function Set-SccmCredentialProfile([string]$ProfileName) {
     $safe = ($ProfileName -replace '[^\w\.\-]', '_')
-    $script:SccmCredentialPath = if ($safe) { Join-Path $PSScriptRoot ("sccm-credential.{0}.{1}.{2}.xml" -f $env:COMPUTERNAME, $env:USERNAME, $safe) } else { $script:SccmCredentialLegacy }
+    $script:SccmCredentialPath = if ($safe) { Join-Path $script:CptData ("sccm-credential.{0}.{1}.{2}.xml" -f $env:COMPUTERNAME, $env:USERNAME, $safe) } else { $script:SccmCredentialLegacy }
     $script:SccmCredentialRead = if ((Test-Path $script:SccmCredentialPath) -or -not $safe) { $script:SccmCredentialPath } else { $script:SccmCredentialLegacy }
 }
 $script:SccmCredentialRead = $script:SccmCredentialPath
@@ -333,16 +339,28 @@ $script:SccmPublishRemote = {
     $out.Add("Application created: $($S.AppName) ($(if ($S.Mode -eq 'Copy') { 'copied from existing' } else { 'new' }))")
 
     $dtName = "$($S.AppName) - $($S.Kind)"
+    # A detection method chosen in the tool (Detection column) replaces the automatic one.
+    $own = $null
+    if ($S.Detect) {
+        $mkDetect = [scriptblock]::Create([string]$S.Detect.Builder)
+        $own = & $mkDetect $S.Detect.Rule ([string]$S.Detect.ScriptText)
+    }
     if ($S.Kind -eq 'Msi') {
         $p = @{ ApplicationName = $S.AppName; DeploymentTypeName = $dtName; ContentLocation = $S.ContentFile
                 InstallationBehaviorType = 'InstallForSystem'; LogonRequirementType = 'WhetherOrNotUserLoggedOn'
                 UserInteractionMode = 'Hidden'; MaximumRuntimeMins = $maxRun; EstimatedRuntimeMins = $estRun
                 RebootBehavior = $reboot; Force = $true }
         if ($installCmd) { $p.InstallCommand = $installCmd }
+        if ($own -and $own.ScriptText) { $p.ScriptLanguage = 'PowerShell'; $p.ScriptText = [string]$own.ScriptText }
+        elseif ($own) { $p.AddDetectionClause = @($own.Clauses); if (@($own.Connectors).Count) { $p.DetectionClauseConnector = @($own.Connectors) } }
         Add-CMMsiDeploymentType @p | Out-Null
-        $out.Add('MSI deployment type added (detection: MSI product code)')
+        $out.Add("MSI deployment type added (detection: $(if ($own) { "$($S.Detect.Text), chosen in the tool" } else { 'MSI product code' }))")
     } else {
-        if ($S.Kind -eq 'Office') {
+        if ($own) {
+            $clause = if ($own.ScriptText) { $null } else { @($own.Clauses) }
+            $S.DetectScript = [string]$own.ScriptText
+            $detectText = "$($S.Detect.Text), chosen in the tool"
+        } elseif ($S.Kind -eq 'Office') {
             $clause = New-CMDetectionClauseRegistryKeyValue -Hive LocalMachine -KeyName 'SOFTWARE\Microsoft\Office\ClickToRun\Configuration' `
                 -ValueName 'VersionToReport' -PropertyType Version -ExpressionOperator GreaterEquals -ExpectedValue $S.DetectVersion -Value -Is64Bit
             $detectText = "registry VersionToReport >= $($S.DetectVersion)"
@@ -367,7 +385,7 @@ $script:SccmPublishRemote = {
                 InstallCommand = $installCmd; InstallationBehaviorType = 'InstallForSystem'
                 LogonRequirementType = 'WhetherOrNotUserLoggedOn'; UserInteractionMode = 'Hidden'
                 MaximumRuntimeMins = $maxRun; EstimatedRuntimeMins = $estRun; RebootBehavior = $reboot; Force = $true }
-        if ($clause) { $p.AddDetectionClause = $clause } else { $p.ScriptLanguage = 'PowerShell'; $p.ScriptText = $S.DetectScript }
+        if ($clause) { $p.AddDetectionClause = $clause; if ($own -and @($own.Connectors).Count) { $p.DetectionClauseConnector = @($own.Connectors) } } else { $p.ScriptLanguage = 'PowerShell'; $p.ScriptText = $S.DetectScript }
         if ($uninstallCmd) { $p.UninstallCommand = $uninstallCmd }
         Add-CMScriptDeploymentType @p | Out-Null
         $out.Add("Script deployment type added: $installCmd (detection: $detectText)")
@@ -532,6 +550,16 @@ function Publish-SccmProduct($Session, $Cfg, [string]$Product, $Map, [datetime]$
         if ($Product -eq 'OracleJava8') { $spec.DetectPath = $meta.DetectPath.Replace('{update}', ($pkg.Version -split 'u')[1]) }
     }
 
+    # The detection method chosen for this app in the Detection column ({version} = this version).
+    $own = Get-DetectionRule $Product
+    if ($own -and $own.Type -and $own.Type -ne 'Auto') {
+        $r = Resolve-DetectionRule $own $pkg.Version
+        $err = @(Get-DetectionErrors $r)
+        if ($err.Count) { throw "The detection method chosen for $Product is not complete: $($err -join '; '). Fix it in the Detection column" }
+        $spec.Detect = Get-DetectionSpec $r
+        Write-Log "${Product}: detection method chosen in the tool: $($spec.Detect.Text)"
+    }
+
     # Pilot first: the deployment goes to the pilot collection; the target collection follows later
     # (Pilot rollouts), when the pilot devices installed it without too many failures.
     $target = [string]$spec.Collection
@@ -629,7 +657,7 @@ function Start-SccmRun {
         }
         $Sync.Status = if ($summary.Result -contains 'FAILED') { 'Finished with errors' } elseif ($Sync.Cancel) { 'Cancelled' } else { 'Finished' }
         # HTML/CSV report of what changed in SCCM (not for reading lists or status).
-        $area = @{ Publish = 'SCCM publish'; Deploy = 'SCCM deploy'; Members = 'Collection'; WinUpd = 'Windows updates to SCCM'; Rollouts = 'Pilot rollout'; VerCollection = 'Version scan collection'; VulnDeploy = 'Vulnerability remediation'; VulnPromote = 'Vulnerability remediation' }[$Action]
+        $area = @{ Publish = 'SCCM publish'; Deploy = 'SCCM deploy'; DetectFix = 'Detection method change'; Members = 'Collection'; WinUpd = 'Windows updates to SCCM'; Rollouts = 'Pilot rollout'; VerCollection = 'Version scan collection'; VulnDeploy = 'Vulnerability remediation'; VulnPromote = 'Vulnerability remediation' }[$Action]
         if ($area -and $summary -and -not $Cfg.NoReport -and -not ($Action -eq 'Members' -and $Deploy.DryRun)) {
             try {
                 $rows = foreach ($r in $summary) {

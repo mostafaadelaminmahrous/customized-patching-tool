@@ -18,13 +18,13 @@ trap {
     if ($HostPage -and -not $script:WindowStarted) { break }   # inside the main window: the main window reports it
     # After the window is open, an error must never open message box after message box: log it once and carry on.
     if ($script:WindowStarted) {
-        try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value ("{0:yyyy-MM-dd HH:mm:ss} error while running: {1}" -f (Get-Date), $_.Exception.Message) } catch { }
+        try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value ("{0:yyyy-MM-dd HH:mm:ss} error while running: {1}" -f (Get-Date), $_.Exception.Message) } catch { }
         try { Add-LogLine ("{0:yyyy-MM-dd HH:mm:ss} [ERROR] {1}" -f (Get-Date), $_.Exception.Message) } catch { }
         continue
     }
     $info = "{0:yyyy-MM-dd HH:mm:ss} SccmPublisher-GUI could not start: {1}`r`n  at {2}`r`n  PowerShell {3}, language mode {4}, {5}`r`n" -f (Get-Date), $_.Exception.Message,
         $_.InvocationInfo.PositionMessage, $PSVersionTable.PSVersion, $ExecutionContext.SessionState.LanguageMode, [Environment]::OSVersion.VersionString
-    try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value $info } catch { }
+    try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value $info } catch { }
     Write-Host $info -ForegroundColor Red
     try { [void][Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); [void][Windows.Forms.MessageBox]::Show($info, 'Customized Patching Tool could not start', 'OK', 'Error') } catch { }
     exit 1
@@ -39,17 +39,17 @@ $SccmCorePath = Join-Path $Root 'SccmCore.ps1'
 . (Join-Path $PSScriptRoot 'Branding.ps1')
 $Root = ConvertTo-PlainPath $Root   # \\server\share form when started from a network share
 if (-not $HostPage) { Enter-SingleInstance 'Sccm' }
-$SettingsFile = Get-SettingsFile $Root 'sccm-settings'   # sccm-settings.<COMPUTERNAME>.json
+$SettingsFile = Get-SettingsFile $script:CptData 'sccm-settings'   # sccm-settings.<COMPUTERNAME>.json
 $SettingsPath = $SettingsFile.Save
 
 # ---------------------------------------------------------------- settings
 # Every location defaults to the tool's own folder (or the main window's choice on this machine).
 $mainSettings = $null
-$mainFile = (Get-SettingsFile $Root 'settings').Load
+$mainFile = (Get-SettingsFile $script:CptData 'settings').Load
 if ($mainFile) { try { $mainSettings = Get-Content $mainFile -Raw | ConvertFrom-Json } catch { } }
 $cfg = [pscustomobject]@{
     Server = ''; SiteCode = ''; Share = ''; DPGroup = ''; UseCurrentAccount = $false; ConnectionMode = 'Auto'; SuppressRestart = $true; UserNotification = 'DisplayAll'
-    DownloadsFolder = $(if ($mainSettings.TargetFolder) { $mainSettings.TargetFolder } else { Join-Path $Root 'Downloads' })
+    DownloadsFolder = $(if ($mainSettings.TargetFolder) { $mainSettings.TargetFolder } else { Join-Path $script:CptData 'Downloads' })
     LogFolder = $(if ($mainSettings.LogFolder) { $mainSettings.LogFolder } else { '' })
     Products = [pscustomobject]@{}
 }
@@ -65,7 +65,7 @@ if ($mainSettings.TargetFolder) { $cfg.DownloadsFolder = $mainSettings.TargetFol
 if ($mainSettings.LogFolder) { $cfg.LogFolder = $mainSettings.LogFolder }
 # Settings copied from another computer may point to a drive this machine does not have.
 $script:PathNotes = @()
-foreach ($p in @(@('DownloadsFolder', (Join-Path $Root 'Downloads')), @('LogFolder', ''))) {
+foreach ($p in @(@('DownloadsFolder', (Join-Path $script:CptData 'Downloads')), @('LogFolder', ''))) {
     $r = Resolve-SavedPath $cfg.($p[0]) $p[1]
     if ($r.Changed) { $script:PathNotes += "$($cfg.($p[0])) does not exist on this computer, using $(if ($r.Path) { $r.Path } else { 'the default' }) instead." }
     $cfg.($p[0]) = $r.Path
@@ -75,7 +75,7 @@ foreach ($p in @(@('DownloadsFolder', (Join-Path $Root 'Downloads')), @('LogFold
 # Each SCCM server (own domain, site code, share, DP group, collections...) is a profile, saved in
 # sccm-profiles.json in the tool folder, so copying the folder to another server brings them all.
 # Passwords are never in that file (see Set-SccmCredentialProfile: one encrypted file per PC/user/profile).
-$ProfilesPath = Join-Path $Root 'sccm-profiles.json'
+$ProfilesPath = Join-Path $script:CptData 'sccm-profiles.json'
 $script:ProfileFields = 'Server', 'SiteCode', 'Share', 'DPGroup', 'DefaultFolder', 'UseCurrentAccount', 'ConnectionMode', 'SuppressRestart', 'UserNotification', 'DeadlineHours', 'AvailableAsap', 'DeadlineAsap', 'Products',
     'PilotEnabled', 'PilotCollection', 'PilotDays', 'PilotMaxFailPercent', 'RetireOld', 'KeepVersions', 'WinUpd'   # see SccmExtras-GUI.ps1
 $script:MachineDomain = try { (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).Domain } catch { $env:USERDNSDOMAIN }
@@ -302,7 +302,7 @@ $btnDeploy.Add_Click({ Show-DeployDialog @($script:LastPublished) })
 $btnSync = Add-Control $form Button @{ Text = 'Sync with download tab'; Location = '784,586'; Size = '170,32' }
 $tipDl.SetToolTip($btnSync, 'Reads the download tab''s installers folder, log folder and app list again, and refreshes the Downloaded column.')
 function Sync-FromDownloads {
-    $mf = (Get-SettingsFile $Root 'settings').Load
+    $mf = (Get-SettingsFile $script:CptData 'settings').Load
     $ms = $null; if ($mf) { try { $ms = Get-Content $mf -Raw | ConvertFrom-Json } catch { } }
     $before = $grid.Rows.Count
     if ($ms) {
@@ -509,7 +509,7 @@ function Save-Cfg {
     $script:ActiveProfile = $upd
     try { Write-Profiles $script:Profiles } catch { Add-LogLine ('{0:yyyy-MM-dd HH:mm:ss} [WARN] Could not save the server profiles to {1}: {2}' -f (Get-Date), $ProfilesPath, $_.Exception.Message) }
     # The installers folder and log folder are shared with the download window: save them there.
-    $mf = Get-SettingsFile $Root 'settings'
+    $mf = Get-SettingsFile $script:CptData 'settings'
     $m = $null
     if ($mf.Load) { try { $m = Get-Content $mf.Load -Raw | ConvertFrom-Json } catch { } }
     if (-not $m) { $m = [pscustomobject]@{} }
@@ -698,7 +698,7 @@ $script:TickBody = {
             if ($s.Lists) {
                 $script:Lists = $s.Lists
                 # The site's software update products, for the Windows updates page (kept for the next start).
-                if ($s.UpdateProducts) { try { @($s.UpdateProducts) | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $Root 'sccm-products.json') -Encoding UTF8 } catch { } }
+                if ($s.UpdateProducts) { try { @($s.UpdateProducts) | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $script:CptData 'sccm-products.json') -Encoding UTF8 } catch { } }
                 $cmbDP.Items.Clear(); $cmbDP.Items.AddRange(@($s.Lists.DPGroups))
                 $keep = $cmbFolder.Text; $cmbFolder.Items.Clear(); $cmbFolder.Items.AddRange(@($s.Lists.AppFolders | Where-Object { $_ })); $cmbFolder.Text = $keep
                 Set-ComboItems $colSrc @('(auto)') $s.Lists.Apps
@@ -1096,7 +1096,7 @@ $grid.Add_CellDoubleClick({
     param($s, $e)
     if ($e.RowIndex -lt 0) { return }
     if ($grid.Columns[$e.ColumnIndex].Name -eq 'Result' -and $grid.Rows[$e.RowIndex].Cells['Result'].Tag) { return }   # the failure details window opens instead
-    if ($grid.Columns[$e.ColumnIndex].Name -eq 'Publish') { return }
+    if ($grid.Columns[$e.ColumnIndex].Name -in 'Publish', 'Detection') { return }   # Detection: one click opens its own window
     Show-RowDetails $grid.Rows[$e.RowIndex]
 })
 function Show-RowDetails($row) {
@@ -1314,6 +1314,8 @@ Set-BrandButton $btnRun
 # While something runs: no Test and no connection changes (the connection box used to be disabled as a whole).
 $script:OrigSetBusy = ${function:Set-Busy}
 function Set-Busy([bool]$busy) { & $script:OrigSetBusy $busy; $btnTest.Enabled = -not $busy; $btnConn.Enabled = -not $busy; $cmbProfileTop.Enabled = -not $busy }
+# Detection methods: the Detection column, its window, the Detection check and pre-flight lines.
+. (Join-Path $PSScriptRoot 'Detection-GUI.ps1')
 $form.BackColor = [Drawing.Color]::White
 Update-ProfileList
 Update-ConnChip
@@ -1337,6 +1339,6 @@ if ($HostPage) {
     return
 }
 Set-Branding $form 'Publish to SCCM'
-Hide-ConsoleWindow
 $script:WindowStarted = $true
+if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $form 'Sccm' }   # tool icon in the taskbar
 [void]$form.ShowDialog()

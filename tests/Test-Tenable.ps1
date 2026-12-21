@@ -3,6 +3,8 @@
 # Writes tests\results\tenable-results.txt and screenshots tests\results\tenable-*.png.
 # Registry fixes are tested in a sandbox key under HKCU\SOFTWARE\CPT-Test (deleted at the end), never in HKLM.
 $ErrorActionPreference = 'Stop'
+# Saved files of this test run go to a temporary folder, not this PC's %ProgramData%\CustomizedPatchingTool.
+$env:CPT_DATA = Join-Path $env:TEMP ("cpt-data-" + [IO.Path]::GetFileNameWithoutExtension($PSCommandPath) + "-$PID")
 $root = Split-Path -Parent $PSScriptRoot
 $data = Join-Path $PSScriptRoot 'data'
 $out = Join-Path $PSScriptRoot 'results'

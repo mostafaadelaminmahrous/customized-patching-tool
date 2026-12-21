@@ -4,12 +4,16 @@
 #   Write-RunReport        : writes an HTML page and a CSV file for one run into <log folder>\Reports
 #   Send-RunNotification   : sends the run summary by email (SMTP) and/or to a Microsoft Teams channel
 #
-# Settings are saved in notify-settings.json in the tool folder (so they travel with the tool).
+# Settings are saved in notify-settings.json in %ProgramData%\CustomizedPatchingTool.
 # The SMTP password, when one is needed, is saved encrypted with Windows DPAPI per PC and user
 # (notify-credential.<PC>.<user>.xml), like the SCCM account. It is never in the JSON file.
 
-$script:NotifyPath = Join-Path $PSScriptRoot 'notify-settings.json'
-$script:NotifyCredentialPath = Join-Path $PSScriptRoot ("notify-credential.{0}.{1}.xml" -f $env:COMPUTERNAME, $env:USERNAME)
+# Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
+# so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
+if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
+$script:CptData = if (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) { Get-CptDataFolder } else { $PSScriptRoot }
+$script:NotifyPath = Join-Path $script:CptData 'notify-settings.json'
+$script:NotifyCredentialPath = Join-Path $script:CptData ("notify-credential.{0}.{1}.xml" -f $env:COMPUTERNAME, $env:USERNAME)
 
 function Get-NotifySettings {
     $n = [pscustomobject]@{
@@ -65,7 +69,7 @@ function Write-RunReport {
     $base = Join-Path $dir ("RunReport_{0}_{1}" -f $stamp, ($Kind -replace '[^\w\-]', ''))
     $Rows | Select-Object Area, Item, Before, After, Result, Details | Export-Csv -LiteralPath "$base.csv" -NoTypeInformation -Encoding UTF8
     $company = ''
-    $bf = Join-Path $PSScriptRoot 'branding.json'
+    $bf = Join-Path $script:CptData 'branding.json'
     if (Test-Path -LiteralPath $bf) { try { $company = (Get-Content -LiteralPath $bf -Raw | ConvertFrom-Json).Company } catch { } }
     $html = Get-ReportHtml -Title $Title -Rows $Rows -Company $company
     [IO.File]::WriteAllText("$base.html", $html, [Text.Encoding]::UTF8)

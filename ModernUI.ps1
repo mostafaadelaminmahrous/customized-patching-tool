@@ -10,7 +10,7 @@
 .PARAMETER Probe
     Tests only: a folder. The window opens off screen, saves a PNG of every page there and closes.
 .PARAMETER Page
-    Open on this page: Dashboard, WinUpd, Apps, Publish, Scan, Status, Pilot, Members, Vuln, Schedule or Settings.
+    Open on this page: Dashboard, WinUpd, Apps, Publish, Scan, Status, Pilot, Members, Vuln, Schedule, Settings, Health or Cve.
     Scan, Status and Members also open their window (the SCCM console's right-click menu uses this,
     see Install-ConsoleExtension.ps1). If the tool is already open, that window is used.
 .PARAMETER App
@@ -25,14 +25,14 @@
 param([string]$Probe = '', [string]$Page = '', [string]$App = '', [string]$Collection = '', [string]$SiteServer = '', [string]$SiteNamespace = '')
 trap {
     if ($script:WindowStarted) {
-        try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value ("{0:yyyy-MM-dd HH:mm:ss} error while running (modern window): {1}" -f (Get-Date), $_.Exception.Message) } catch { }
+        try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value ("{0:yyyy-MM-dd HH:mm:ss} error while running (modern window): {1}" -f (Get-Date), $_.Exception.Message) } catch { }
         try { Add-LogLine ("{0:yyyy-MM-dd HH:mm:ss} [ERROR] {1}" -f (Get-Date), $_.Exception.Message) } catch { }
         continue
     }
     if ($Probe) { break }
     $info = "{0:yyyy-MM-dd HH:mm:ss} ModernUI could not start: {1}`r`n  at {2}`r`n  PowerShell {3}, language mode {4}, {5}`r`n" -f (Get-Date), $_.Exception.Message,
         $_.InvocationInfo.PositionMessage, $PSVersionTable.PSVersion, $ExecutionContext.SessionState.LanguageMode, [Environment]::OSVersion.VersionString
-    try { Add-Content -Path (Join-Path $PSScriptRoot 'startup-error.log') -Value $info } catch { }
+    try { Add-Content -Path (& { $d = if ($env:CPT_DATA) { $env:CPT_DATA } elseif ($env:ProgramData) { Join-Path $env:ProgramData 'CustomizedPatchingTool' } else { $PSScriptRoot }; [void](New-Item -ItemType Directory -Force -Path $d -ErrorAction SilentlyContinue); Join-Path $d 'startup-error.log' }) -Value $info } catch { }
     Write-Host $info -ForegroundColor Red
     try { [void][Reflection.Assembly]::LoadWithPartialName('System.Windows.Forms'); [void][Windows.Forms.MessageBox]::Show("$info`r`nYou can still use the classic window: CustomizedPatchingTool.cmd", 'Customized Patching Tool could not start', 'OK', 'Error') } catch { }
     exit 1
@@ -80,8 +80,8 @@ if ($Page) {
     }
 }
 if (-not $Probe) { Enter-SingleInstance 'Main' }   # the classic and the modern window share settings: one at a time
-$SettingsFile = Get-SettingsFile $Root 'settings'
-$PrefFile = Join-Path $Root 'modern-ui.json'
+$SettingsFile = Get-SettingsFile $script:CptData 'settings'
+$PrefFile = Join-Path $script:CptData 'modern-ui.json'
 if ($Probe) {   # tests never change the tool's own settings
     New-Item -ItemType Directory -Force -Path $Probe | Out-Null
     $SettingsFile = [pscustomobject]@{ Load = $null; Save = (Join-Path $Probe 'settings.probe.json') }
@@ -91,7 +91,7 @@ $ProductInfo = $script:ProductCatalog
 
 # ---------------------------------------------------------------- settings (same file and fields as the classic window)
 $settings = [pscustomobject]@{
-    TargetFolder = Join-Path $Root 'Downloads'; OfficeConfig = Join-Path $Root 'Configuration.xml'; LogFolder = ''
+    TargetFolder = Join-Path $script:CptData 'Downloads'; OfficeConfig = Join-Path $script:CptData 'Configuration.xml'; LogFolder = ''
     Products = @($ProductInfo.Keys); Catalog = @()
     WinOS = @('Win11-24H2', 'Win11-25H2', 'Srv2022', 'Srv2019'); WinTypes = @('LCU', 'NET', 'SSU', 'Defender'); WinProducts = @()
     KeepPrevious = $false
@@ -103,7 +103,7 @@ if ($SettingsFile.Load) {
     } catch { }
 }
 $script:PathNotes = @()
-foreach ($p in @(@('TargetFolder', (Join-Path $Root 'Downloads')), @('OfficeConfig', (Join-Path $Root 'Configuration.xml')), @('LogFolder', ''))) {
+foreach ($p in @(@('TargetFolder', (Join-Path $script:CptData 'Downloads')), @('OfficeConfig', (Join-Path $script:CptData 'Configuration.xml')), @('LogFolder', ''))) {
     $r = Resolve-SavedPath $settings.($p[0]) $p[1]
     if ($r.Changed) { $script:PathNotes += "$($settings.($p[0])) does not exist on this computer, using $(if ($r.Path) { $r.Path } else { 'the default' }) instead." }
     $settings.($p[0]) = $r.Path
@@ -118,7 +118,9 @@ function Set-PrefValue([string]$Name, $Value) { $Pref | Add-Member -NoteProperty
 $xamlText = [IO.File]::ReadAllText((Join-Path $Root 'ModernUI.xaml'))
 $win = [Windows.Markup.XamlReader]::Parse($xamlText)
 $El = @{}
-foreach ($m in [regex]::Matches($xamlText, 'x:Name="(\w+)"')) { $n = $m.Groups[1].Value; if ($n -ne 'b') { $El[$n] = $win.FindName($n) } }
+foreach ($m in [regex]::Matches($xamlText, 'x:Name="(\w+)"')) { $n = $m.Groups[1].Value; if ($n -notin 'b', 'bar', 'Shine', 'PART_Track', 'PART_Indicator') { $El[$n] = $win.FindName($n) } }   # names inside templates are not window elements
+. (Join-Path $Root 'ModernMotion.ps1')   # Test-Motion, Start-PageEntrance, Set-CountUp, Update-DonutChart, Update-BarChart
+$script:CardStyle = $win.Resources['Card']
 # WinForms windows opened from here (schedule, SCCM tools, Tenable) use this window as their owner.
 $script:Owner = New-Object Windows.Forms.NativeWindow
 $form = $script:Owner | Add-Member -NotePropertyName Font -NotePropertyValue (New-Object Drawing.Font('Segoe UI', 9)) -PassThru
@@ -182,8 +184,8 @@ function Set-Theme {
         } catch { }
     } else { $El.LogoBox.ClearValue([Windows.Controls.Border]::BackgroundProperty); $El.LogoBox.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Accent') }
     $El.FooterLeft.Text = "$(if ($b.Company) { "$($b.Company)  |  " })Tool folder: $Root"
-    foreach ($rows in @($script:WinRows, $script:StdRows, $script:Added, $script:AttnRows, $script:ListRows, $script:ToolRows)) { Update-PillColors $rows }
-    foreach ($g in 'WinGrid', 'AppsGrid', 'AttnGrid', 'ListGrid', 'ToolGrid') { try { $El[$g].Items.Refresh() } catch { } }
+    foreach ($rows in @($script:WinRows, $script:StdRows, $script:Added, $script:AttnRows, $script:ListRows, $script:ToolRows, $script:SwWinRows, $script:SwAppRows, $El.SwResult.ItemsSource)) { Update-PillColors $rows }
+    foreach ($g in 'WinGrid', 'AppsGrid', 'AttnGrid', 'ListGrid', 'ToolGrid', 'SwGrid', 'SwResult') { try { $El[$g].Items.Refresh() } catch { } }
 }
 
 # ---------------------------------------------------------------- small helpers
@@ -280,6 +282,11 @@ $El.SetSave.Add_Click({
         Show-Toast 'Settings saved' '' 'good'
     } catch { $El.SetMsg.Text = "Not saved: $($_.Exception.Message)" }
 })
+# Motion: pages slide in, numbers count up, charts grow, progress bars shine. Off here or when Windows animations are off.
+$El.SetMotion.IsChecked = (Get-PrefValue 'Motion' $true) -ne $false
+function Set-MotionLook { $win.Resources['ShineOpacity'] = [double]$(if (Test-Motion) { 1 } else { 0 }) }
+$El.SetMotion.Add_Click({ Set-PrefValue 'Motion' ([bool]$El.SetMotion.IsChecked); Save-Pref; Set-MotionLook; if ($El.SetMotion.IsChecked) { Start-PageEntrance $El.PageSettings } })
+Set-MotionLook
 $El.SetReports.Add_Click({ Show-NotifyDialog })
 $El.SetClassic.Add_Click({
     if ($script:sync -and -not $script:sync.Done) { Show-Toast 'A run is still going' 'Wait until it finishes, then open the classic window.' 'warn'; return }
@@ -290,7 +297,7 @@ $El.SetClassic.Add_Click({
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
     NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'; NavCve = 'PageCve'
-    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavWinToSccm = 'PageTool'; NavSccmLog = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
+    NavScan = 'PageTool'; NavDetect = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavWinToSccm = 'PageSwUpd'; NavSccmLog = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
 function Show-Page([string]$Nav) {
@@ -298,12 +305,16 @@ function Show-Page([string]$Nav) {
     if ($prev -eq 'NavPublish' -and $Nav -ne 'NavPublish') { Read-FromSccm }
     foreach ($p in @($script:Pages.Values | Select-Object -Unique)) { $El[$p].Visibility = 'Collapsed' }
     $El[$script:Pages[$Nav]].Visibility = 'Visible'
+    Start-PageEntrance $El[$script:Pages[$Nav]]
     if (-not $El[$Nav].IsChecked) { $El[$Nav].IsChecked = $true }
     switch ($Nav) {
         'NavDashboard' { Update-Dashboard }
-        'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { } } }
+        'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { }; Update-PubPage -Force } }
         'NavSettings' { $El.SetMsg.Text = '' }
-        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents' }
+        'NavWinToSccm' { Show-SwUpdPage }
+        'NavWinUpd' { Update-WinStrip }
+        'NavApps' { Update-AppsStrip }
+        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents'; Update-HealthStrip; Update-HealthAgents }
         'NavHealthPorts' { Initialize-Health; Select-HealthTab 'Ports' }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
     }
@@ -327,11 +338,13 @@ function Initialize-Sccm {
         # Its tools are in the menu on the left here (SCCM TOOLS), so the screen's own Tools button is hidden.
         & $script:SccmModule { if ($btnTools) { $btnTools.Visible = $false } }
         & $script:SccmModule { param($h) $script:GetWinItemsHook = $h } { , @(@($script:WinItems), (Get-WinSelection).Month) }
+        if ($script:PubTimer) { $script:PubTimer.Start() }
         return $true
     } catch {
         $script:SccmError = $_.Exception.Message
         $El.SccmHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
             Text = "The SCCM screen could not be loaded here:`n$($script:SccmError)`n`nYou can still open it on its own with Start-SccmPublisher.cmd." }
+        $El.SccmHostBox.Height = 140; $El.SccmHostBox.BorderThickness = '1'
         return $false
     }
 }
@@ -339,9 +352,239 @@ function Initialize-Sccm {
 # "Agent health" and its sub-item "Port check" in the menu open the same page on another tab.
 $script:HealthModule = $null
 function Select-HealthTab([string]$Name) {
-    if (-not $script:HealthModule) { return }
+    if (-not $script:HealthModule) { Show-HealthView; return }
     try { & $script:HealthModule { param($n) Select-ChTab $n } $Name } catch { }
+    Show-HealthView
 }
+# All agents is drawn here (WPF); the live check and the port check are their screens, hosted.
+function Show-HealthView {
+    $i = if ($script:HealthModule) { try { & $script:HealthModule { $chTabs.SelectedIndex } } catch { 0 } } else { -1 }
+    $El.HealthAgents.Visibility = if ($i -eq 0) { 'Visible' } else { 'Collapsed' }
+    $El.HealthLive.Visibility = if ($i -eq 1) { 'Visible' } else { 'Collapsed' }
+    $El.HealthPorts.Visibility = if ($i -eq 2) { 'Visible' } else { 'Collapsed' }
+    $El.HealthHostBox.Visibility = if ($i -lt 0) { 'Visible' } else { 'Collapsed' }
+    if ($i -eq 1) { Sync-LiveForm; Update-HealthLive }
+    if ($i -eq 2) { Sync-PortForm; Update-HealthPorts }
+    $chip = switch ($i) { 1 { 'HTabLive' } 2 { 'HTabPorts' } default { 'HTabAgents' } }
+    if (-not $El[$chip].IsChecked) { $script:HealthChipSync = $true; $El[$chip].IsChecked = $true; $script:HealthChipSync = $false }
+    $El.HTabAgents.Parent.Visibility = if ($script:HealthModule) { 'Visible' } else { 'Collapsed' }
+}
+foreach ($c in @(@('HTabAgents', 'Agents'), @('HTabLive', 'Live'), @('HTabPorts', 'Ports'))) {
+    $El[$c[0]].Tag = $c[1]
+    $El[$c[0]].Add_Checked({ param($s) if (-not $script:HealthChipSync) { Sync-LiveForm -ToModule; Sync-PortForm -ToModule; Select-HealthTab $s.Tag; foreach ($v in 'HealthAgents', 'HealthLive', 'HealthPorts') { if ($El[$v].Visibility -eq 'Visible') { Start-PageEntrance $El[$v] } } } })
+}
+function ConvertTo-AgDate($d) { if ($d) { try { $x = [datetime]$d; if ($x.Date -eq (Get-Date).Date) { 'Today ' + $x.ToString('HH:mm') } else { $x.ToString('d MMM yyyy') } } catch { '-' } } else { '-' } }
+# The All agents view: ring, problems by kind, the list.
+function Update-HealthAgents {
+    if (-not $script:HealthModule) { return }
+    $all = @(& $script:HealthModule { @($script:AgRows) })
+    $src = & $script:HealthModule { $script:AgSource }
+    $c = if ($all.Count) { & $script:HealthModule { Get-SccmAgentCounts $script:AgRows } } else { $null }
+    $good = ConvertTo-Brush (Get-PillColor 'good')[1]
+    if ($c -and $c.Total) {
+        Update-DonutChart $El.AgDonut ($c.Healthy / $c.Total) "$([int][Math]::Round(100 * $c.Healthy / $c.Total))%" 'healthy' $good 112 12
+        Set-CountUp $El.AgTotal $c.Total; $El.AgSource.Text = $src
+        Update-RowBars $El.AgChart @(@('No agent', $c.NoAgent, 'bad'), @('Inactive', $c.Inactive, 'bad'), @('Check failed', $c.CheckFailed, 'bad'), @('Stale', $c.Stale, 'warn'), @('Old version', $c.OldVersion, 'warn'))
+    } else {
+        Update-DonutChart $El.AgDonut 0 '-' 'not read yet' $good 112 12
+        $El.AgTotal.Text = '-'; $El.AgSource.Text = 'Read from SCCM to see them'
+        Update-RowBars $El.AgChart @(@('No agent', 0, 'bad'), @('Inactive', 0, 'bad'), @('Check failed', 0, 'bad'), @('Stale', 0, 'warn'), @('Old version', 0, 'warn'))
+    }
+    $find = $El.AgFind.Text.Trim(); $order = @{ Bad = 0; Warn = 1; Ok = 2 }
+    $rows = @($(foreach ($r in @($all | Sort-Object { $order[[string]$_.Level] }, Name)) {
+        if ($El.AgProblemsOnly.IsChecked -and $r.Level -eq 'Ok') { continue }
+        if ($find -and $r.Name -notlike "*$find*" -and $r.Status -notlike "*$find*" -and $r.OS -notlike "*$find*") { continue }
+        $st = [string]$r.Status; if (@($r.Issues).Count -gt 1) { $st += " (+$(@($r.Issues).Count - 1))" }
+        $o = [pscustomobject]@{ Name = $r.Name; Fix = $r.Fix; Version = $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }); Contact = (ConvertTo-AgDate $r.LastActive); Online = $r.Online; OS = $r.OS; Row = $r }
+        Set-Pill $o $st $(switch ([string]$r.Level) { 'Bad' { 'bad' } 'Warn' { 'warn' } default { 'good' } }); $o
+    }) | Select-Object -First 5000)
+    $script:AgViewRows = $rows
+    $El.AgGrid.ItemsSource = @($rows)
+    $El.AgShown.Text = if ($all.Count) { "Agents ($($rows.Count) of $($all.Count) shown)" } else { 'Agents' }
+    $El.AgEmpty.Visibility = if ($rows) { 'Collapsed' } else { 'Visible' }
+    if ($all.Count -and -not $rows) { $El.AgEmpty.Text = 'No agent matches. Untick Problems only or clear the search.' }
+    foreach ($b in 'AgLive', 'AgPorts', 'AgCopy', 'AgExport') { $El[$b].IsEnabled = [bool]$all.Count }
+}
+# The live check view: summary bar and the machines checked so far.
+function Update-HealthLive {
+    if (-not $script:HealthModule) { return }
+    $st = & $script:HealthModule { @(@($script:ChItems.ToArray()), [bool]$script:ChJob, $(if ($script:ChJob) { @($script:ChJob.Jobs).Count } else { 0 }), $(if ($script:ChJob) { @($script:ChJob.Jobs | Where-Object Done).Count } else { 0 })) }
+    $items = @($st[0]); $busy = $st[1]
+    $n = @{ Ok = 0; Bad = 0; Warn = 0; Offline = 0 }; foreach ($it in $items) { $n[[string]$it.Verdict.Level]++ }
+    Update-StackBar $El.LiveStrip @(@('good', 'Healthy', $n.Ok), @('warn', 'Warning', $n.Warn), @('bad', 'Broken', $n.Bad), @('none', 'Offline', $n.Offline)) $(if ($items) { "$($items.Count) machine(s) checked" } else { 'Nothing checked yet' })
+    $order = @{ Bad = 0; Offline = 1; Warn = 2; Ok = 3 }
+    $rows = @(foreach ($it in @($items | Sort-Object { $order[[string]$_.Verdict.Level] }, { $_.Raw.Name })) {
+        $r = $it.Raw; $v = $it.Verdict
+        if ($El.LiveProblemsOnly.IsChecked -and $v.Level -eq 'Ok') { continue }
+        $stt = [string]$v.Status; if (@($v.Issues).Count -gt 1) { $stt += " (+$(@($v.Issues).Count - 1))" }
+        $o = [pscustomobject]@{ Name = $r.Name; IP = $r.IP; Fix = (@($v.Issues | ForEach-Object Fix) -join '  |  '); Version = $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }); Site = $(if ($r.SiteCode) { $r.SiteCode } else { '-' })
+            Policy = (ConvertTo-AgDate $r.LastPolicy); Wmi = $(if ($null -eq $r.CcmWmiOk) { '-' } elseif ($r.CcmWmiOk) { 'OK' } else { 'Broken' }); Mp = $(if ($null -eq $r.MpPing) { '-' } elseif ($r.MpPing) { 'OK' } else { 'Fail' })
+            Disk = $(if ($null -ne $r.DiskFreePercent) { "$($r.DiskFreeGB) GB ($($r.DiskFreePercent)%)" } else { '-' }); Reboot = $(if ($null -eq $r.RebootPending) { '-' } elseif ($r.RebootPending) { 'Yes' } else { 'No' }); Item = $it }
+        Set-Pill $o $stt $(switch ([string]$v.Level) { 'Bad' { 'bad' } 'Warn' { 'warn' } 'Offline' { 'none' } default { 'good' } }); $o })
+    $El.LiveGrid.ItemsSource = @($rows)
+    $El.LiveEmpty.Visibility = if ($rows) { 'Collapsed' } else { 'Visible' }
+    if ($items -and -not $rows) { $El.LiveEmpty.Text = 'Every machine is healthy. Untick Problems only to see them.' }
+    foreach ($b in 'LiveStart', 'LiveRepair', 'LivePolicy', 'LiveCopy', 'LivePorts', 'LiveExport') { $El[$b].IsEnabled = [bool]$items -and -not $busy }
+    $El.LiveRun.IsEnabled = -not $busy; $El.LiveStop.IsEnabled = $busy
+    $El.LiveBusy.Visibility = if ($busy) { 'Visible' } else { 'Collapsed' }
+    if ($busy -and $st[2]) { Set-ProgressValue $El.LiveBusy (100.0 * $st[3] / $st[2]) }
+    $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text }
+}
+function Update-LiveCount { $c = @(($El.LiveHosts.Text -split '[\r\n,;]+') | Where-Object { $_.Trim() }).Count; $El.LiveCount.Text = "$c machine(s)" }
+# Copies the live check settings between this view and that screen (which keeps and saves them).
+function Sync-LiveForm([switch]$ToModule) {
+    if (-not $script:HealthModule) { return }
+    if ($ToModule) {
+        if (-not $script:LiveLoaded) { return }   # never overwrite the saved list with an empty box
+        & $script:HealthModule { param($h, $s, $d) $chTxtHosts.Text = $h; $chTxtSite.Text = $s; if ($chNumDays.Value -ne $d) { $chNumDays.Value = $d } } ($El.LiveHosts.Text -replace '\r?\n', "`r`n") $El.LiveSite.Text.Trim() (Get-AgDays $El.LiveDays.Text 90 7)
+    } else {
+        $v = & $script:HealthModule { @($chTxtHosts.Text, $chTxtSite.Text, [int]$chNumDays.Value, $chLblRunAs.Text) }
+        $El.LiveHosts.Text = $v[0]; $El.LiveSite.Text = $v[1]; $El.LiveDays.Text = [string]$v[2]; $El.LiveAccount.Text = $v[3]; Update-LiveCount
+        $script:LiveLoaded = $true
+    }
+}
+$El.LiveHosts.Add_TextChanged({ Update-LiveCount })
+foreach ($t in 'LiveHosts', 'LiveSite', 'LiveDays') { $El[$t].Add_LostFocus({ Sync-LiveForm -ToModule }) }
+$El.LiveRun.Add_Click({ Sync-LiveForm -ToModule; & $script:HealthModule { Start-ChCheck }; Update-HealthLive })
+$El.LiveStop.Add_Click({ & $script:HealthModule { Stop-ChPool; Set-ChStatus 'Stopped.' }; Update-HealthLive })
+$El.LiveRunAs.Add_Click({ & $script:HealthModule { & $script:ChRunAs }; Sync-LiveForm; Sync-AgForm })
+$El.LiveImport.Add_Click({ Sync-LiveForm -ToModule; & $script:HealthModule { Import-HostsInto $chTxtHosts }; Sync-LiveForm; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.LiveClear.Add_Click({ $El.LiveHosts.Clear(); [void]$El.LiveHosts.Focus() })
+$El.LiveProblemsOnly.Add_Click({ Update-HealthLive })
+foreach ($a in @(@('LiveStart', 'StartService', 'Start the SCCM agent service (CcmExec) on these machines?'), @('LiveRepair', 'Repair', 'Repair the SCCM client on these machines? It takes 10-20 minutes; check again afterwards.'), @('LivePolicy', 'Policy', 'Trigger machine policy, policy evaluation and hardware inventory on these machines?'))) {
+    $El[$a[0]].Tag = $a
+    $El[$a[0]].Add_Click({ param($s)
+        $sel = @($El.LiveGrid.SelectedItems | ForEach-Object { $_.Item })
+        & $script:HealthModule { param($act, $q, $items) Invoke-ChAction $act $q $items } $s.Tag[1] $s.Tag[2] $sel
+        Update-HealthLive
+    })
+}
+$El.LiveCopy.Add_Click({ & $script:HealthModule { Copy-ChProblems }; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.LivePorts.Add_Click({ & $script:HealthModule { Send-ChToPorts }; Show-HealthView })
+$El.LiveExport.Add_Click({ & $script:HealthModule { Export-ChReport }; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
+# The port check view: summary bar, a heat grid (one colored cell per port) and the ticket text.
+function Update-HealthPorts {
+    if (-not $script:HealthModule) { return }
+    $st = & $script:HealthModule { @(@($script:PtRows), @($script:PtPorts), [bool]($script:PtSync -and -not $script:PtSync.Done), $(if ($script:PtSync) { $script:PtSync.Count } else { 0 }), $(if ($script:PtSync) { $script:PtSync.Total } else { 0 }), $ptTxtTicket.Text, $chStatus.Text) }
+    $rows = @($st[0]); $ports = @($st[1]); $busy = $st[2]
+    $vs = @(& $script:HealthModule { foreach ($r in @($script:PtRows)) { Get-PortScanVerdict $r $script:PtPorts } })
+    $pairs = @(for ($i = 0; $i -lt $rows.Count; $i++) { [pscustomobject]@{ R = $rows[$i]; V = $vs[$i] } })
+    $bad = @($pairs | Where-Object { $_.V.Level -eq 'Bad' }).Count
+    $off = @($pairs | Where-Object { $_.V.Level -in 'Offline', 'Unknown' }).Count
+    Update-StackBar $El.PortStrip @(@('good', 'All open', ($rows.Count - $bad - $off)), @('bad', 'Closed ports', $bad), @('none', 'Offline or not found', $off)) $(if ($rows) { "$($rows.Count) check(s)$(if (@($rows | ForEach-Object From | Select-Object -Unique).Count) { ' from ' + (@($rows | ForEach-Object From | Select-Object -Unique) -join ', ') })" } else { 'Nothing checked yet' })
+    # Columns: machine, IP (and the server when several), one per port, the result.
+    $g = $El.PortGrid; $g.Columns.Clear()
+    $multi = @($rows | ForEach-Object From | Select-Object -Unique).Count -gt 1
+    $text = { param($h, $b, $w) $c = New-Object Windows.Controls.DataGridTextColumn -Property @{ Header = $h; Binding = (New-Object Windows.Data.Binding($b)); Width = $w }; $g.Columns.Add($c) }
+    if ($multi) { & $text 'From' 'From' 110 }
+    & $text 'Machine' 'Name' 130; & $text 'IP' 'IP' 100
+    $cell = { param($h, $k, $w, $tip)
+        $x = "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Border Background='{Binding ${k}Bg}' CornerRadius='9' Padding='8,1' HorizontalAlignment='Center' ToolTip='{Binding ${k}Tip}'><TextBlock Text='{Binding $k}' Foreground='{Binding ${k}Fg}' FontSize='11' FontWeight='SemiBold'/></Border></DataTemplate>"
+        $c = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = $h; Width = $w; CellTemplate = [Windows.Markup.XamlReader]::Parse($x) }
+        if ($tip) { $hs = New-Object Windows.Controls.TextBlock -Property @{ Text = $h; ToolTip = $tip }; $c.Header = $hs }
+        $g.Columns.Add($c) }
+    $keys = @{}; $i = 0
+    foreach ($p in $ports) { $k = "P$i"; $keys[$p.Key] = $k; $i++; & $cell $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { [string]$p.Port }) $k 74 "$($p.Label): $($p.Purpose)" }
+    & $cell 'Result' 'Res' 170 ''
+    $out = @(foreach ($pr in @($pairs | Sort-Object { $_.R.Name }, { $_.R.From })) {
+        $r = $pr.R; $v = $pr.V
+        if ($El.PortClosedOnly.IsChecked -and $v.Level -eq 'Ok') { continue }
+        $h = [ordered]@{ From = $r.From; Name = $r.Name; IP = $(if ($r.IP) { $r.IP } else { '-' }) }
+        foreach ($p in $ports) {
+            $k = $keys[$p.Key]; $s = $r.Ports[$p.Key]
+            $t = if (-not $s) { '-' } elseif ($s.Status -eq 'Open') { 'Open' } elseif ($s.Status -eq 'Closed') { 'Closed' } else { '?' }
+            $kind = if ($t -eq 'Open') { 'good' } elseif ($t -eq 'Closed' -and $v.Level -ne 'Offline') { 'bad' } else { 'none' }
+            $c = Get-PillColor $kind; $h[$k] = $t; $h["${k}Bg"] = $c[0]; $h["${k}Fg"] = $c[1]; $h["${k}Tip"] = $(if ($s) { "$($p.Label) $($p.Name): $($s.Detail)" } else { '' })
+        }
+        $c = Get-PillColor $(switch ($v.Level) { 'Ok' { 'good' } 'Bad' { 'bad' } default { 'none' } })
+        $h.Res = $v.Text; $h.ResBg = $c[0]; $h.ResFg = $c[1]; $h.ResTip = ''
+        [pscustomobject]$h })
+    $g.ItemsSource = @($out)
+    $El.PortEmpty.Visibility = if ($out) { 'Collapsed' } else { 'Visible' }
+    if ($rows -and -not $out) { $El.PortEmpty.Text = 'Every port is open. Untick Closed only to see them.' }
+    $El.PortTicket.Text = $st[5]
+    $El.PortCopy.IsEnabled = $El.PortExport.IsEnabled = [bool]$rows
+    $El.PortRun.IsEnabled = -not $busy
+    $El.PortBusy.Visibility = if ($busy) { 'Visible' } else { 'Collapsed' }
+    if ($busy -and $st[4]) { Set-ProgressValue $El.PortBusy (100.0 * $st[3] / $st[4]) }
+    $El.PortStatus.Text = $st[6]
+}
+function Update-PortCount { $c = @(($El.PortHosts.Text -split '[\r\n,;]+') | Where-Object { $_.Trim() }).Count; $El.PortCount.Text = "$c client(s)" }
+# Copies the port check settings between this view and that screen (which keeps and saves them).
+function Sync-PortForm([switch]$ToModule) {
+    if (-not $script:HealthModule) { return }
+    if ($ToModule) {
+        if (-not $script:PortLoaded) { return }
+        $on = @($El.PortList.Children | Where-Object IsChecked | ForEach-Object Tag)
+        & $script:HealthModule { param($h, $srv, $fromSrv, $t, $on)
+            $ptTxtHosts.Text = $h; $ptTxtServer.Text = $srv; $ptRadServer.Checked = $fromSrv; $ptRadLocal.Checked = -not $fromSrv
+            if ($ptNumTimeout.Value -ne $t) { $ptNumTimeout.Value = $t }
+            for ($i = 0; $i -lt $ptPorts.Items.Count; $i++) { $ptPorts.SetItemChecked($i, ($on -contains $script:ServerToClientPorts[$i].Key)) }
+        } ($El.PortHosts.Text -replace '\r?\n', "`r`n") ($El.PortServers.Text -replace '\r?\n', "`r`n") ([bool]$El.PortFromServer.IsChecked) (Get-AgDays $El.PortTimeout.Text 10000 2000) $on
+    } else {
+        $v = & $script:HealthModule { @($ptTxtHosts.Text, $ptTxtServer.Text, $ptRadServer.Checked, [int]$ptNumTimeout.Value, @($script:ServerToClientPorts), @(for ($i = 0; $i -lt $ptPorts.Items.Count; $i++) { $ptPorts.GetItemChecked($i) })) }
+        $El.PortHosts.Text = $v[0]; $El.PortServers.Text = $v[1]; $El.PortFromServer.IsChecked = $v[2]; $El.PortFromLocal.IsChecked = -not $v[2]; $El.PortTimeout.Text = [string]$v[3]
+        $El.PortFromLocal.Content = "This computer ($env:COMPUTERNAME)"
+        $El.PortList.Children.Clear(); $i = 0
+        foreach ($p in @($v[4])) {
+            $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { "$($p.Port)" }); Tag = $p.Key; IsChecked = [bool]@($v[5])[$i]; Margin = '0,0,12,6'; ToolTip = "$($p.Label) $($p.Name): $($p.Purpose)" }
+            [void]$El.PortList.Children.Add($cb); $i++
+        }
+        Update-PortCount
+        $script:PortLoaded = $true
+    }
+}
+$El.PortHosts.Add_TextChanged({ Update-PortCount })
+foreach ($t in 'PortHosts', 'PortServers', 'PortTimeout') { $El[$t].Add_LostFocus({ Sync-PortForm -ToModule }) }
+$El.PortRun.Add_Click({ Sync-PortForm -ToModule; & $script:HealthModule { Start-PtCheck }; Update-HealthPorts })
+$El.PortImport.Add_Click({ Sync-PortForm -ToModule; & $script:HealthModule { Import-HostsInto $ptTxtHosts }; Sync-PortForm; $El.PortStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.PortClear.Add_Click({ $El.PortHosts.Clear(); [void]$El.PortHosts.Focus() })
+$El.PortClosedOnly.Add_Click({ Update-HealthPorts })
+$El.PortCopy.Add_Click({ try { [Windows.Clipboard]::SetText($El.PortTicket.Text); Show-Toast 'Ticket text copied' 'Paste it into the ticket for the security team.' 'good' } catch { $El.PortTicket.SelectAll(); [void]$El.PortTicket.Focus(); Show-Toast 'Another program holds the clipboard' 'The text is selected: press Ctrl+C.' 'warn' } })
+$El.PortExport.Add_Click({ & $script:HealthModule { Export-PtReport }; $El.PortStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.PortClient.Add_Click({ & $script:HealthModule { Copy-PtClientTool }; $El.PortStatus.Text = & $script:HealthModule { $chStatus.Text } })
+# Selected rows, else every row with a problem.
+function Get-AgViewTargets {
+    $sel = @($El.AgGrid.SelectedItems | ForEach-Object { $_.Row })
+    if ($sel.Count -gt 1) { return $sel }
+    @(& $script:HealthModule { @($script:AgRows) } | Where-Object Level -ne 'Ok')
+}
+function Get-AgDays([string]$Text, [int]$Max, [int]$Default) { $n = 0; if ([int]::TryParse($Text.Trim(), [ref]$n)) { [Math]::Max(1, [Math]::Min($Max, $n)) } else { $Default } }
+# Copies the site settings between this view and the agent health screen (which keeps and saves them).
+function Sync-AgForm([switch]$ToModule) {
+    if (-not $script:HealthModule) { return }
+    if ($ToModule) {
+        & $script:HealthModule { param($s, $c, $co, $p, $i) $agTxtServer.Text = $s; $agTxtSite.Text = $c; $agTxtColl.Text = $co; if ($agNumPolicy.Value -ne $p) { $agNumPolicy.Value = $p }; if ($agNumInv.Value -ne $i) { $agNumInv.Value = $i } } `
+            $El.AgServer.Text.Trim() $El.AgSite.Text.Trim() $El.AgColl.Text.Trim() (Get-AgDays $El.AgPolicy.Text 90 7) (Get-AgDays $El.AgInv.Text 180 14)
+    } else {
+        $v = & $script:HealthModule { @($agTxtServer.Text, $agTxtSite.Text, $agTxtColl.Text, [int]$agNumPolicy.Value, [int]$agNumInv.Value, $agLblRunAs.Text) }
+        $El.AgServer.Text = $v[0]; $El.AgSite.Text = $v[1]; $El.AgColl.Text = $v[2]; $El.AgPolicy.Text = [string]$v[3]; $El.AgInv.Text = [string]$v[4]; $El.AgAccount.Text = $v[5]
+    }
+}
+$script:AgPoll = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(300) }
+$script:AgPoll.Add_Tick({
+    $st = & $script:HealthModule { @(($script:AgSync -and -not $script:AgSync.Done), $chStatus.Text) }
+    $El.AgStatus.Text = $st[1]
+    if (-not $st[0]) { $script:AgPoll.Stop(); $El.AgBusy.Visibility = 'Collapsed'; $El.AgRead.IsEnabled = $true }
+})
+$El.AgRead.Add_Click({
+    Sync-AgForm -ToModule
+    & $script:HealthModule { Start-AgRead }
+    $El.AgStatus.Text = & $script:HealthModule { $chStatus.Text }
+    if (& $script:HealthModule { $script:AgSync -and -not $script:AgSync.Done }) { $El.AgBusy.Visibility = 'Visible'; $El.AgRead.IsEnabled = $false; $script:AgPoll.Start() }
+})
+$El.AgRunAs.Add_Click({ & $script:HealthModule { & $script:ChRunAs }; Sync-AgForm })
+foreach ($t in 'AgPolicy', 'AgInv') { $El[$t].Add_LostFocus({ Sync-AgForm -ToModule }) }
+$El.AgFind.Add_TextChanged({ Update-HealthAgents })
+$El.AgProblemsOnly.Add_Click({ Update-HealthAgents })
+$El.AgLive.Add_Click({ & $script:HealthModule { param($n) Send-AgToLive $n } @(Get-AgViewTargets | Where-Object IsClient | ForEach-Object Name); Show-HealthView })
+$El.AgPorts.Add_Click({ & $script:HealthModule { param($n) Send-AgToPorts $n } @(Get-AgViewTargets | ForEach-Object Name); Show-HealthView })
+$El.AgCopy.Add_Click({
+    $n = @(Get-AgViewTargets | ForEach-Object Name)
+    if (-not $n.Count) { Show-Toast 'No machines with problems' '' 'good'; return }
+    try { [Windows.Clipboard]::SetText($n -join "`r`n"); Show-Toast "$($n.Count) name(s) copied" '' 'good' } catch { Show-Toast 'Another program holds the clipboard' 'Try again.' 'warn' }
+})
+$El.AgExport.Add_Click({ & $script:HealthModule { Export-AgReport }; $El.AgStatus.Text = & $script:HealthModule { $chStatus.Text } })
 function Initialize-Health {
     if ($null -ne $script:HealthModule) { return }
     try {
@@ -349,16 +592,37 @@ function Initialize-Health {
         $El.HealthHost.Child = $panel
         $script:HealthModule = New-Module -Name CptHealthModern -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $panel -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
         [void](Set-UiScale $panel); Set-ModernTheme $panel
+        # The tab headers of that screen are the chips above it here.
+        & $script:HealthModule { $chTabs.Appearance = 'FlatButtons'; $chTabs.SizeMode = 'Fixed'; $chTabs.ItemSize = New-Object Drawing.Size(0, 1) }
+        Sync-AgForm
         # Opening the Port check tab by hand lights up its menu item (and back).
         & $script:HealthModule { param($h) $chTabs.Add_SelectedIndexChanged($h) } {
             $n = if ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2) { 'NavHealthPorts' } else { 'NavHealth' }
             if ($script:CurrentNav -in 'NavHealth', 'NavHealthPorts' -and $script:CurrentNav -ne $n) { $script:CurrentNav = $n; $El[$n].IsChecked = $true }
+            Show-HealthView
         }
+        & $script:HealthModule { param($h) $script:AgHook = $h } { Update-HealthStrip; Update-HealthAgents }
+        & $script:HealthModule { param($h) $script:ChHook = $h } { if ($El.HealthLive.Visibility -eq 'Visible') { Update-HealthLive } }
+        & $script:HealthModule { param($h) $script:PtHook = $h } { if ($El.HealthPorts.Visibility -eq 'Visible') { Update-HealthPorts } }
+        # Progress of a running port check (its own timer only writes the status line).
+        $script:PortPoll = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(400) }
+        $script:PortPoll.Add_Tick({ if ($El.HealthPorts.Visibility -eq 'Visible' -and (& $script:HealthModule { [bool]($script:PtSync -and -not $script:PtSync.Done) })) { Update-HealthPorts } elseif ($El.HealthLive.Visibility -eq 'Visible') { $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } } })
+        $script:PortPoll.Start()
+        Update-HealthAgents
     } catch {
         $script:HealthModule = $false
         $El.HealthHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
             Text = "The SCCM client health section could not be loaded here:`n$($_.Exception.Message)`n`nYou can still open it on its own with CustomizedPatchingTool-ClientHealth.cmd." }
     }
+}
+# Graphic in the header: the agents read from SCCM, healthy or not.
+function Update-HealthStrip {
+    $c = $null
+    if ($script:HealthModule) { try { $c = & $script:HealthModule { if (@($script:AgRows).Count) { Get-SccmAgentCounts $script:AgRows | Add-Member -NotePropertyName Warn -NotePropertyValue @($script:AgRows | Where-Object Level -eq 'Warn').Count -PassThru } } } catch { } }
+    $El.HealthStrip.Visibility = if ($c -and $c.Total) { 'Visible' } else { 'Collapsed' }
+    if (-not ($c -and $c.Total)) { return }
+    $parts = @(@(@('no agent', $c.NoAgent), @('inactive', $c.Inactive), @('check failed', $c.CheckFailed), @('stale', $c.Stale), @('old version', $c.OldVersion)) | Where-Object { $_[1] } | ForEach-Object { "$($_[1]) $($_[0])" })
+    Update-StackBar $El.HealthStrip @(@('good', 'Healthy', $c.Healthy), @('warn', 'Warning', $c.Warn), @('bad', 'Needs a fix', ($c.Problems - $c.Warn))) "$($c.Total) device(s)$(if ($parts) { ': ' + ($parts -join ', ') })"
 }
 function Invoke-Sccm([scriptblock]$Block, [object[]]$ArgList = @()) {
     if (-not (Initialize-Sccm)) { Show-Toast 'The SCCM screen is not available' $script:SccmError 'bad'; return }
@@ -383,12 +647,313 @@ function Update-SccmBadge {
     $El.SccmText.ToolTip = 'Connect and load the lists on the Publish to SCCM page.'
 }
 
+# ---------------------------------------------------------------- Publish to SCCM: the modern page
+# The SCCM screen (SccmPublisher-GUI.ps1) still does the work: its rows, settings and buttons live in the hidden
+# host below the page. This page shows them (read every 600 ms while it is open) and writes every change back.
+$script:PubSig = ''; $script:PubAll = @(); $script:PubSync = $false; $script:PubState = $null
+function Get-PubState {
+    & $script:SccmModule {
+        $hasDet = $grid.Columns.Contains('Detection')
+        $rows = foreach ($r in $grid.Rows) {
+            $d = if ($hasDet) { $r.Cells['Detection'] } else { $null }; $res = $r.Cells['Result']; $f = $res.Tag
+            [pscustomobject]@{ Key = [string]$r.Tag; Publish = ($r.Cells['Publish'].Value -eq $true); Product = [string]$r.Cells['Product'].Value
+                Downloaded = [string]$r.Cells['Downloaded'].Value; InSccm = [string]$r.Cells['InSccm'].Value; Status = [string]$r.Cells['Status'].Value
+                Detection = $(if ($d) { [string]$d.Value } else { '' }); DetTip = $(if ($d) { [string]$d.ToolTipText } else { '' }); DetLevel = $(if ($d) { [string]$d.Tag } else { '' })
+                AppName = [string]$r.Cells['AppName'].Value; Mode = [string]$r.Cells['Mode'].Value; SourceApp = [string]$r.Cells['SourceApp'].Value
+                Supersede = ($r.Cells['Supersede'].Value -eq $true); Collection = [string]$r.Cells['Collection'].Value; Purpose = [string]$r.Cells['Purpose'].Value
+                Folder = [string]$r.Cells['Folder'].Value; Result = [string]$res.Value; ResTip = [string]$res.ToolTipText
+                Failed = [bool]$f; Reason = $(if ($f) { [string]$f.Reason } else { '' }); Fix = $(if ($f) { [string]$f.Fix } else { '' }); Detail = $(if ($f) { [string]$f.Detail } else { '' }) }
+        }
+        $fc = $lblChip.ForeColor.ToArgb()
+        $chip = if ($fc -eq [Drawing.Color]::FromArgb(15, 123, 63).ToArgb()) { 'good' } elseif ($fc -eq [Drawing.Color]::FromArgb(196, 43, 28).ToArgb()) { 'bad' } elseif ($fc -eq [Drawing.Color]::FromArgb(154, 103, 0).ToArgb()) { 'warn' } else { 'none' }
+        [pscustomobject]@{
+            Rows = @($rows); Chip = [string]$lblChip.Text; ChipKind = $chip
+            Profiles = @($cmbProfileTop.Items | ForEach-Object { [string]$_ }); ProfileIndex = $cmbProfileTop.SelectedIndex
+            Plan = [string]$lblPlan.Text; RunText = [string]$btnRun.Text; Option = (Get-Option); CanRun = $btnRun.Enabled; CanCancel = $btnCancel.Enabled
+            Overall = [string]$lblOverall.Text; OverallValue = $barOverall.Value; OverallMax = $barOverall.Maximum
+            Current = [string]$lblCurrent.Text; CurrentValue = $barCurrent.Value; CurrentBusy = ($barCurrent.Style -eq 'Marquee')
+            Avail = ($dtAvail.Date.Value.Date + $dtAvail.Time.Value.TimeOfDay); AvailAsap = $dtAvail.Asap.Checked
+            Dead = ($dtDeadline.Date.Value.Date + $dtDeadline.Time.Value.TimeOfDay); DeadAsap = $dtDeadline.Asap.Checked; When = [bool]$dtAvail.On
+            Notify = @($cmbNotify.Items | ForEach-Object { [string]$_ }); NotifyIndex = $cmbNotify.SelectedIndex
+            Folders = @($cmbFolder.Items | ForEach-Object { [string]$_ }); Folder = [string]$cmbFolder.Text
+            NoReboot = $chkNoReboot.Checked; Extra = [string]$lblExtra2.Text
+        }
+    }
+}
+function Get-PubStatusKind([string]$Status) { switch ($Status) { 'Up to date' { 'good' } 'Update available' { 'warn' } 'New in SCCM' { 'info' } 'Downloaded' { 'info' } default { 'none' } } }
+# Writes one setting of some rows back to the SCCM screen (its CellValueChanged keeps the plan and status right).
+function Set-PubCells([string[]]$Keys, [string]$Name, $Value) {
+    if (-not $script:SccmModule) { return }
+    & $script:SccmModule { param($k, $n, $v) $grid.EndEdit() | Out-Null; foreach ($r in $grid.Rows) { if ($k -contains [string]$r.Tag) { $r.Cells[$n].Value = $v } } } $Keys $Name $Value
+}
+# The rows shown: the filter chips and the search box.
+function Update-PubGrid {
+    $f = @('PubFAll', 'PubFUpd', 'PubFNotDl', 'PubFTicked' | Where-Object { $El[$_].IsChecked } | ForEach-Object { $El[$_].Tag })[0]
+    $q = $El.PubFind.Text.Trim()
+    $rows = @($(foreach ($r in $script:PubAll) {
+        $ok = switch ($f) { 'Update' { $r.Status -in 'Update available', 'New in SCCM' } 'NotDl' { $r.Status -eq 'Not downloaded' } 'Ticked' { $r.Publish } default { $true } }
+        if ($ok -and $q) { $ok = $r.Product -like "*$q*" -or $r.AppName -like "*$q*" -or $r.Collection -like "*$q*" }
+        if (-not $ok) { continue }
+        $o = $r.PSObject.Copy()
+        Set-Pill $o $(if ($r.Status) { $r.Status } else { '-' }) (Get-PubStatusKind $r.Status)
+        $dk = switch ($r.DetLevel) { 'Ok' { 'good' } 'Warn' { 'warn' } 'Bad' { 'bad' } default { 'info' } }
+        $dc = Get-PillColor $dk
+        $o | Add-Member -NotePropertyName DetBg -NotePropertyValue $dc[0] -Force; $o | Add-Member -NotePropertyName DetFg -NotePropertyValue $dc[1] -Force
+        $rk = if ($r.Failed -or $r.Result -like 'FAILED*') { 'bad' } elseif ($r.Result -eq 'Published') { 'good' } elseif ($r.Result) { 'info' } else { '' }
+        $rc = if ($rk) { Get-PillColor $rk } else { @('Transparent', 'Transparent') }
+        $o | Add-Member -NotePropertyName ResBg -NotePropertyValue $rc[0] -Force; $o | Add-Member -NotePropertyName ResFg -NotePropertyValue $rc[1] -Force
+        $o | Add-Member -NotePropertyName SupersedeText -NotePropertyValue $(if ($r.Supersede) { 'Yes' } else { 'No' }) -Force
+        if (-not $o.DetTip) { $o.DetTip = $null }; if (-not $o.ResTip) { $o.ResTip = $null }
+        $o
+    }))
+    $script:PubShown = $rows
+    $El.PubGrid.ItemsSource = $rows
+    $script:PubSync = $true
+    $El.PubPickAll.IsChecked = [bool]$rows -and -not @($rows | Where-Object { -not $_.Publish })
+    $script:PubSync = $false
+}
+function Set-PubCombo($Box, [string[]]$Items) {
+    $have = @($Box.Items | ForEach-Object { [string]$_ })
+    if (($have -join "`n") -ne ($Items -join "`n")) { $Box.Items.Clear(); foreach ($i in $Items) { [void]$Box.Items.Add($i) } }
+}
+function Set-PubWhen($Date, $Time, $Asap, [datetime]$Value, [bool]$IsAsap, [bool]$On) {
+    if (-not $Date.IsKeyboardFocusWithin -and $Date.SelectedDate -ne $Value.Date) { $Date.SelectedDate = $Value.Date }
+    if (-not $Time.IsKeyboardFocusWithin) { $t = $Value.ToString('HH:mm'); if ($Time.Text -ne $t) { $Time.Text = $t } }
+    if ($Asap.IsChecked -ne $IsAsap) { $Asap.IsChecked = $IsAsap }
+    $Asap.IsEnabled = $On; $Date.IsEnabled = $On -and -not $IsAsap; $Time.IsEnabled = $Date.IsEnabled
+}
+# Reads the SCCM screen and shows it here. Only what changed is redrawn.
+function Update-PubPage([switch]$Force) {
+    if (-not $script:SccmModule) { return }
+    try { $s = Get-PubState } catch { return }
+    $script:PubState = $s
+    $script:PubSync = $true
+    try {
+        $sig = (@($s.Rows | ForEach-Object { "$($_.Key)|$($_.Publish)|$($_.Downloaded)|$($_.InSccm)|$($_.Status)|$($_.Detection)|$($_.DetLevel)|$($_.AppName)|$($_.Mode)|$($_.SourceApp)|$($_.Supersede)|$($_.Collection)|$($_.Purpose)|$($_.Folder)|$($_.Result)|$($_.Failed)" }) -join "`n") + "|$script:IsDark"
+        if ($Force -or $sig -ne $script:PubSig) { $script:PubSig = $sig; $script:PubAll = @($s.Rows); $script:PubSync = $false; Update-PubGrid; $script:PubSync = $true }
+        $n = @{ good = 0; warn = 0; info = 0; none = 0 }; foreach ($r in $s.Rows) { $n[(Get-PubStatusKind $r.Status)]++ }
+        $t = @($s.Rows | Where-Object Publish).Count
+        Update-StackBar $El.PubStrip @(@('good', 'Up to date', $n.good), @('warn', 'Update available', $n.warn), @('info', 'Ready to create', $n.info), @('none', 'Not downloaded', $n.none)) "$(@($s.Rows).Count) apps, $t ticked"
+        $c = Get-PillColor $s.ChipKind
+        $El.PubChip.Background = ConvertTo-Brush $c[0]; $El.PubChipText.Foreground = ConvertTo-Brush $c[1]; $El.PubChipDot.Fill = ConvertTo-Brush $c[1]
+        $El.PubChipText.Text = $s.Chip; $El.PubChip.ToolTip = $s.Chip
+        Set-PubCombo $El.PubProfile $s.Profiles
+        if ($El.PubProfile.SelectedIndex -ne $s.ProfileIndex) { $El.PubProfile.SelectedIndex = $s.ProfileIndex }
+        $El.PubPlan.Text = $s.Plan; $El.PubRun.Content = $s.RunText
+        $El.PubRun.IsEnabled = $s.CanRun; $El.PubPre.IsEnabled = $s.CanRun; $El.PubCancel.IsEnabled = $s.CanCancel
+        $o = $El["PubOpt$($s.Option)"]; if ($o -and -not $o.IsChecked) { $o.IsChecked = $true }
+        $El.PubOverallText.Text = if ($s.Overall) { $s.Overall } else { 'Overall' }
+        $El.PubOverall.Maximum = [Math]::Max(1, $s.OverallMax); Set-ProgressValue $El.PubOverall $s.OverallValue
+        $El.PubCurrentText.Text = if ($s.Current) { $s.Current } else { 'Ready' }; $El.PubCurrentText.ToolTip = $El.PubCurrentText.Text
+        $El.PubCurrent.IsIndeterminate = $s.CurrentBusy; if (-not $s.CurrentBusy) { Set-ProgressValue $El.PubCurrent $s.CurrentValue }
+        Set-PubWhen $El.PubAvailDate $El.PubAvailTime $El.PubAvailAsap $s.Avail $s.AvailAsap $s.When
+        Set-PubWhen $El.PubDeadDate $El.PubDeadTime $El.PubDeadAsap $s.Dead $s.DeadAsap $s.When
+        Set-PubCombo $El.PubNotify $s.Notify
+        if ($El.PubNotify.SelectedIndex -ne $s.NotifyIndex) { $El.PubNotify.SelectedIndex = $s.NotifyIndex }
+        if (-not $El.PubFolder.IsKeyboardFocusWithin -and -not $El.PubFolder.IsDropDownOpen) { Set-PubCombo $El.PubFolder $s.Folders; if ($El.PubFolder.Text -ne $s.Folder) { $El.PubFolder.Text = $s.Folder } }
+        if ($El.PubNoReboot.IsChecked -ne $s.NoReboot) { $El.PubNoReboot.IsChecked = $s.NoReboot }
+        $El.PubExtra.Text = $s.Extra; $El.PubExtra.Visibility = if ($s.Extra) { 'Visible' } else { 'Collapsed' }
+    } finally { $script:PubSync = $false }
+}
+$script:PubTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(600) }
+$script:PubTimer.Add_Tick({ if ($El.PagePublish.Visibility -eq 'Visible' -and $script:SccmModule -and $win.WindowState -ne 'Minimized') { Update-PubPage } })
+$El.PubFind.Add_TextChanged({ Update-PubGrid })
+foreach ($c in 'PubFAll', 'PubFUpd', 'PubFNotDl', 'PubFTicked') { $El[$c].Add_Checked({ if (-not $script:PubSync) { Update-PubGrid } }) }
+# Tick boxes: one row, or every row shown (the header box).
+$El.PubGrid.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent, [Windows.RoutedEventHandler]{
+    param($s, $e)
+    $cb = $e.OriginalSource
+    if ($cb -isnot [Windows.Controls.CheckBox]) { return }
+    if ($cb.Tag -eq 'pubpick' -and $cb.DataContext) { Set-PubCells @($cb.DataContext.Key) 'Publish' ([bool]$cb.IsChecked) }
+    elseif ($cb.Tag -eq 'puball') { Set-PubCells @($script:PubShown | ForEach-Object Key) 'Publish' ([bool]$cb.IsChecked) }
+    else { return }
+    Update-PubPage
+})
+function Find-PubParent($From, [scriptblock]$Test) {
+    $d = $From
+    while ($d) {
+        if (& $Test $d) { return $d }
+        $d = if ($d -is [Windows.Media.Visual] -or $d -is [Windows.Media.Media3D.Visual3D]) { [Windows.Media.VisualTreeHelper]::GetParent($d) } else { [Windows.LogicalTreeHelper]::GetParent($d) }
+    }
+    $null
+}
+# One click on a Detection cell: its own window (how SCCM finds the app, preview, test on devices).
+function Show-PubDetection([string]$Key) {
+    Invoke-Sccm { param($k) $r = @($grid.Rows | Where-Object { [string]$_.Tag -eq $k })[0]; if ($r) { Show-DetectionDialog $r } } @($Key)
+    Update-PubPage
+}
+$El.PubGrid.AddHandler([Windows.UIElement]::MouseLeftButtonUpEvent, [Windows.Input.MouseButtonEventHandler]{
+    param($s, $e)
+    $b = Find-PubParent $e.OriginalSource { param($x) $x -is [Windows.FrameworkElement] -and $x.Tag -eq 'pubdet' }
+    if ($b -and $b.DataContext) { $script:PubDetKey = $b.DataContext.Key; $e.Handled = $true; [void]$win.Dispatcher.BeginInvoke([Action]{ Show-PubDetection $script:PubDetKey }) }
+}, $true)
+# Double-click: why a row failed, or its package settings.
+$El.PubGrid.Add_MouseDoubleClick({
+    param($s, $e)
+    $cell = Find-PubParent $e.OriginalSource { param($x) $x -is [Windows.Controls.DataGridCell] }
+    if (-not $cell -or -not $cell.DataContext -or -not $cell.DataContext.PSObject.Properties['Key']) { return }
+    $row = $cell.DataContext; $h = [string]$cell.Column.Header
+    if ($cell.Column.DisplayIndex -eq 0 -or $h -like 'Detection*') { return }
+    if ($h -eq 'Result' -and $row.Failed) { Show-Message "Why it failed:`n$($row.Reason)`n`nWhat to do:`n$($row.Fix)`n`nTechnical details:`n$($row.Detail)" "$($row.Product) failed" 'Warning'; return }
+    Show-PubRowEditor $row
+})
+# A small modern window over this one, with the theme of the main window.
+function New-PubWindow([string]$Title, [string]$Glyph, [string]$Heading, [string]$Sub, [double]$Width = 560) {
+    $w = New-Object Windows.Window -Property @{ Title = $Title; Width = $Width; SizeToContent = 'Height'; WindowStartupLocation = 'CenterOwner'; ResizeMode = 'NoResize'; ShowInTaskbar = $false; FontFamily = 'Segoe UI'; FontSize = 13 }
+    try { $w.Resources = $win.Resources } catch { $w.Resources.MergedDictionaries.Add($win.Resources) }
+    try { $w.Owner = $win } catch { }
+    $w.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Bg'); $w.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Text')
+    $root = New-Object Windows.Controls.DockPanel -Property @{ LastChildFill = $true }
+    $root.SetResourceReference([Windows.Controls.Panel]::BackgroundProperty, 'Bg')
+    $pad = New-Object Windows.Controls.DockPanel -Property @{ Margin = '20,18,20,18'; LastChildFill = $true }; [void]$root.Children.Add($pad)
+    $hd = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; Margin = '0,0,0,14' }
+    [Windows.Controls.DockPanel]::SetDock($hd, 'Top')
+    $ic = New-Object Windows.Controls.Border -Property @{ Width = 36; Height = 36; CornerRadius = 10; Margin = '0,0,12,0'; VerticalAlignment = 'Top' }
+    $ic.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'AccentSoft')
+    $gt = New-Object Windows.Controls.TextBlock -Property @{ Text = $Glyph; FontFamily = 'Segoe MDL2 Assets'; FontSize = 16; HorizontalAlignment = 'Center'; VerticalAlignment = 'Center' }
+    $gt.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Accent'); $ic.Child = $gt
+    $tx = New-Object Windows.Controls.StackPanel
+    $h1 = New-Object Windows.Controls.TextBlock -Property @{ Text = $Heading; FontSize = 18; FontWeight = 'SemiBold'; TextWrapping = 'Wrap' }
+    [void]$tx.Children.Add($h1)
+    if ($Sub) { $sb = New-Object Windows.Controls.TextBlock -Property @{ Text = $Sub; FontSize = 12; TextWrapping = 'Wrap'; Margin = '0,2,0,0'; MaxWidth = ($Width - 110) }; $sb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText'); [void]$tx.Children.Add($sb) }
+    [void]$hd.Children.Add($ic); [void]$hd.Children.Add($tx); [void]$pad.Children.Add($hd)
+    $btns = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; HorizontalAlignment = 'Right'; Margin = '0,14,0,0' }
+    [Windows.Controls.DockPanel]::SetDock($btns, 'Bottom'); [void]$pad.Children.Add($btns)
+    $card = New-Object Windows.Controls.Border; $card.Style = $win.FindResource('Card')
+    [void]$pad.Children.Add($card)
+    $w.Content = $root
+    $w.Add_Loaded({ param($s) Start-PageEntrance $s.Content })
+    [pscustomobject]@{ W = $w; Card = $card; Buttons = $btns; Head = $h1 }
+}
+function Add-PubButton($P, [string]$Text, [switch]$Primary, [switch]$Cancel) {
+    $b = New-Object Windows.Controls.Button -Property @{ Content = $Text; MinWidth = 96; Margin = '8,0,0,0' }
+    if ($Primary) { $b.Style = $win.FindResource('Primary'); $b.IsDefault = $true }
+    if ($Cancel) { $b.IsCancel = $true }
+    [void]$P.Buttons.Children.Add($b); $b
+}
+# Double-click a row: its package settings (app name, how to create, existing app, supersede, collection, purpose, folder).
+function Show-PubRowEditor($Row) {
+    $lists = & $script:SccmModule { @{ Mode = @($colMode.Items | ForEach-Object { [string]$_ }); SourceApp = @($colSrc.Items | ForEach-Object { [string]$_ }); Collection = @($colCol.Items | ForEach-Object { [string]$_ }); Purpose = @($colPur.Items | ForEach-Object { [string]$_ }) } }
+    $p = New-PubWindow "$($Row.Product): package settings" ([string][char]0xE90F) "$($Row.Product)" "Package settings in SCCM for this app. Used by options 1 and 2 and kept with the settings."
+    $g = New-Object Windows.Controls.Grid
+    [void]$g.ColumnDefinitions.Add((New-Object Windows.Controls.ColumnDefinition -Property @{ Width = '200' })); [void]$g.ColumnDefinitions.Add((New-Object Windows.Controls.ColumnDefinition))
+    $boxes = [ordered]@{}; $i = 0
+    foreach ($f in @(@('AppName', 'App name in SCCM (version is added)', 'Text'), @('Mode', 'How to create', 'List'), @('SourceApp', 'Existing app (copy from / supersede)', 'Combo'), @('Supersede', 'Supersede the existing app', 'Check'), @('Collection', 'Target collection (option 2)', 'Combo'), @('Purpose', 'Purpose', 'List'), @('Folder', 'Console folder (empty = default)', 'Text'))) {
+        [void]$g.RowDefinitions.Add((New-Object Windows.Controls.RowDefinition -Property @{ Height = 'Auto' }))
+        $l = New-Object Windows.Controls.TextBlock -Property @{ Text = $f[1]; VerticalAlignment = 'Center'; Margin = '0,0,12,10'; TextWrapping = 'Wrap'; FontSize = 12 }
+        $l.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText')
+        $v = $Row.($f[0])
+        $b = switch ($f[2]) {
+            'Text' { New-Object Windows.Controls.TextBox -Property @{ Text = [string]$v } }
+            'Check' { New-Object Windows.Controls.CheckBox -Property @{ IsChecked = [bool]$v; VerticalAlignment = 'Center' } }
+            default {
+                $cb = New-Object Windows.Controls.ComboBox -Property @{ IsEditable = ($f[2] -eq 'Combo'); MaxDropDownHeight = 360 }
+                foreach ($it in @($lists[$f[0]])) { if ($it -ne $null) { [void]$cb.Items.Add($it) } }
+                if ($f[2] -eq 'List') { $cb.SelectedItem = [string]$v } else { $cb.Text = [string]$v }
+                $cb
+            }
+        }
+        $b.Margin = '0,0,0,10'
+        [Windows.Controls.Grid]::SetRow($l, $i); [Windows.Controls.Grid]::SetRow($b, $i); [Windows.Controls.Grid]::SetColumn($b, 1)
+        [void]$g.Children.Add($l); [void]$g.Children.Add($b); $boxes[$f[0]] = $b; $i++
+    }
+    $p.Card.Child = $g
+    [void](Add-PubButton $p 'Cancel' -Cancel)
+    $ok = Add-PubButton $p 'Save' -Primary
+    $ok.Add_Click({ param($s) [Windows.Window]::GetWindow($s).DialogResult = $true })
+    $r = if ($script:PubEditorProbe) { & $script:PubEditorProbe $p.W $boxes } else { $p.W.ShowDialog() }
+    if ($r -eq $true) {
+        $vals = @{}; foreach ($k in $boxes.Keys) { $b = $boxes[$k]; $vals[$k] = if ($b -is [Windows.Controls.CheckBox]) { [bool]$b.IsChecked } else { [string]$b.Text } }
+        & $script:SccmModule { param($k, $vals)
+            $grid.EndEdit() | Out-Null
+            $row = @($grid.Rows | Where-Object { [string]$_.Tag -eq $k })[0]; if (-not $row) { return }
+            foreach ($n in $vals.Keys) {
+                $nv = $vals[$n]; $col = $grid.Columns[$n]
+                if ($col -is [Windows.Forms.DataGridViewComboBoxColumn] -and $nv -and $col.Items -notcontains $nv) { [void]$col.Items.Add($nv) }
+                $row.Cells[$n].Value = $nv
+            }
+        } $Row.Key $vals
+        Update-PubPage -Force
+    }
+    $p.W.Close()
+}
+# Pre-flight: the same checks as the SCCM screen, shown here (nothing changes in SCCM).
+function Show-PubPreFlight {
+    if (-not (Initialize-Sccm)) { return }
+    $res = @(& $script:SccmModule { $r = @(Get-PreFlight); $bad = @($r | Where-Object Level -eq 'Bad').Count; $warn = @($r | Where-Object Level -eq 'Warn').Count
+        $script:PreFlightNote = "Pre-flight $(Get-Date -Format 'HH:mm'): $(@($r).Count - $bad - $warn) OK, $warn warning(s), $bad problem(s)."; Update-Plan; $r })
+    $bad = @($res | Where-Object Level -eq 'Bad').Count; $warn = @($res | Where-Object Level -eq 'Warn').Count; $okN = $res.Count - $bad - $warn
+    $p = New-PubWindow 'Pre-flight check' ([string][char]0xE9D5) $(if ($bad) { "$bad problem(s) to fix before you run" } elseif ($warn) { "Ready, with $warn warning(s)" } else { 'All checks passed: ready to run' }) 'Connection, account, source share, DP group, every ticked installer downloaded and signed, collections and deadline. Nothing was changed in SCCM.' 820
+    $sp = New-Object Windows.Controls.StackPanel
+    $strip = New-Object Windows.Controls.StackPanel -Property @{ Margin = '0,0,0,12' }; [void]$sp.Children.Add($strip)
+    $dg = New-Object Windows.Controls.DataGrid -Property @{ MaxHeight = 380; IsReadOnly = $true; HeadersVisibility = 'Column'; AutoGenerateColumns = $false }
+    $c1 = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = 'Result'; Width = 110; CellTemplate = $win.FindResource('StatusPill') }
+    $c2 = New-Object Windows.Controls.DataGridTextColumn -Property @{ Header = 'Check'; Width = 200; Binding = (New-Object Windows.Data.Binding 'Check') }
+    $c3 = New-Object Windows.Controls.DataGridTextColumn -Property @{ Header = 'Detail'; Width = (New-Object Windows.Controls.DataGridLength(1, 'Star')); Binding = (New-Object Windows.Data.Binding 'Detail') }
+    foreach ($c in $c1, $c2, $c3) { $dg.Columns.Add($c) }
+    $order = @{ Bad = 0; Warn = 1; Ok = 2 }
+    $dg.ItemsSource = @(foreach ($r in @($res | Sort-Object { $order[[string]$_.Level] })) { $o = [pscustomobject]@{ Check = $r.Check; Detail = $r.Detail }; Set-Pill $o $(switch ($r.Level) { 'Bad' { 'Problem' } 'Warn' { 'Warning' } default { 'OK' } }) $(switch ($r.Level) { 'Bad' { 'bad' } 'Warn' { 'warn' } default { 'good' } }); $o })
+    [void]$sp.Children.Add($dg); $p.Card.Child = $sp
+    Update-StackBar $strip @(@('good', 'OK', $okN), @('warn', 'Warning', $warn), @('bad', 'Problem', $bad)) "$($res.Count) check(s)"
+    if ($bad) { $p.Head.Foreground = ConvertTo-Brush (Get-PillColor 'bad')[1] } elseif ($warn) { $p.Head.Foreground = ConvertTo-Brush (Get-PillColor 'warn')[1] } else { $p.Head.Foreground = ConvertTo-Brush (Get-PillColor 'good')[1] }
+    $cl = Add-PubButton $p 'Close' -Primary -Cancel; $cl.Add_Click({ param($s) [Windows.Window]::GetWindow($s).Close() })
+    $script:PubPreRows = $res
+    if ($script:PubEditorProbe) { [void](& $script:PubEditorProbe $p.W $null) } else { [void]$p.W.ShowDialog() }
+    $p.W.Close()
+    Update-PubPage
+}
+# Settings on the right: written back to the SCCM screen as they change.
+function Read-PubTime($Date, $Time, [datetime]$Old) {
+    $d = if ($Date.SelectedDate) { ([datetime]$Date.SelectedDate).Date } else { $Old.Date }
+    $t = $Old.TimeOfDay; try { $t = ([datetime]::ParseExact($Time.Text.Trim(), 'H:mm', [Globalization.CultureInfo]::InvariantCulture)).TimeOfDay } catch { }
+    $d + $t
+}
+function Write-PubSchedule {
+    if ($script:PubSync -or -not $script:SccmModule -or -not $script:PubState) { return }
+    $a = Read-PubTime $El.PubAvailDate $El.PubAvailTime $script:PubState.Avail; $d = Read-PubTime $El.PubDeadDate $El.PubDeadTime $script:PubState.Dead
+    & $script:SccmModule { param($a, $aa, $d, $da) $dtAvail.Value = $a; $dtAvail.Asap.Checked = $aa; $dtDeadline.Value = $d; $dtDeadline.Asap.Checked = $da } $a ([bool]$El.PubAvailAsap.IsChecked) $d ([bool]$El.PubDeadAsap.IsChecked)
+    Update-PubPage
+}
+foreach ($c in 'PubAvailDate', 'PubDeadDate') { $El[$c].Add_SelectedDateChanged({ Write-PubSchedule }) }
+foreach ($c in 'PubAvailTime', 'PubDeadTime') { $El[$c].Add_LostFocus({ Write-PubSchedule }) }
+foreach ($c in 'PubAvailAsap', 'PubDeadAsap') { $El[$c].Add_Click({ Write-PubSchedule }) }
+foreach ($c in 'PubD1', 'PubD3', 'PubD7') {
+    $El[$c].Add_Click({ param($s) if ($script:SccmModule) { & $script:SccmModule { param($n) $dtDeadline.Asap.Checked = $false; $dtDeadline.Value = $dtAvail.Value.AddDays($n) } ([int]$s.Tag); Update-PubPage } })
+}
+$El.PubNotify.Add_SelectionChanged({ if (-not $script:PubSync -and $script:SccmModule -and $El.PubNotify.SelectedIndex -ge 0) { & $script:SccmModule { param($i) $cmbNotify.SelectedIndex = $i } $El.PubNotify.SelectedIndex; Update-PubPage } })
+function Write-PubFolder { if (-not $script:PubSync -and $script:SccmModule) { & $script:SccmModule { param($t) if ($cmbFolder.Text -ne $t) { $cmbFolder.Text = $t } } ([string]$El.PubFolder.Text) } }
+$El.PubFolder.Add_LostFocus({ Write-PubFolder })
+$El.PubFolder.Add_DropDownClosed({ Write-PubFolder })
+$El.PubNoReboot.Add_Click({ if ($script:SccmModule) { & $script:SccmModule { param($v) $chkNoReboot.Checked = $v } ([bool]$El.PubNoReboot.IsChecked); Update-PubPage } })
+$El.PubPilot.Add_Click({ Invoke-Sccm { Invoke-ButtonClick $btnRollouts } })
+foreach ($c in 'PubOpt1', 'PubOpt2', 'PubOpt3') {
+    $El[$c].Add_Checked({ param($s) if (-not $script:PubSync -and $script:SccmModule) { & $script:SccmModule { param($i) $script:OptButtons[$i - 1].Checked = $true } ([int]$s.Tag); Update-PubPage } })
+}
+$El.PubProfile.Add_SelectionChanged({ if (-not $script:PubSync -and $script:SccmModule -and $El.PubProfile.SelectedIndex -ge 0) { & $script:SccmModule { param($i) if ($cmbProfileTop.SelectedIndex -ne $i) { $cmbProfileTop.SelectedIndex = $i } } $El.PubProfile.SelectedIndex; Update-PubPage -Force } })
+$El.PubConn.Add_Click({ Invoke-Sccm { Show-ConnectionDialog }; Update-PubPage -Force })
+$El.PubSync.Add_Click({ Invoke-Sccm { Invoke-ButtonClick $btnSync; Update-AllStatus }; Update-PubPage -Force; Show-Toast 'Synced with the downloads' 'The downloaded versions were read again.' 'good' })
+$El.PubRun.Add_Click({ Write-PubFolder; Invoke-Sccm { Invoke-ButtonClick $btnRun }; Update-PubPage -Force })
+$El.PubPre.Add_Click({ Write-PubFolder; Show-PubPreFlight })
+$El.PubCancel.Add_Click({ Invoke-Sccm { Invoke-ButtonClick $btnCancel }; Update-PubPage })
+$El.PubSave.Add_Click({ Write-PubFolder; Invoke-Sccm { Invoke-ButtonClick $btnSave }; Show-Toast 'Settings saved' 'Publish to SCCM settings are saved.' 'good' })
+# Columns: show the rarely used ones (app name, existing app, supersede, console folder).
+$script:PubColMenu = New-Object Windows.Controls.ContextMenu
+foreach ($col in @($El.PubGrid.Columns | Select-Object -Skip 1)) {
+    $h = [string]$col.Header; if ($h -eq 'Product') { continue }
+    $mi = New-Object Windows.Controls.MenuItem -Property @{ Header = $h; IsCheckable = $true; IsChecked = ($col.Visibility -eq 'Visible'); Tag = $col }
+    $mi.Add_Click({ param($s) $s.Tag.Visibility = if ($s.IsChecked) { 'Visible' } else { 'Collapsed' } })
+    [void]$script:PubColMenu.Items.Add($mi)
+}
+$El.PubCols.Add_Click({ $script:PubColMenu.PlacementTarget = $El.PubCols; $script:PubColMenu.Placement = 'Bottom'; $script:PubColMenu.IsOpen = $true })
+
 # Pages that open the tool's windows: title, text, buttons, cards, an optional table and the steps.
 function New-Card([string]$Label, [string]$Value, [string]$Sub) {
     $b = New-Object Windows.Controls.Border -Property @{ Margin = '0,0,12,12' }; $b.Style = $win.FindResource('Card')
     $sp = New-Object Windows.Controls.StackPanel
     [void]$sp.Children.Add((New-TextBlock $Label 'Sub'))
-    $v = New-TextBlock $Value '' 26; $v.FontWeight = 'SemiBold'; $v.Margin = '0,6,0,2'; [void]$sp.Children.Add($v)
+    $v = New-TextBlock '' '' 26; $v.FontWeight = 'SemiBold'; $v.Margin = '0,6,0,2'; [void]$sp.Children.Add($v); Set-CountUp $v $Value
+    $bar = New-Object Windows.Controls.Border -Property @{ Width = 28; Height = 3; CornerRadius = 2; HorizontalAlignment = 'Left'; Margin = '0,0,0,8' }
+    $bar.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Accent'); $sp.Children.Insert(0, $bar)
     if ($Sub) { [void]$sp.Children.Add((New-TextBlock $Sub 'Sub' 12)) }
     $b.Child = $sp; $b
 }
@@ -412,6 +977,9 @@ $script:ToolPages = [ordered]@{
     NavScan = @{ Title = 'Version scan'; Sub = 'Find the devices in SCCM that still run an older version of an application you downloaded, then make a collection of them (fixed list or automatic) and deploy the new version to it.'
         Buttons = @(, @('Open Version scan...', { Invoke-Sccm { Show-VersionScanDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page (once per session).', 'Open Version scan and pick an application: the tool reads the SCCM hardware inventory and shows each device with its installed version.', 'Red rows run an older version than the one downloaded. Leave servers out if you want.', 'Create a collection: a fixed list of these devices, or an automatic one (installed version lower than the latest).', 'Optionally create and deploy the package to that collection in the same step.') }
+    NavDetect = @{ Title = 'Detection check'; Sub = 'How SCCM knows an application is installed. Most wrong installs and endless reinstalls come from a wrong detection method: find them, test them on a device and fix them.'
+        Buttons = @(@('Open Detection check...', { Invoke-Sccm { Show-DetectionCheckDialog } }, $true), @('Choose detection per app (Publish to SCCM)', { Show-Page 'NavPublish' }, $false))
+        Steps = @('Connect and load the lists on the Publish to SCCM page (once per session).', 'New packages: on Publish to SCCM, click the Detection cell of an app to choose the rule (MSI product code, file version, file exists, registry, Programs and Features or a script), fill it from the installer or from a device, and Test now on a device that has the app and one that does not.', 'Apps already in SCCM: open Detection check, read the apps (all or one console folder), and give a test device that has them.', 'Rows in red have a known problem (product code on a self-updating app, exact version, no version check, 32-bit path...). Not detected on the device = the rule is wrong for that app.', 'Tick the suggested fixes (or Change the selected... for your own rule) and Apply: only the detection method changes; the old rules are saved next to the log.') }
     NavStatus = @{ Title = 'Deployment status'; Sub = 'How each deployment is doing: installed, in progress, failed, with the failed devices and their error.'
         Buttons = @(, @('Open deployment status...', { Invoke-Sccm { Show-DeploymentStatusDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page.', 'Open Deployment status and pick an application or a collection.', 'Failed devices are listed with the error message, ready to export to CSV.') }
@@ -421,9 +989,6 @@ $script:ToolPages = [ordered]@{
     NavMembers = @{ Title = 'Collection members'; Sub = 'Paste a list of server or PC names to add them to a collection, or remove them. Names that SCCM does not know are listed.'
         Buttons = @(, @('Open collection members...', { Invoke-Sccm { Show-CollectionMembersDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page.', 'Pick the collection, paste the names (one per line, or from a text file).', 'Click Add or Remove. The result shows each name: added, already a member, or not found in SCCM.') }
-    NavWinToSccm = @{ Title = 'Windows updates to SCCM'; Sub = 'Put the Windows updates you downloaded into SCCM: a software update group for the month, a deployment package with the files, and a deployment to your collections.'
-        Buttons = @(@('Windows updates page', { Show-Page 'NavWinUpd' }, $false), @('Open Windows updates to SCCM...', { Invoke-Sccm { param($i, $m) Show-WinUpdPublishDialog $i $m } (@(, @($script:WinItems)) + @((Get-WinSelection).Month)) }, $true))
-        Steps = @('On the Windows updates page, check and download the updates of the month(s) you want.', 'Connect on the Publish to SCCM page (once per session).', 'Open Windows updates to SCCM: pick the updates, the package source folder and the collection, with the dates and restart options.', 'The tool creates the software update group and the deployment package, distributes it and deploys it.') }
     NavSccmLog = @{ Title = 'Sync and SCCM log'; Sub = 'Bring the downloaded versions into the Publish to SCCM list, and read the log of the SCCM work.'
         Buttons = @(@('Open log', { Invoke-Sccm { Invoke-ButtonClick $btnLog } }, $false), @('Sync with the download tab', { Invoke-Sccm { Invoke-ButtonClick $btnSync }; Show-Toast 'Synced' 'The Publish to SCCM list now shows what is in the downloads folder.' 'good' }, $true))
         Steps = @('Sync with the download tab: the Publish to SCCM list is filled from the downloads folder (done automatically each time you open Publish to SCCM).', 'Open log: the log file of the last SCCM run (connection, packages, deployments).') }
@@ -459,7 +1024,7 @@ function Show-ToolPage([string]$Nav) {
         foreach ($f in $d.Flow) {
             $n++
             if ($n -gt 1) { $a = New-TextBlock ([string][char]0xE72A) ''; $a.FontFamily = 'Segoe MDL2 Assets'; $a.FontSize = 14; $a.VerticalAlignment = 'Center'; $a.Margin = '4,0,4,10'; $a.Foreground = $win.FindResource('SubText'); [void]$El.ToolFlow.Children.Add($a) }
-            $box = New-Object Windows.Controls.Border -Property @{ Width = 190; MinHeight = 150; CornerRadius = 8; BorderThickness = 1; Padding = '12,10,12,10'; Margin = '0,0,0,10' }
+            $box = New-Object Windows.Controls.Border -Property @{ Width = 190; MinHeight = 150; CornerRadius = 8; BorderThickness = 1; Padding = '12,10,12,10'; Margin = '0,0,0,10'; Tag = 'Rise' }
             $box.BorderBrush = $win.FindResource('Line'); $box.Background = $win.FindResource('AccentSoft')
             $sp = New-Object Windows.Controls.StackPanel
             $head = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal' }
@@ -475,15 +1040,15 @@ function Show-ToolPage([string]$Nav) {
     $cards = @(); $table = $null
     switch ($Nav) {
         'NavPilot' {
-            $ro = @((Read-JsonFile (Join-Path $Root 'rollouts.json')).Rollouts | Where-Object { $_.App })
+            $ro = @((Read-JsonFile (Join-Path $script:CptData 'rollouts.json')).Rollouts | Where-Object { $_.App })
             $cards = @(@('Waiting', @($ro | Where-Object Status -eq 'Waiting').Count, 'in the pilot now'), @('Held', @($ro | Where-Object Status -eq 'Held').Count, 'need a look'), @('Promoted', @($ro | Where-Object Status -eq 'Promoted').Count, 'went to all targets'))
             $rows = foreach ($r in $ro) { $o = [pscustomobject]@{ App = $r.App; Pilot = $r.Pilot; Target = $r.Target; Note = $r.Note }; Set-Pill $o $r.Status $(switch ($r.Status) { 'Promoted' { 'good' } 'Held' { 'bad' } 'Waiting' { 'warn' } default { 'none' } }); $o }
             $table = @('Rollouts', @(@('Application', 'App', 220), @('Pilot', 'Pilot', 170), @('Target', 'Target', 170), @('Status', 'pill', 110), @('Note', 'Note', '*')), @($rows))
         }
         'NavVuln' {
-            $st = Read-JsonFile (Join-Path $Root 'vulnerabilities.json')
+            $st = Read-JsonFile (Join-Path $script:CptData 'vulnerabilities.json')
             $vs = @(if ($st) { $st.PSObject.Properties | ForEach-Object { $_.Value } })
-            $lib = @(Get-ChildItem -LiteralPath (Join-Path $Root 'fix-library') -Filter *.json -ErrorAction SilentlyContinue).Count
+            $lib = @(Get-ChildItem -LiteralPath (Join-Path $script:CptData 'fix-library') -Filter *.json -ErrorAction SilentlyContinue).Count
             $ai = Read-JsonFile (Join-Path $env:APPDATA 'CustomizedPatchingTool\ai-settings.json')
             $prov = if ($ai.Provider) { switch ($ai.Provider) { 'OpenAI' { 'ChatGPT' } 'Ollama' { 'Local AI (Ollama)' } default { $ai.Provider } } } else { 'Not set (optional)' }
             $cards = @(@('Approved fixes', @($vs | Where-Object Status -eq 'Approved').Count, "$(@($vs | Where-Object Status -eq 'Rejected').Count) rejected"), @('Your fix library', $lib, 'fixes reused automatically'), @('AI', $prov, 'Copy prompt works without any key'))
@@ -492,10 +1057,18 @@ function Show-ToolPage([string]$Nav) {
                 Set-Pill $o $v.Status $(if ($v.Status -eq 'Approved') { 'good' } elseif ($v.Status -eq 'Rejected') { 'none' } else { 'warn' }); $o }
             $table = @('Reviewed vulnerabilities', @(@('Plugin', 'Id', 80), @('Vulnerability', 'Name', '*'), @('Severity', 'sev', 110), @('Status', 'pill', 110), @('By', 'By', 230)), @($rows))
         }
+        'NavDetect' {
+            $dr = Read-JsonFile (Join-Path $script:CptData 'detection-rules.json')
+            $all = @(if ($dr) { $dr.PSObject.Properties | ForEach-Object { [pscustomobject]@{ App = $_.Name; Rule = $_.Value } } })
+            $own = @($all | Where-Object { $_.Rule.Type -and $_.Rule.Type -ne 'Auto' })
+            $sc = $null; if ($script:SccmModule) { try { $sc = & $script:SccmModule { [pscustomobject]@{ Server = [string]$cfg.Server; Loaded = [bool]$script:Lists } } } catch { } }
+            $cards = @(@('Apps with your own rule', $own.Count, 'chosen in the Detection column'), @('Tested on a device', @($all | Where-Object { $_.Rule.LastTest }).Count, 'with Test now'),
+                       @('SCCM', $(if ($sc.Loaded) { 'Connected' } elseif ($sc.Server) { 'Not loaded' } else { 'Not connected' }), $(if ($sc.Server) { $sc.Server } else { 'Connect on the Publish to SCCM page' })))
+        }
         'NavScripts' {
-            $user = @(Get-ChildItem -LiteralPath (Join-Path $Root 'script-library') -Filter *.json -ErrorAction SilentlyContinue).Count
+            $user = @(Get-ChildItem -LiteralPath (Join-Path $script:CptData 'script-library') -Filter *.json -ErrorAction SilentlyContinue).Count
             $all = '-'; if ($script:SccmModule) { try { $all = & $script:SccmModule { @(Get-ScriptLibrary).Count } } catch { } }
-            $runs = @(try { (Get-Content -LiteralPath (Join-Path $Root 'script-runs.json') -Raw -ErrorAction Stop | ConvertFrom-Json) } catch { })
+            $runs = @(try { (Get-Content -LiteralPath (Join-Path $script:CptData 'script-runs.json') -Raw -ErrorAction Stop | ConvertFrom-Json) } catch { })
             $cards = @(@('Scripts in the library', $all, 'built-in and yours'), @('Your scripts', $user, 'saved with versions'), @('Runs in SCCM', $runs.Count, 'see Results'))
         }
         'NavSchedule' {
@@ -546,7 +1119,7 @@ $script:WinCatChecks = [ordered]@{}
 $script:WinCatSaved = @(Get-PrefValue 'WinCatalog' @())
 function Show-WinCatalog {
     $El.WinCatList.Children.Clear(); $script:WinCatChecks = [ordered]@{}
-    $f = Join-Path $Root 'sccm-products.json'; $all = @()
+    $f = Join-Path $script:CptData 'sccm-products.json'; $all = @()
     if (Test-Path -LiteralPath $f) { try { $all = @(Get-Content -LiteralPath $f -Raw | ConvertFrom-Json) } catch { } }
     $q = $El.WinProdFind.Text.Trim()
     $shown = @($all | Where-Object { $_.Name -and ((-not $El.WinCatSyncedOnly.IsChecked) -or $_.Subscribed -or $script:WinCatSaved -contains $_.Name) -and (-not $q -or $_.Name -like "*$q*") })
@@ -640,6 +1213,15 @@ function Show-WinUpdItems($List) {
     $script:WinItems = @($List)
     $script:WinRows = @(foreach ($i in $script:WinItems) { ConvertTo-WinRow $i })
     Update-WinGrid
+    Update-WinStrip
+}
+# Graphic over the list: the updates found, by severity, and how many are downloaded.
+function Update-WinStrip {
+    $r = @($script:WinRows)
+    $El.WinStrip.Visibility = if ($r) { 'Visible' } else { 'Collapsed' }
+    if (-not $r) { return }
+    $done = @($r | Where-Object { $_.Item.Downloaded }).Count
+    Update-StackBar $El.WinStrip @(@('bad', 'Critical or exploited', @($r | Where-Object SevKind -eq 'bad').Count), @('warn', 'Important', @($r | Where-Object SevKind -eq 'warn').Count), @('info', 'Other', @($r | Where-Object { $_.SevKind -notin 'bad', 'warn' }).Count)) "$($r.Count) update(s) found, $done downloaded"
 }
 function Update-WinGrid {
     $q = $El.WinFind.Text.Trim()
@@ -681,7 +1263,7 @@ $El.WinCheck.Add_Click({ Start-WinUpd 'Check' })
 $El.WinDownload.Add_Click({ Start-WinUpd 'Download' })
 $El.WinOpenFolder.Add_Click({ Open-Folder (Join-Path $El.SetTarget.Text 'WindowsUpdates') })
 # Software update group + deployment package + deployment, with the SCCM screen's server profile.
-$El.WinSccm.Add_Click({ Save-Settings; Invoke-Sccm { param($i, $m) Show-WinUpdPublishDialog $i $m } (@(, @($script:WinItems)) + @((Get-WinSelection).Month)) })
+$El.WinSccm.Add_Click({ $El.SwTabWin.IsChecked = $true; Show-Page 'NavWinToSccm' })
 function Start-WinUpd([string]$Action) {
     $sel = Get-WinSelection; $items = @()
     if ($Action -eq 'Check' -and -not ($sel.OS.Count -or $sel.Types -contains 'Defender' -or $sel.Types -contains 'MSRT' -or $sel.Products.Count)) { Show-Toast 'Nothing to check' 'Tick at least one Windows version or server product.' 'warn'; return }
@@ -748,6 +1330,16 @@ $El.ListAdd.Add_Click({
     Update-ListGrid; Update-AppsTabs
 })
 $El.ListGrid.Add_MouseDoubleClick({ $i = $El.ListGrid.SelectedItem; if ($i) { $before = $script:Added.Count; Add-CatalogApp $i.Item; if ($script:Added.Count -gt $before) { Show-Toast "$($i.Name) added" '' 'good' }; Update-ListGrid } })
+# Graphic under the title: the applications by their last check.
+function Update-AppsStrip {
+    $all = @(@($script:StdRows) + @($script:Added))
+    $checked = @($all | Where-Object Result)
+    $El.AppsStrip.Visibility = if ($checked) { 'Visible' } else { 'Collapsed' }
+    if (-not $checked) { return }
+    $new = @($checked | Where-Object { $_.Result.Result -in 'Update available', 'Not downloaded' }).Count
+    $bad = @($checked | Where-Object { $_.Result.Result -like 'FAILED*' }).Count
+    Update-StackBar $El.AppsStrip @(@('good', 'Up to date', ($checked.Count - $new - $bad)), @('warn', 'New version', $new), @('bad', 'Failed', $bad), @('none', 'Not checked', ($all.Count - $checked.Count))) "Last check: $($checked.Count) of $($all.Count) application(s)"
+}
 function Update-AppsTabs {
     $list = [bool]$El.TabList.IsChecked; $added = [bool]$El.TabAdded.IsChecked
     $El.ListPanel.Visibility = if ($list) { 'Visible' } else { 'Collapsed' }
@@ -761,6 +1353,7 @@ function Update-AppsTabs {
     }
     $El.TabAdded.Content = "Added by you ($($script:Added.Count))"
     Update-AppsSelection
+    Update-AppsStrip
 }
 function Update-AppsSelection {
     $n = @(@($script:StdRows) + @($script:Added) | Where-Object Pick).Count
@@ -789,7 +1382,7 @@ $El.AppsGrid.Add_MouseDoubleClick({ $r = $El.AppsGrid.SelectedItem; if ($r -and 
 $El.AppsSites.Add_Click({
     $lines = @('Customized Patching Tool - sites to allow for the added applications (HTTPS, port 443)', '', 'cdn.winget.microsoft.com   (Microsoft winget catalog: latest versions and checksums)', '') +
              @($script:Added | ForEach-Object { $e = $catalog[$_.WingetId]; '{0,-45} {1}' -f $e.Name, $e.DownloadHost })
-    $file = Join-Path ([IO.Path]::GetTempPath()) 'SimplePatchingTool_SitesToAllow.txt'
+    $file = Join-Path (Get-CptDataFolder 'work') 'SimplePatchingTool_SitesToAllow.txt'
     $lines | Set-Content -Path $file -Encoding UTF8; Start-Process notepad.exe $file
 })
 $El.AppsSchedule.Add_Click({ Show-ScheduleDialog })
@@ -805,7 +1398,7 @@ function Start-Run([bool]$CheckOnly) {
     $problems = @($problems | Where-Object { $_ })
     if ($problems) { Show-Message "Please fix this first on the Settings page:`n`n$($problems -join "`n`n")" $script:ToolName 'Warning'; return }
     $target = (ConvertTo-PlainPath $El.SetTarget.Text).TrimEnd('\')
-    $found = Find-ExistingDownloads $target @($Root, (Join-Path $Root 'Downloads'), (Split-Path $target -Parent), (Join-Path $target 'Downloads'))
+    $found = Find-ExistingDownloads $target @($Root, (Join-Path $script:CptData 'Downloads'), (Split-Path $target -Parent), (Join-Path $target 'Downloads'))
     if ($found) {
         $list = ($found.Products | ForEach-Object { "  $_" }) -join "`n"
         $a = [Windows.MessageBox]::Show($win, "Installers downloaded earlier were found in another folder:`n$($found.Folder)`n`n$list`n`nMove them to the installers folder`n$target`nso they are not downloaded again?", $script:ToolName, 'YesNoCancel', 'Question')
@@ -879,6 +1472,13 @@ function Show-CveResult($Result, $Items) {
     $El.CveEmpty.Visibility = if ($script:CveRows) { 'Collapsed' } else { 'Visible' }
     $apps = @($script:CveRows | Where-Object App).Count
     $El.CveInfo.Text = if (-not $script:CveRows) { '' } else { "$($script:CveRows.Count) CVE(s): $(@($script:CveRows | Where-Object { $_.Info.Kbs }).Count) fixed by Microsoft updates ($(@($script:CveItems).Count) download(s)), $apps by an application this tool downloads, $(@($script:CveRows | Where-Object { $_.Info.Exploited }).Count) exploited in the wild." }
+    $El.CveStrip.Visibility = if ($script:CveRows) { 'Visible' } else { 'Collapsed' }
+    if ($script:CveRows) {
+        $ex = @($script:CveRows | Where-Object { $_.Info.Exploited }).Count
+        $hi = @($script:CveRows | Where-Object { -not $_.Info.Exploited -and [string]$_.Info.Severity -in 'Critical', 'High', 'Important' }).Count
+        $fix = @($script:CveRows | Where-Object { $_.Info.Kbs -or $_.App }).Count
+        Update-StackBar $El.CveStrip @(@('bad', 'Exploited', $ex), @('warn', 'Critical or high', $hi), @('info', 'Other', ($script:CveRows.Count - $ex - $hi))) "$($script:CveRows.Count) CVE(s), $fix can be fixed from this tool"
+    }
     $El.CveWin.IsEnabled = [bool]@($script:CveItems).Count
     $El.CveApps.IsEnabled = [bool]$apps
     if ($script:CveRows) { $El.CveGrid.SelectedIndex = 0 }
@@ -1134,7 +1734,7 @@ function Update-Dashboard {
         $o = [pscustomobject]@{ Key = $r.Key; Title = $r.Title; Type = 'Windows'; Go = 'NavWinUpd' }
         Set-Pill $o $r.Sev $r.SevKind -Sev; Set-Pill $o $r.Pill $r.PillKind; [void]$attn.Add($o)
     }
-    $ro = @((Read-JsonFile (Join-Path $Root 'rollouts.json')).Rollouts | Where-Object { $_.App })
+    $ro = @((Read-JsonFile (Join-Path $script:CptData 'rollouts.json')).Rollouts | Where-Object { $_.App })
     foreach ($r in @($ro | Where-Object Status -in 'Waiting', 'Held')) {
         $o = [pscustomobject]@{ Key = $r.App; Title = "pilot $($r.Pilot) then $($r.Target)"; Type = 'Pilot'; Go = 'NavPilot' }
         Set-Pill $o '-' 'none' -Sev; Set-Pill $o $r.Status $(if ($r.Status -eq 'Held') { 'bad' } else { 'warn' }); [void]$attn.Add($o)
@@ -1147,16 +1747,41 @@ function Update-Dashboard {
     $newApps = @(@($script:StdRows) + @($script:Added) | Where-Object { $_.Result -and $_.Result.Result -in 'Update available', 'Not downloaded' }).Count
     $newWin = @($script:WinRows | Where-Object { -not $_.Item.Downloaded }).Count
     $checked = [bool](@(@($script:StdRows) + @($script:Added) | Where-Object Result)) -or $script:WinChecked
-    $El.CardNew.Text = if ($checked) { [string]($newApps + $newWin) } else { '-' }
+    Set-CountUp $El.CardNew $(if ($checked) { [string]($newApps + $newWin) } else { '-' })
     $El.CardNewSub.Text = if ($checked) { "$newApps app(s), $newWin Windows update(s)" } else { 'Not checked in this session' }
     $repRows = @($reports | ForEach-Object { $_.Rows })
     $pub = @($repRows | Where-Object { $_.Result -in 'Published', 'Deployed', 'Update group created', 'Update group updated', 'Promoted' }).Count
     $fail = @($repRows | Where-Object { $_.Result -like 'FAILED*' -or $_.Result -eq 'Held' }).Count
-    $El.CardPub.Text = [string]$pub; $El.CardPubSub.Text = 'last 30 days (reports)'
-    $El.CardFail.Text = [string]$fail; $El.CardFailSub.Text = if ($fail) { 'last 30 days: see the reports' } else { 'last 30 days' }
+    Set-CountUp $El.CardPub $pub; $El.CardPubSub.Text = 'last 30 days (reports)'
+    Set-CountUp $El.CardFail $fail; $El.CardFailSub.Text = if ($fail) { 'last 30 days: see the reports' } else { 'last 30 days' }
     $El.CardFail.Foreground = if ($fail) { ConvertTo-Brush (Get-PillColor 'bad')[1] } else { $win.Resources['Text'] }
     $wait = @($ro | Where-Object Status -eq 'Waiting').Count; $held = @($ro | Where-Object Status -eq 'Held').Count
-    $El.CardPilot.Text = [string]$wait; $El.CardPilotSub.Text = if ($held) { "$held held" } else { 'promoted when healthy' }
+    Set-CountUp $El.CardPilot $wait; $El.CardPilotSub.Text = if ($held) { "$held held" } else { 'promoted when healthy' }
+    # Ring: share of the checked apps and Windows updates that need nothing.
+    $appRows = @(@($script:StdRows) + @($script:Added) | Where-Object Result)
+    $appNew = @($appRows | Where-Object { $_.Result.Result -in 'Update available', 'Not downloaded' }).Count
+    $appFail = @($appRows | Where-Object { $_.Result.Result -eq 'FAILED' }).Count
+    $winAll = @($script:WinRows).Count
+    $total = $appRows.Count + $winAll
+    $okCount = [Math]::Max(0, $total - $appNew - $appFail - $newWin)
+    $good = ConvertTo-Brush (Get-PillColor 'good')[1]
+    if ($checked -and $total) {
+        Update-DonutChart $El.DashDonut ($okCount / $total) "$([int][Math]::Round(100 * $okCount / $total))%" 'up to date' $good
+    } else { Update-DonutChart $El.DashDonut 0 '-' 'not checked' $good }
+    $El.DashDonutLegend.Children.Clear()
+    foreach ($l in @(@('good', 'Up to date', $okCount), @('warn', 'To download', ($appNew + $newWin)), @('bad', 'Failed', $appFail))) {
+        $row = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; Margin = '0,4,0,4' }
+        [void]$row.Children.Add((New-Object Windows.Shapes.Ellipse -Property @{ Width = 10; Height = 10; Margin = '0,0,8,0'; Fill = (ConvertTo-Brush (Get-PillColor $l[0])[1]) }))
+        [void]$row.Children.Add((New-TextBlock "$($l[1])  "))
+        $num = New-TextBlock '' ; $num.FontWeight = 'SemiBold'; Set-CountUp $num $(if ($checked) { $l[2] } else { '-' }); [void]$row.Children.Add($num)
+        [void]$El.DashDonutLegend.Children.Add($row)
+    }
+    # Columns: what was published to SCCM on each of the last 14 days (from the run reports).
+    $days = @(13..0 | ForEach-Object { (Get-Date).Date.AddDays(-$_) })
+    $perDay = @(foreach ($d in $days) { [double]@($reports | Where-Object { $_.Time.Date -eq $d } | ForEach-Object { $_.Rows } | Where-Object { $_.Result -in 'Published', 'Deployed', 'Update group created', 'Update group updated', 'Promoted' }).Count })
+    Update-BarChart $El.DashChart $perDay @($days | ForEach-Object { $_.ToString('dd') }) 'AccentSoft' 'Accent' 96
+    $sum14 = ($perDay | Measure-Object -Sum).Sum
+    $El.DashChartSum.Text = if ($sum14) { "$sum14 item(s) in total" } else { 'Nothing published in the last 14 days' }
     # Schedule
     $sch = $null; try { $sch = Get-ToolSchedule $Root } catch { }
     $El.DashScheduleText.Text = if ($sch) {
@@ -1195,6 +1820,9 @@ $El.DashCheck.Add_Click({
     else { Show-Toast 'Nothing to check' 'Tick applications on Third-party apps or Windows versions on Windows updates.' 'warn' }
 })
 
+# ---------------------------------------------------------------- Updates to SCCM
+. (Join-Path $Root 'SoftwareUpdates-Page.ps1')
+
 # ---------------------------------------------------------------- closing
 $win.Add_Closing({
     param($sender, $e)
@@ -1225,7 +1853,8 @@ Update-Dashboard
 
 # ---------------------------------------------------------------- requests from the SCCM console
 $script:ConsolePages = @{ Dashboard = 'NavDashboard'; WinUpd = 'NavWinUpd'; Apps = 'NavApps'; Publish = 'NavPublish'; Scan = 'NavScan'; Status = 'NavStatus'
-    Pilot = 'NavPilot'; Members = 'NavMembers'; Vuln = 'NavVuln'; Scripts = 'NavScripts'; Schedule = 'NavSchedule'; Settings = 'NavSettings' }
+    Pilot = 'NavPilot'; Detect = 'NavDetect'; Members = 'NavMembers'; Vuln = 'NavVuln'; Scripts = 'NavScripts'; Schedule = 'NavSchedule'; Settings = 'NavSettings'
+    Health = 'NavHealth'; Cve = 'NavCve' }
 function Invoke-ConsoleRequest($Req) {
     if (-not $Req) { return }
     $nav = $script:ConsolePages[[string]$Req.Page]
@@ -1255,12 +1884,86 @@ function Invoke-ConsoleRequest($Req) {
 }
 $script:ConsoleTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromSeconds(1) }
 $script:ConsoleTimer.Add_Tick({ $r = Read-ConsoleRequest; if ($r) { Invoke-ConsoleRequest $r } })
+# Is the menu in the SCCM console on this PC? NoConsole, None, Old or Installed.
+function Get-ConsoleMenuState {
+    try { (& (Join-Path $Root 'Install-ConsoleExtension.ps1') -Check -PassThru -Quiet).State } catch { 'NoConsole' }
+}
+function Show-ConsoleNote([string]$Text) {
+    $El.ConNoteText.Text = $Text; $El.ConNote.Visibility = $(if ($Text) { 'Visible' } else { 'Collapsed' })
+    if ($Text -and (Test-Motion)) { $El.ConNote.BeginAnimation([Windows.UIElement]::OpacityProperty, (New-Object Windows.Media.Animation.DoubleAnimation(0, 1, [Windows.Duration][TimeSpan]::FromMilliseconds(350)))) }
+}
+$script:ConsoleUi = @{
+    NoConsole = @{ Pill = 'No console on this PC'; Kind = 'warn'; Done = 0; Button = 'Add to SCCM console'
+        Text = 'The menu goes on the PC or server where you open the SCCM console. Run Setup.exe there: it installs the tool and adds the menu.' }
+    None = @{ Pill = 'Menu not added yet'; Kind = 'warn'; Done = 1; Button = 'Add to SCCM console'
+        Text = 'Right-click a collection, application, device or software update in the console and open it here, already filled in.' }
+    Old = @{ Pill = 'Menu needs an update'; Kind = 'warn'; Done = 1; Button = 'Update the menu'
+        Text = 'The menu in the console is from another version or folder of the tool. Update it to get every entry.' }
+    Installed = @{ Pill = 'Menu is in place'; Kind = 'good'; Done = 2; Button = 'Add the menu again'
+        Text = 'Right-click a collection, application, device or software update in the console. No menu there? The site only allows approved extensions: make the console extension file and import it.' }
+}
+function Update-ConsoleCard([string]$State = (Get-ConsoleMenuState)) {
+    $u = $script:ConsoleUi[$State]; $script:ConsoleState = $State
+    $good = '#2E9E63'; $warn = '#B7791F'
+    $El.ConPillText.Text = $u.Pill; $El.ConText.Text = $u.Text; $El.SetConsole.Content = $u.Button
+    $El.ConPill.Background = ConvertTo-Brush $(if ($u.Kind -eq 'good') { '#262E9E63' } else { '#26D9922B' })
+    $El.ConPillText.Foreground = ConvertTo-Brush $(if ($u.Kind -eq 'good') { $(if ($script:IsDark) { '#6FD6A0' } else { '#1E7A4A' }) } else { $(if ($script:IsDark) { '#F0C070' } else { '#8A5A12' }) })
+    $El.ConSub1.Text = if ($u.Done -ge 1) { $env:COMPUTERNAME } else { "Not on $env:COMPUTERNAME" }
+    $El.ConSub2.Text = if ($State -eq 'Installed') { 'Collections, applications, devices, updates' } elseif ($State -eq 'Old') { 'An older menu is there' } else { 'Asks for administrator rights' }
+    foreach ($i in 1..3) {
+        $dot = $El["ConDot$i"]; $num = $El["ConNum$i"]
+        if ($i -le $u.Done) { $dot.Background = ConvertTo-Brush $good; $num.Text = [string][char]0x2713; $num.Foreground = ConvertTo-Brush '#FFFFFF' }
+        elseif ($i -eq $u.Done + 1) { $num.Text = "$i"; $dot.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Accent'); $num.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'AccentText') }
+        else { $num.Text = "$i"; $dot.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Hover'); $num.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText') }
+        if ($i -le 2) { if ($i -le $u.Done) { $El["ConLine$i"].Stroke = ConvertTo-Brush $good } else { $El["ConLine$i"].SetResourceReference([Windows.Shapes.Shape]::StrokeProperty, 'Line') } }
+    }
+    if (Test-Motion) {
+        foreach ($i in 1..3) {   # the steps pop in one after another
+            $st = New-Object Windows.Media.ScaleTransform(0.8, 0.8); $El["ConStep$i"].RenderTransform = $st
+            $an = New-Object Windows.Media.Animation.DoubleAnimation(0.8, 1, [Windows.Duration][TimeSpan]::FromMilliseconds(450))
+            $an.BeginTime = [TimeSpan]::FromMilliseconds(140 * $i); $an.EasingFunction = New-Object Windows.Media.Animation.BackEase -Property @{ EasingMode = 'EaseOut'; Amplitude = 0.4 }
+            $st.BeginAnimation([Windows.Media.ScaleTransform]::ScaleXProperty, $an); $st.BeginAnimation([Windows.Media.ScaleTransform]::ScaleYProperty, $an)
+        }
+    }
+}
+# The moving picture runs only while Settings is open.
+$script:ConsoleDemo = $win.FindResource('ConsoleDemo'); $script:ConsoleBusy = $win.FindResource('ConsoleBusy')
+$El.PageSettings.Add_IsVisibleChanged({
+    if ($El.PageSettings.IsVisible) {
+        Show-ConsoleNote ''
+        if (-not $script:ConsoleJob) { Update-ConsoleCard }
+        if (Test-Motion) { $script:ConsoleDemo.Begin($win, $true) }
+    } else { $script:ConsoleDemo.Stop($win) }
+})
+$El.SetMotion.Add_Click({ if (Test-Motion) { $script:ConsoleDemo.Begin($win, $true) } else { $script:ConsoleDemo.Stop($win) } })
+function Set-ConsoleBusy([bool]$On) {
+    $El.SetConsole.IsEnabled = -not $On; $El.ConSpin.Visibility = $(if ($On) { 'Visible' } else { 'Collapsed' })
+    if ($On) { $El.ConPillText.Text = 'Adding the menu...'; if (Test-Motion) { $script:ConsoleBusy.Begin($win, $true) } } else { $script:ConsoleBusy.Stop($win) }
+}
+$script:ConsoleJob = $null
+$script:ConsoleJobTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(400) }
+$script:ConsoleJobTimer.Add_Tick({
+    if (-not $script:ConsoleJob.HasExited) { return }
+    $script:ConsoleJobTimer.Stop(); $script:ConsoleJob = $null
+    Set-ConsoleBusy $false; Update-ConsoleCard
+    if ($script:ConsoleState -eq 'Installed') { Show-ConsoleNote 'Done. Close and reopen the SCCM console, then right-click a collection > Customized Patching Tool.'; Show-Toast 'The menu is in the SCCM console' 'Close and reopen the console to see it.' 'good' }
+    else { Show-ConsoleNote 'The menu was not added. Close the SCCM console and try again; the account needs administrator rights on this PC.'; Show-Toast 'The menu was not added' '' 'bad' }
+})
 $El.SetConsole.Add_Click({
+    if ((Get-ConsoleMenuState) -eq 'NoConsole') { Show-ConsoleNote "$env:COMPUTERNAME has no SCCM console. Copy the install folder (Setup.exe and the .msi) to the PC or server where you open the console, and run Setup.exe there."; return }
     $inst = Join-Path $Root 'Install-ConsoleExtension.ps1'
     try {
-        Start-Process powershell.exe -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -NoExit -File `"$inst`""
-        $El.SetMsg.Text = 'Adding the menu to the SCCM console (as administrator). Restart the console when it is done.'
-    } catch { $El.SetMsg.Text = "Not added: $($_.Exception.Message)" }
+        $script:ConsoleJob = Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -PassThru -ArgumentList ((ConvertTo-CptArgumentString (Get-CptPowerShellArgs -Hidden)) + " -File `"$inst`" -Quiet")
+        Show-ConsoleNote ''; Set-ConsoleBusy $true; $script:ConsoleJobTimer.Start()
+    } catch { $script:ConsoleJob = $null; Show-ConsoleNote "Not added: $($_.Exception.Message)" }
+})
+$El.SetConsoleCab.Add_Click({
+    try {
+        $d = Get-CptDataFolder 'ConsoleExtension'
+        & (Join-Path $Root 'Install-ConsoleExtension.ps1') -ExportCab $d -Quiet
+        Show-ConsoleNote "The file is ready: $d\CustomizedPatchingTool-ConsoleExtension.cab`n1. In Sites > Hierarchy Settings, tick `"Hierarchy approved console extensions can be unsigned`".`n2. Administration > Updates and Servicing > Console Extensions > Import Console Extension, and allow the unsigned file.`n3. Approve Installation, Install, then reopen the console."
+        if (-not $Probe) { Open-Folder $d }
+    } catch { Show-ConsoleNote "Not made: $($_.Exception.Message)" }
 })
 
 # Tests: save a picture of each page (the SCCM screen is WinForms inside the window, drawn on top).
@@ -1273,7 +1976,7 @@ function Save-ModernShot([string]$Name) {
     $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
     $ms = New-Object IO.MemoryStream; $enc.Save($ms); $ms.Position = 0
     $bmp = New-Object Drawing.Bitmap($ms)
-    if ($El.PagePublish.Visibility -eq 'Visible' -and $script:SccmPanel) {
+    if ($El.PagePublish.Visibility -eq 'Visible' -and $script:SccmPanel -and $El.SccmHostBox.ActualHeight -gt 0) {
         $pt = $El.SccmHost.TransformToAncestor($c).Transform((New-Object Windows.Point(0, 0)))
         $pw = [int]$El.SccmHost.ActualWidth; $ph = [int]$El.SccmHost.ActualHeight
         if ($pw -gt 0 -and $ph -gt 0) {
@@ -1302,15 +2005,20 @@ if ($Probe) {
         $win.Close()
     })
     $script:WindowStarted = $true
+    if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win }   # tool icon in the taskbar
     [void]$win.ShowDialog()
     return
 }
-Hide-ConsoleWindow
 $script:WindowStarted = $true
 [void](Read-ConsoleRequest)   # an old request left over from before this window: ignore it
-$win.Add_ContentRendered({ $script:ConsoleTimer.Start(); if ($script:ConsoleReq) { $r = $script:ConsoleReq; $script:ConsoleReq = $null; Invoke-ConsoleRequest $r } })
+$win.Add_ContentRendered({
+    $script:ConsoleTimer.Start()
+    if ($script:ConsoleReq) { $r = $script:ConsoleReq; $script:ConsoleReq = $null; Invoke-ConsoleRequest $r }
+    elseif ((Get-ConsoleMenuState) -in 'None', 'Old') { Show-Toast 'Use this tool inside the SCCM console' 'This PC has the console, but the right-click menu is missing or out of date. Add it on the Settings page.' 'info' }
+})
+if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win }   # tool icon in the taskbar
 [void]$win.ShowDialog()
 if ($script:OpenClassic) {
     try { $script:InstanceMutex.ReleaseMutex(); $script:InstanceMutex.Dispose() } catch { }
-    Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -STA -WindowStyle Hidden -File `"$(Join-Path $Root 'PatchingTool-GUI.ps1')`" -Classic"
+    Start-CptWindow 'PatchingTool-GUI.ps1' @('-Classic')   # through the signed launcher when installed
 }
