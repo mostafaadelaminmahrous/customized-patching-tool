@@ -183,7 +183,10 @@ if ($onWindows -and [Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') 
         $bmp = New-Object Drawing.Bitmap($ctl.Width, $ctl.Height)
         $ctl.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $ctl.Width, $ctl.Height)))
         $p = Join-Path $out $name; $bmp.Save($p, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); Say "screenshot $p"
-        if ($Print) {
+        if ($Print) { Write-ShotLog $p $name }
+    }
+    function Write-ShotLog([string]$p, [string]$name) {
+        if ($true) {
             $b = New-Object Drawing.Bitmap($p); $ms = New-Object IO.MemoryStream
             $jp = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
             $ep = New-Object Drawing.Imaging.EncoderParameters(1); $ep.Param[0] = New-Object Drawing.Imaging.EncoderParameter([Drawing.Imaging.Encoder]::Quality, [long]75)
@@ -209,38 +212,91 @@ if ($onWindows -and [Threading.Thread]::CurrentThread.ApartmentState -eq 'STA') 
         Update-DetectionCells
         $crow = @($grid.Rows | Where-Object { [string]$_.Tag -eq 'Chrome' })[0]
         Check 'Chrome product code rule shows a warning in the list' ([string]$crow.Cells['Detection'].Value -like '⚠*') ([string]$crow.Cells['Detection'].Value)
+        Check 'Detection cells carry their level (drawn as pills)' ([string]$crow.Cells['Detection'].Tag -eq 'Warn' -and [string]$row.Cells['Detection'].Tag)
+        $grid.FirstDisplayedScrollingRowIndex = [Math]::Max(0, $crow.Index - 3); [Windows.Forms.Application]::DoEvents()
+        Save-Shot $host1 'detection-0-column.png'
+            # The detection windows are WPF: shots with RenderTargetBitmap, motion off so the shot is the end state.
+        $script:DetNoMotion = $true
+        function Wait-Wpf($w) { $w.UpdateLayout(); [void]$w.Dispatcher.Invoke([Action]{ }, [Windows.Threading.DispatcherPriority]::ApplicationIdle); [Windows.Forms.Application]::DoEvents() }
+        function Open-Wpf($w) { $w.WindowStartupLocation = 'Manual'; $w.Left = -6000; $w.Top = 0; $w.Show(); Wait-Wpf $w }
+        function Save-WpfShot($w, [string]$name) {
+            Wait-Wpf $w
+            $c = $w.Content; $wd = [int]$c.ActualWidth; $ht = [int]$c.ActualHeight
+            $rtb = New-Object Windows.Media.Imaging.RenderTargetBitmap($wd, $ht, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+            $rtb.Render($c)
+            $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
+            $p = Join-Path $out $name; $fs = [IO.File]::Create($p); $enc.Save($fs); $fs.Close(); Say "screenshot $p"
+            if ($Print) { Write-ShotLog $p $name }
+        }
+        function Test-FieldsFit($D) {
+            $max = $D.Fields.ActualWidth
+            foreach ($g in @($D.Fields.Children)) { foreach ($c in @($g.Children)) { if ($c -is [Windows.Controls.StackPanel] -and ($c.DesiredSize.Width + 110) -gt ($max + 1)) { return $false } } }
+            $max -gt 300
+        }
         $script:DetectionDialogProbe = {
-            param($dlg, $D)
-            $dlg.Show(); [Windows.Forms.Application]::DoEvents()
-            $D.Types['File'].Checked = $true; [Windows.Forms.Application]::DoEvents()
+            param($w, $D)
+            Open-Wpf $w
+            Check 'dialog: 7 type cards' ($D.Types.Count -eq 7 -and $D.E.TypeList.Children.Count -eq 7)
+            $D.Types['File'].IsChecked = $true; Wait-Wpf $w
             $D.F.Path.Text = '%ProgramFiles%\Google\Chrome\Application'; $D.F.File.Text = 'chrome.exe'; $D.F.Version.Text = '{version}'
-            [Windows.Forms.Application]::DoEvents()
+            Wait-Wpf $w
             Check 'dialog: preview follows the fields' ($D.Preview.Text -match 'chrome\.exe') $D.Preview.Text
-            Check 'dialog: no warning for file version ≥' (-not $D.Warn.Visible -or -not $D.Warn.Text) $D.Warn.Text
-            Check 'dialog: nothing overlaps (right side)' (-not @(Get-Overlaps $D.Right).Count) (@(Get-Overlaps $D.Right) -join '; ')
-            Save-Shot $dlg 'detection-1-dialog.png'
-            $D.Types['MsiCode'].Checked = $true; $D.F.ProductCode.Text = '{6C3B1234-1111-2222-3333-444455556666}'; [Windows.Forms.Application]::DoEvents()
-            Check 'dialog: warning for product code on Chrome' ($D.Warn.Visible -and $D.Warn.Text -match 'updates itself') $D.Warn.Text
-            Save-Shot $dlg 'detection-2-dialog-warning.png'
-            $D.Types['File'].Checked = $true
-            $dlg.DialogResult = 'OK'
+            Check 'dialog: no warning for file version ≥' ($D.Warn.Visibility -ne 'Visible') $D.WarnText.Text
+            Check 'dialog: the fields fit in the card' (Test-FieldsFit $D) "width $($D.Fields.ActualWidth)"
+            Check 'dialog: header badge says not tested' ($D.E.HBadgeText.Text -eq 'Not tested yet') $D.E.HBadgeText.Text
+            Add-DetResultRow $D ([pscustomobject]@{ Device = 'this PC'; Detected = $true; Found = 'chrome.exe 142.0.7444.176'; Why = 'detected: SCCM skips the install here' }) 0
+            Add-DetResultRow $D ([pscustomobject]@{ Device = 'PC-0042'; Detected = $false; Found = 'file not found'; Why = 'not detected: SCCM will install it here' }) 1
+            Check 'dialog: test results shown as rows' ($D.Lv.Children.Count -eq 2)
+            Save-WpfShot $w 'detection-1-dialog.png'
+            $D.Types['MsiCode'].IsChecked = $true; $D.F.ProductCode.Text = '{6C3B1234-1111-2222-3333-444455556666}'; Wait-Wpf $w
+            Check 'dialog: warning for product code on Chrome' ($D.Warn.Visibility -eq 'Visible' -and $D.WarnText.Text -match 'updates itself') $D.WarnText.Text
+            Check 'dialog: header badge says needs attention' ($D.E.HBadgeText.Text -eq 'Needs attention') $D.E.HBadgeText.Text
+            Save-WpfShot $w 'detection-2-dialog-warning.png'
+            $D.Types['Registry'].IsChecked = $true; Wait-Wpf $w
+            Check 'dialog: registry offers Exists' ($D.F.Operator.Items.Contains('Exists'))
+            Check 'dialog: registry fields fit' (Test-FieldsFit $D)
+            if ([Windows.SystemParameters]::ClientAreaAnimation) {
+                $script:DetNoMotion = $false
+                Show-DetEnter $D.E.CardTest 0 10; Set-DetBusy $D.E $true $D.E.TestGlyph
+                Check 'motion: cards slide in and the busy shine runs' ($D.E.CardTest.HasAnimatedProperties -and $D.E.BusyShine.RenderTransform.HasAnimatedProperties)
+                Set-DetBusy $D.E $false $D.E.TestGlyph; $script:DetNoMotion = $true; $D.E.CardTest.BeginAnimation([Windows.UIElement]::OpacityProperty, $null); $D.E.CardTest.Opacity = 1
+            } else { Say 'SKIP  motion (animations are off in Windows on this PC)' }
+            $D.Types['File'].IsChecked = $true
             'OK'
         }
         Show-DetectionDialog $crow
         Check 'dialog: saved rule is File version' ((Get-DetectionRule 'Chrome').Type -eq 'File') ((Get-DetectionRule 'Chrome') | ConvertTo-Json -Compress)
         Check 'dialog: list cell updated' ([string]$crow.Cells['Detection'].Value -like 'File version*') ([string]$crow.Cells['Detection'].Value)
+        Check 'dialog: list cell flashes after the save' ($script:DetFlash.Contains('Chrome'))
+        $script:PickerProbe = {
+            param($w, $P)
+            Open-Wpf $w
+            $a = [pscustomobject]@{ Name = 'Notepad++ (64-bit x64)'; Version = '8.8.7'; Publisher = 'Notepad++ Team'; Is64 = $true; Exe = 'C:\Program Files\Notepad++\notepad++.exe'; ExeVersion = '8.8.7.0'; Msi = $false; Key = 'Notepad++' }
+            $P.E.List.ItemsSource = @([pscustomobject]@{ Name = $a.Name; Version = $a.Version; Bits = '64'; Exe = $a.Exe; ExeVersion = $a.ExeVersion; App = $a })
+            Wait-Wpf $w; $P.E.List.SelectedIndex = 0; Wait-Wpf $w
+            Check 'picker: program file version can be used' ($P.E.UseFile.IsEnabled -and -not $P.E.UseMsi.IsEnabled)
+            Save-WpfShot $w 'detection-4-picker.png'
+            $P.E.UseFile.RaiseEvent((New-Object Windows.RoutedEventArgs ([Windows.Controls.Button]::ClickEvent)))
+        }
+        $x = Show-InstalledAppPicker 'Notepad++ 8.8.7'
+        Check 'picker: rule from the program file' ($x -and $x.Type -eq 'File' -and $x.File -eq 'notepad++.exe') ($x | ConvertTo-Json -Compress)
         $script:DetectCheckProbe = {
-            param($dlg, $D)
+            param($w, $D)
             $script:DetectRows = @(ConvertTo-DetectionCheckRows @(
                 [pscustomobject]@{ App = 'Google Chrome 142.0.7444.176'; AppVersion = '142.0.7444.176'; DT = 'Google Chrome 142.0.7444.176 - Msi'; Technology = 'MSI'; Provider = 'MSI'; ProductCode = '{6C3B1234-1111-2222-3333-444455556666}' },
                 [pscustomobject]@{ App = 'Notepad++ 8.8.7'; AppVersion = '8.8.7'; DT = 'Notepad++ 8.8.7 - Exe'; Technology = 'Script'; Provider = 'Local'; MethodBody = (New-Edm "<File Is64Bit=`"true`" LogicalName=`"File_2`" $ns><Path>%ProgramFiles%\Notepad++</Path><Filter>notepad++.exe</Filter></File>" (New-Leaf 'NotEquals' 'File_2' 'File' 'Count' '' 'Int64' '0')) },
                 [pscustomobject]@{ App = '7-Zip 24.09'; AppVersion = '24.09'; DT = '7-Zip 24.09 - Msi'; Technology = 'MSI'; Provider = 'MSI'; ProductCode = '{23170F69-40C1-2702-2409-000001000000}' }))
-            & $script:DetectCheckShow
-            $dlg.Show(); [Windows.Forms.Application]::DoEvents()
-            Check 'check window: 3 rows, 2 problems ticked' ($D.Lv.Items.Count -eq 3 -and @($D.Lv.Items | Where-Object Checked).Count -eq 2) "$($D.Lv.Items.Count) rows"
-            Check 'check window: Apply names the count' ($D.Apply.Text -match '2') $D.Apply.Text
-            Save-Shot $dlg 'detection-3-check.png'
-            $dlg.Close()
+            Open-Wpf $w
+            & $script:DetectCheckShow; Wait-Wpf $w
+            Check 'check window: 3 rows, 2 problems ticked' (@($D.List.ItemsSource).Count -eq 3 -and @($D.Views | Where-Object Pick).Count -eq 2) "$(@($D.List.ItemsSource).Count) rows"
+            Check 'check window: Apply names the count' ($D.ApplyText.Text -match '2' -and $D.Apply.IsEnabled) $D.ApplyText.Text
+            Check 'check window: counters' ($D.E.StatAll.Text -eq '3' -and $D.E.StatBad.Text -eq '2') "$($D.E.StatAll.Text) / $($D.E.StatBad.Text)"
+            Check 'check window: empty state hidden' ($D.E.Empty.Visibility -ne 'Visible')
+            $D.E.ShowBad.IsChecked = $true; Wait-Wpf $w
+            Check 'check window: Problems filter' (@($D.List.ItemsSource).Count -eq 2) "$(@($D.List.ItemsSource).Count) rows"
+            $D.E.ShowAll.IsChecked = $true; Wait-Wpf $w
+            Save-WpfShot $w 'detection-3-check.png'
+            $w.Close()
         }
         Show-DetectionCheckDialog
     } catch {

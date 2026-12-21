@@ -572,7 +572,9 @@ $script:DetectionProbe = {
             }
             'Arp' {
                 $n = [string]$r.Name
-                $all = @(Arp | Where-Object { switch ([string]$r.Match) { 'Exact' { $_.Name -eq $n } 'Contains' { $_.Name -like "*$n*" } default { $_.Name -like "$n*" } } } | Where-Object { -not $r.Publisher -or $_.Publisher -like "$($r.Publisher)*" })
+                # (not a switch inside Where-Object: in a switch, $_ is the switch value)
+                $m = [string]$r.Match
+                $all = @(Arp | Where-Object { $e = $_; if ($m -eq 'Exact') { $e.Name.Trim() -eq $n.Trim() } elseif ($m -eq 'Contains') { $e.Name -like "*$n*" } else { $e.Name -like "$n*" } } | Where-Object { -not $r.Publisher -or $_.Publisher -like "$($r.Publisher)*" })
                 if (-not $all.Count) { return @{ Detected = $false; Found = "no Programs and Features entry `"$n`"" } }
                 $ok = @($all | Where-Object { -not $r.Version -or (Cmp $_.Version $r.Version $op 'Version') })
                 $txt = (@($all | Select-Object -First 3 | ForEach-Object { "$($_.Name) $($_.Version)" }) -join '; ') + $(if ($all.Count -gt 3) { " (+$($all.Count - 3) more)" })
@@ -699,10 +701,10 @@ function Read-InstallerDetection([string]$Path) {
         $get = {
             param($name)
             $v = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @("SELECT Value FROM Property WHERE Property = '$name'"))
-            $v.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $v, $null)
+            [void]$v.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $v, $null)
             $rec = $v.GetType().InvokeMember('Fetch', 'InvokeMethod', $null, $v, $null)
             $val = if ($rec) { $rec.GetType().InvokeMember('StringData', 'GetProperty', $null, $rec, 1) } else { '' }
-            $v.GetType().InvokeMember('Close', 'InvokeMethod', $null, $v, $null)
+            [void]$v.GetType().InvokeMember('Close', 'InvokeMethod', $null, $v, $null)
             [string]$val
         }
         $o = [pscustomobject]@{ Kind = 'Msi'; ProductCode = (& $get 'ProductCode'); Version = (& $get 'ProductVersion'); Name = (& $get 'ProductName'); Publisher = (& $get 'Manufacturer') }

@@ -443,6 +443,7 @@ Interrupted downloads resume where they stopped. Your original `Configuration.xm
 - `SccmPublisher-GUI.ps1` / `Start-SccmPublisher.cmd` – the SCCM window
 - `SccmCore.ps1` – SCCM engine (how each product is packaged, detection, remote steps)
 - `DetectionCore.ps1` / `Detection-GUI.ps1` – detection methods: rules per app, preview, test on devices, Detection check and fixes
+- `Detection-Editor.xaml` / `Detection-Check.xaml` / `Detection-Picker.xaml` / `Detection-Styles.xaml` – the modern (WPF) detection windows: gradient header, cards, pills and motion (follows the Windows animation setting)
 - `SccmExtras.ps1` / `SccmExtras-GUI.ps1` – collection members, deployment status, pilot rollouts, clean-up, Windows updates to SCCM
 - `TenableCore.ps1` / `Tenable-GUI.ps1` – vulnerabilities from Tenable: fixes, collections per vulnerability, before/after, tracking
 - `ScriptsCore.ps1` / `Scripts-GUI.ps1` / `ScriptLibrary.ps1` – SCCM Run Scripts: the script library, hardening pick-list, publish and results
