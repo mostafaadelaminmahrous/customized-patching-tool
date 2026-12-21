@@ -670,12 +670,165 @@
 
       <!-- Publish to SCCM: the proven SCCM screen, hosted here -->
       <Grid x:Name="PagePublish" Visibility="Collapsed">
-        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-        <StackPanel Margin="28,22,28,10">
-          <TextBlock Text="Publish to SCCM" Style="{StaticResource H1}"/>
-          <TextBlock Text="Connect to SCCM, pick what to publish, then create the packages (1), create and deploy them (2), or deploy existing ones (3)." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
-        </StackPanel>
-        <Border Grid.Row="1" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White">
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <DockPanel Margin="28,22,28,12">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top">
+            <ComboBox x:Name="PubProfile" Width="200" Margin="0,0,8,0" ToolTip="Server profile"/>
+            <Border x:Name="PubChip" CornerRadius="14" Padding="12,5" Margin="0,0,8,0" MaxWidth="360" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal">
+                <Ellipse x:Name="PubChipDot" Width="8" Height="8" Margin="0,0,8,0" VerticalAlignment="Center" Style="{StaticResource PulseDot}"/>
+                <TextBlock x:Name="PubChipText" FontWeight="SemiBold" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Border>
+            <Button x:Name="PubConn" Content="Connection..." ToolTip="SCCM server, site code, distribution point group, source share, account, folders, server profiles; and Test connection"/>
+          </StackPanel>
+          <StackPanel>
+            <TextBlock Text="Publish to SCCM" Style="{StaticResource H1}"/>
+            <TextBlock Text="Pick what to publish, then create the packages (1), create and deploy them (2), or deploy existing ones (3)." Style="{StaticResource Sub}" Margin="0,2,0,0"/>
+          </StackPanel>
+        </DockPanel>
+        <Grid Grid.Row="1" Margin="28,0,28,0">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="290"/></Grid.ColumnDefinitions>
+          <!-- Packages -->
+          <Border Style="{StaticResource Card}" Padding="0" Margin="0,0,14,0">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="14,12,14,8">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                  <Button x:Name="PubSync" Content="&#x27F3; Sync with downloads" ToolTip="Read the downloaded versions again from the downloads folder"/>
+                  <Button x:Name="PubCols" Content="Columns &#x25BE;" Margin="0"/>
+                </StackPanel>
+                <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="6" Background="{DynamicResource Surface}" Width="170" Margin="0,0,10,0">
+                  <DockPanel>
+                    <TextBlock Text="&#xE721;" FontFamily="Segoe MDL2 Assets" FontSize="12" Foreground="{DynamicResource SubText}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <TextBox x:Name="PubFind" BorderThickness="0" Background="Transparent" ToolTip="Find a product, app name or collection"/>
+                  </DockPanel>
+                </Border>
+                <WrapPanel VerticalAlignment="Center">
+                  <RadioButton x:Name="PubFAll" Style="{StaticResource Chip}" GroupName="pubf" Content="All" IsChecked="True" Tag="All"/>
+                  <RadioButton x:Name="PubFUpd" Style="{StaticResource Chip}" GroupName="pubf" Content="Update available" Tag="Update"/>
+                  <RadioButton x:Name="PubFNotDl" Style="{StaticResource Chip}" GroupName="pubf" Content="Not downloaded" Tag="NotDl"/>
+                  <RadioButton x:Name="PubFTicked" Style="{StaticResource Chip}" GroupName="pubf" Content="Ticked" Tag="Ticked"/>
+                </WrapPanel>
+              </DockPanel>
+              <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Sub}" FontSize="12" Margin="14,6,14,10" Text="Click a Detection cell to change how SCCM finds the app. Double-click a row for its package settings, or a failed Result to see why."/>
+              <DataGrid x:Name="PubGrid" SelectionMode="Single" CanUserSortColumns="False">
+                <DataGrid.Columns>
+                  <DataGridTemplateColumn Width="40" MinWidth="40">
+                    <DataGridTemplateColumn.Header><CheckBox x:Name="PubPickAll" Tag="puball" ToolTip="Tick or untick every app shown"/></DataGridTemplateColumn.Header>
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate><CheckBox IsChecked="{Binding Publish, Mode=OneWay}" Tag="pubpick" HorizontalAlignment="Center" VerticalAlignment="Center"/></DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn Header="Product" Binding="{Binding Product}" Width="150" FontWeight="SemiBold"/>
+                  <DataGridTextColumn Header="Downloaded" Binding="{Binding Downloaded}" Width="100"/>
+                  <DataGridTextColumn Header="In SCCM (newest)" Binding="{Binding InSccm}" Width="160"/>
+                  <DataGridTemplateColumn Header="Status" Width="130" CellTemplate="{StaticResource StatusPill}"/>
+                  <DataGridTemplateColumn Header="Detection (click)" Width="190">
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                      <Border Tag="pubdet" Background="{Binding DetBg}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left" ToolTip="{Binding DetTip}" Cursor="Hand"><TextBlock Text="{Binding Detection}" Foreground="{Binding DetFg}" FontSize="12" TextTrimming="CharacterEllipsis"/></Border>
+                    </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                  <DataGridTextColumn Header="App name" Binding="{Binding AppName}" Width="150" Visibility="Collapsed"/>
+                  <DataGridTextColumn Header="How to create" Binding="{Binding Mode}" Width="130"/>
+                  <DataGridTextColumn Header="Existing app" Binding="{Binding SourceApp}" Width="160" Visibility="Collapsed"/>
+                  <DataGridTextColumn Header="Supersede" Binding="{Binding SupersedeText}" Width="80" Visibility="Collapsed"/>
+                  <DataGridTextColumn Header="Target collection (2)" Binding="{Binding Collection}" Width="170"/>
+                  <DataGridTextColumn Header="Purpose" Binding="{Binding Purpose}" Width="84"/>
+                  <DataGridTextColumn Header="Console folder" Binding="{Binding Folder}" Width="140" Visibility="Collapsed"/>
+                  <DataGridTemplateColumn Header="Result" Width="150">
+                    <DataGridTemplateColumn.CellTemplate><DataTemplate>
+                      <Border Background="{Binding ResBg}" CornerRadius="10" Padding="8,2" HorizontalAlignment="Left" ToolTip="{Binding ResTip}"><TextBlock Text="{Binding Result}" Foreground="{Binding ResFg}" FontSize="12" FontWeight="SemiBold"/></Border>
+                    </DataTemplate></DataGridTemplateColumn.CellTemplate>
+                  </DataGridTemplateColumn>
+                </DataGrid.Columns>
+              </DataGrid>
+            </DockPanel>
+          </Border>
+          <!-- Right column -->
+          <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+              <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                  <TextBlock Text="Packages" Style="{StaticResource H2}" Margin="0,0,0,8"/>
+                  <StackPanel x:Name="PubStrip"/>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,8,0"><TextBlock Text="&#xE787;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                    <TextBlock Text="Schedule" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <TextBlock Text="Available from" Style="{StaticResource Sub}" FontSize="12"/>
+                  <DockPanel Margin="0,4,0,8">
+                    <CheckBox x:Name="PubAvailAsap" DockPanel.Dock="Right" Content="ASAP" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <TextBox x:Name="PubAvailTime" DockPanel.Dock="Right" Width="52" ToolTip="HH:mm"/>
+                    <DatePicker x:Name="PubAvailDate" Margin="0,0,6,0"/>
+                  </DockPanel>
+                  <TextBlock Text="Deadline (Required rows)" Style="{StaticResource Sub}" FontSize="12"/>
+                  <DockPanel Margin="0,4,0,6">
+                    <CheckBox x:Name="PubDeadAsap" DockPanel.Dock="Right" Content="ASAP" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <TextBox x:Name="PubDeadTime" DockPanel.Dock="Right" Width="52" ToolTip="HH:mm"/>
+                    <DatePicker x:Name="PubDeadDate" Margin="0,0,6,0"/>
+                  </DockPanel>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Deadline:" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                    <Button x:Name="PubD1" Style="{StaticResource Link}" Content="+1 day" Tag="1" Margin="0,0,8,0"/>
+                    <Button x:Name="PubD3" Style="{StaticResource Link}" Content="+3 days" Tag="3" Margin="0,0,8,0"/>
+                    <Button x:Name="PubD7" Style="{StaticResource Link}" Content="+7 days" Tag="7"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,8,0"><TextBlock Text="&#xE713;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                    <TextBlock Text="Behaviour" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <TextBlock Text="User notifications" Style="{StaticResource Sub}" FontSize="12"/>
+                  <ComboBox x:Name="PubNotify" Margin="0,4,0,8"/>
+                  <TextBlock Text="Console folder for new apps" Style="{StaticResource Sub}" FontSize="12"/>
+                  <ComboBox x:Name="PubFolder" IsEditable="True" Margin="0,4,0,8" ToolTip="For example Third-party\Browsers. Created if it does not exist. Empty = Applications root. A row's own folder wins."/>
+                  <CheckBox x:Name="PubNoReboot" Content="Suppress restarts" Margin="0,0,0,6"/>
+                  <TextBlock x:Name="PubExtra" Style="{StaticResource Sub}" FontSize="12" Margin="0,0,0,6"/>
+                  <Button x:Name="PubPilot" Style="{StaticResource Link}" Content="Pilot and clean-up settings..." HorizontalAlignment="Left"/>
+                </StackPanel>
+              </Border>
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,8,0"><TextBlock Text="&#xE768;" FontFamily="Segoe MDL2 Assets" FontSize="13" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                    <TextBlock Text="Ready to run" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                  </StackPanel>
+                  <RadioButton x:Name="PubOpt1" Style="{StaticResource Chip}" GroupName="pubopt" Tag="1" Content="1 - Create packages only" IsChecked="True" Margin="0,0,0,6" HorizontalAlignment="Left" ToolTip="Create the applications in SCCM (content on the DP group), no deployment"/>
+                  <RadioButton x:Name="PubOpt2" Style="{StaticResource Chip}" GroupName="pubopt" Tag="2" Content="2 - Create + deploy to collection" Margin="0,0,0,6" HorizontalAlignment="Left" ToolTip="Create the applications and deploy each one to its Target collection"/>
+                  <RadioButton x:Name="PubOpt3" Style="{StaticResource Chip}" GroupName="pubopt" Tag="3" Content="3 - Deploy existing package" Margin="0,0,0,10" HorizontalAlignment="Left" ToolTip="Deploy applications that are already in SCCM"/>
+                  <TextBlock x:Name="PubPlan" Style="{StaticResource Sub}" FontSize="12" Margin="0,0,0,10"/>
+                  <Button x:Name="PubPre" Content="Pre-flight check" Margin="0,0,0,6" HorizontalAlignment="Stretch" ToolTip="Checks before you run: connection, account, source share, DP group, every ticked installer downloaded and signed, collections, deadline. Nothing changes in SCCM."/>
+                  <Button x:Name="PubRun" Style="{StaticResource Primary}" Content="Run" Height="40" HorizontalAlignment="Stretch" Margin="0"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </ScrollViewer>
+        </Grid>
+        <!-- Progress -->
+        <Border Grid.Row="2" Style="{StaticResource Card}" Margin="28,12,28,16" Padding="14,10">
+          <Grid>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="2*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+            <StackPanel>
+              <TextBlock x:Name="PubOverallText" Style="{StaticResource Sub}" FontSize="12" TextTrimming="CharacterEllipsis" Text="Overall"/>
+              <ProgressBar x:Name="PubOverall" Height="8" Margin="0,4,0,0"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2">
+              <TextBlock x:Name="PubCurrentText" Style="{StaticResource Sub}" FontSize="12" TextTrimming="CharacterEllipsis" Text="Ready"/>
+              <ProgressBar x:Name="PubCurrent" Height="8" Margin="0,4,0,0" Maximum="1000"/>
+            </StackPanel>
+            <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
+              <Button x:Name="PubCancel" Content="Cancel" IsEnabled="False"/>
+              <Button x:Name="PubSave" Content="Save settings" Margin="0"/>
+            </StackPanel>
+          </Grid>
+        </Border>
+        <!-- The SCCM screen's engine (its controls do the work); shown only if this page cannot load it. -->
+        <Border x:Name="SccmHostBox" Grid.Row="3" Height="0" Margin="28,0,28,0" BorderBrush="{DynamicResource Line}" BorderThickness="0" Background="White">
           <wfi:WindowsFormsHost x:Name="SccmHost"/>
         </Border>
       </Grid>

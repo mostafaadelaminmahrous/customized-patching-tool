@@ -309,7 +309,7 @@ function Show-Page([string]$Nav) {
     if (-not $El[$Nav].IsChecked) { $El[$Nav].IsChecked = $true }
     switch ($Nav) {
         'NavDashboard' { Update-Dashboard }
-        'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { } } }
+        'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { }; Update-PubPage -Force } }
         'NavSettings' { $El.SetMsg.Text = '' }
         'NavWinToSccm' { Show-SwUpdPage }
         'NavWinUpd' { Update-WinStrip }
@@ -338,11 +338,13 @@ function Initialize-Sccm {
         # Its tools are in the menu on the left here (SCCM TOOLS), so the screen's own Tools button is hidden.
         & $script:SccmModule { if ($btnTools) { $btnTools.Visible = $false } }
         & $script:SccmModule { param($h) $script:GetWinItemsHook = $h } { , @(@($script:WinItems), (Get-WinSelection).Month) }
+        if ($script:PubTimer) { $script:PubTimer.Start() }
         return $true
     } catch {
         $script:SccmError = $_.Exception.Message
         $El.SccmHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
             Text = "The SCCM screen could not be loaded here:`n$($script:SccmError)`n`nYou can still open it on its own with Start-SccmPublisher.cmd." }
+        $El.SccmHostBox.Height = 140; $El.SccmHostBox.BorderThickness = '1'
         return $false
     }
 }
@@ -644,6 +646,303 @@ function Update-SccmBadge {
     else { $El.SccmDot.Fill = ConvertTo-Brush '#9AA0A6'; $El.SccmText.Text = 'SCCM: not connected' }
     $El.SccmText.ToolTip = 'Connect and load the lists on the Publish to SCCM page.'
 }
+
+# ---------------------------------------------------------------- Publish to SCCM: the modern page
+# The SCCM screen (SccmPublisher-GUI.ps1) still does the work: its rows, settings and buttons live in the hidden
+# host below the page. This page shows them (read every 600 ms while it is open) and writes every change back.
+$script:PubSig = ''; $script:PubAll = @(); $script:PubSync = $false; $script:PubState = $null
+function Get-PubState {
+    & $script:SccmModule {
+        $hasDet = $grid.Columns.Contains('Detection')
+        $rows = foreach ($r in $grid.Rows) {
+            $d = if ($hasDet) { $r.Cells['Detection'] } else { $null }; $res = $r.Cells['Result']; $f = $res.Tag
+            [pscustomobject]@{ Key = [string]$r.Tag; Publish = ($r.Cells['Publish'].Value -eq $true); Product = [string]$r.Cells['Product'].Value
+                Downloaded = [string]$r.Cells['Downloaded'].Value; InSccm = [string]$r.Cells['InSccm'].Value; Status = [string]$r.Cells['Status'].Value
+                Detection = $(if ($d) { [string]$d.Value } else { '' }); DetTip = $(if ($d) { [string]$d.ToolTipText } else { '' }); DetLevel = $(if ($d) { [string]$d.Tag } else { '' })
+                AppName = [string]$r.Cells['AppName'].Value; Mode = [string]$r.Cells['Mode'].Value; SourceApp = [string]$r.Cells['SourceApp'].Value
+                Supersede = ($r.Cells['Supersede'].Value -eq $true); Collection = [string]$r.Cells['Collection'].Value; Purpose = [string]$r.Cells['Purpose'].Value
+                Folder = [string]$r.Cells['Folder'].Value; Result = [string]$res.Value; ResTip = [string]$res.ToolTipText
+                Failed = [bool]$f; Reason = $(if ($f) { [string]$f.Reason } else { '' }); Fix = $(if ($f) { [string]$f.Fix } else { '' }); Detail = $(if ($f) { [string]$f.Detail } else { '' }) }
+        }
+        $fc = $lblChip.ForeColor.ToArgb()
+        $chip = if ($fc -eq [Drawing.Color]::FromArgb(15, 123, 63).ToArgb()) { 'good' } elseif ($fc -eq [Drawing.Color]::FromArgb(196, 43, 28).ToArgb()) { 'bad' } elseif ($fc -eq [Drawing.Color]::FromArgb(154, 103, 0).ToArgb()) { 'warn' } else { 'none' }
+        [pscustomobject]@{
+            Rows = @($rows); Chip = [string]$lblChip.Text; ChipKind = $chip
+            Profiles = @($cmbProfileTop.Items | ForEach-Object { [string]$_ }); ProfileIndex = $cmbProfileTop.SelectedIndex
+            Plan = [string]$lblPlan.Text; RunText = [string]$btnRun.Text; Option = (Get-Option); CanRun = $btnRun.Enabled; CanCancel = $btnCancel.Enabled
+            Overall = [string]$lblOverall.Text; OverallValue = $barOverall.Value; OverallMax = $barOverall.Maximum
+            Current = [string]$lblCurrent.Text; CurrentValue = $barCurrent.Value; CurrentBusy = ($barCurrent.Style -eq 'Marquee')
+            Avail = ($dtAvail.Date.Value.Date + $dtAvail.Time.Value.TimeOfDay); AvailAsap = $dtAvail.Asap.Checked
+            Dead = ($dtDeadline.Date.Value.Date + $dtDeadline.Time.Value.TimeOfDay); DeadAsap = $dtDeadline.Asap.Checked; When = [bool]$dtAvail.On
+            Notify = @($cmbNotify.Items | ForEach-Object { [string]$_ }); NotifyIndex = $cmbNotify.SelectedIndex
+            Folders = @($cmbFolder.Items | ForEach-Object { [string]$_ }); Folder = [string]$cmbFolder.Text
+            NoReboot = $chkNoReboot.Checked; Extra = [string]$lblExtra2.Text
+        }
+    }
+}
+function Get-PubStatusKind([string]$Status) { switch ($Status) { 'Up to date' { 'good' } 'Update available' { 'warn' } 'New in SCCM' { 'info' } 'Downloaded' { 'info' } default { 'none' } } }
+# Writes one setting of some rows back to the SCCM screen (its CellValueChanged keeps the plan and status right).
+function Set-PubCells([string[]]$Keys, [string]$Name, $Value) {
+    if (-not $script:SccmModule) { return }
+    & $script:SccmModule { param($k, $n, $v) $grid.EndEdit() | Out-Null; foreach ($r in $grid.Rows) { if ($k -contains [string]$r.Tag) { $r.Cells[$n].Value = $v } } } $Keys $Name $Value
+}
+# The rows shown: the filter chips and the search box.
+function Update-PubGrid {
+    $f = @('PubFAll', 'PubFUpd', 'PubFNotDl', 'PubFTicked' | Where-Object { $El[$_].IsChecked } | ForEach-Object { $El[$_].Tag })[0]
+    $q = $El.PubFind.Text.Trim()
+    $rows = @($(foreach ($r in $script:PubAll) {
+        $ok = switch ($f) { 'Update' { $r.Status -in 'Update available', 'New in SCCM' } 'NotDl' { $r.Status -eq 'Not downloaded' } 'Ticked' { $r.Publish } default { $true } }
+        if ($ok -and $q) { $ok = $r.Product -like "*$q*" -or $r.AppName -like "*$q*" -or $r.Collection -like "*$q*" }
+        if (-not $ok) { continue }
+        $o = $r.PSObject.Copy()
+        Set-Pill $o $(if ($r.Status) { $r.Status } else { '-' }) (Get-PubStatusKind $r.Status)
+        $dk = switch ($r.DetLevel) { 'Ok' { 'good' } 'Warn' { 'warn' } 'Bad' { 'bad' } default { 'info' } }
+        $dc = Get-PillColor $dk
+        $o | Add-Member -NotePropertyName DetBg -NotePropertyValue $dc[0] -Force; $o | Add-Member -NotePropertyName DetFg -NotePropertyValue $dc[1] -Force
+        $rk = if ($r.Failed -or $r.Result -like 'FAILED*') { 'bad' } elseif ($r.Result -eq 'Published') { 'good' } elseif ($r.Result) { 'info' } else { '' }
+        $rc = if ($rk) { Get-PillColor $rk } else { @('Transparent', 'Transparent') }
+        $o | Add-Member -NotePropertyName ResBg -NotePropertyValue $rc[0] -Force; $o | Add-Member -NotePropertyName ResFg -NotePropertyValue $rc[1] -Force
+        $o | Add-Member -NotePropertyName SupersedeText -NotePropertyValue $(if ($r.Supersede) { 'Yes' } else { 'No' }) -Force
+        if (-not $o.DetTip) { $o.DetTip = $null }; if (-not $o.ResTip) { $o.ResTip = $null }
+        $o
+    }))
+    $script:PubShown = $rows
+    $El.PubGrid.ItemsSource = $rows
+    $script:PubSync = $true
+    $El.PubPickAll.IsChecked = [bool]$rows -and -not @($rows | Where-Object { -not $_.Publish })
+    $script:PubSync = $false
+}
+function Set-PubCombo($Box, [string[]]$Items) {
+    $have = @($Box.Items | ForEach-Object { [string]$_ })
+    if (($have -join "`n") -ne ($Items -join "`n")) { $Box.Items.Clear(); foreach ($i in $Items) { [void]$Box.Items.Add($i) } }
+}
+function Set-PubWhen($Date, $Time, $Asap, [datetime]$Value, [bool]$IsAsap, [bool]$On) {
+    if (-not $Date.IsKeyboardFocusWithin -and $Date.SelectedDate -ne $Value.Date) { $Date.SelectedDate = $Value.Date }
+    if (-not $Time.IsKeyboardFocusWithin) { $t = $Value.ToString('HH:mm'); if ($Time.Text -ne $t) { $Time.Text = $t } }
+    if ($Asap.IsChecked -ne $IsAsap) { $Asap.IsChecked = $IsAsap }
+    $Asap.IsEnabled = $On; $Date.IsEnabled = $On -and -not $IsAsap; $Time.IsEnabled = $Date.IsEnabled
+}
+# Reads the SCCM screen and shows it here. Only what changed is redrawn.
+function Update-PubPage([switch]$Force) {
+    if (-not $script:SccmModule) { return }
+    try { $s = Get-PubState } catch { return }
+    $script:PubState = $s
+    $script:PubSync = $true
+    try {
+        $sig = (@($s.Rows | ForEach-Object { "$($_.Key)|$($_.Publish)|$($_.Downloaded)|$($_.InSccm)|$($_.Status)|$($_.Detection)|$($_.DetLevel)|$($_.AppName)|$($_.Mode)|$($_.SourceApp)|$($_.Supersede)|$($_.Collection)|$($_.Purpose)|$($_.Folder)|$($_.Result)|$($_.Failed)" }) -join "`n") + "|$script:IsDark"
+        if ($Force -or $sig -ne $script:PubSig) { $script:PubSig = $sig; $script:PubAll = @($s.Rows); $script:PubSync = $false; Update-PubGrid; $script:PubSync = $true }
+        $n = @{ good = 0; warn = 0; info = 0; none = 0 }; foreach ($r in $s.Rows) { $n[(Get-PubStatusKind $r.Status)]++ }
+        $t = @($s.Rows | Where-Object Publish).Count
+        Update-StackBar $El.PubStrip @(@('good', 'Up to date', $n.good), @('warn', 'Update available', $n.warn), @('info', 'Ready to create', $n.info), @('none', 'Not downloaded', $n.none)) "$(@($s.Rows).Count) apps, $t ticked"
+        $c = Get-PillColor $s.ChipKind
+        $El.PubChip.Background = ConvertTo-Brush $c[0]; $El.PubChipText.Foreground = ConvertTo-Brush $c[1]; $El.PubChipDot.Fill = ConvertTo-Brush $c[1]
+        $El.PubChipText.Text = $s.Chip; $El.PubChip.ToolTip = $s.Chip
+        Set-PubCombo $El.PubProfile $s.Profiles
+        if ($El.PubProfile.SelectedIndex -ne $s.ProfileIndex) { $El.PubProfile.SelectedIndex = $s.ProfileIndex }
+        $El.PubPlan.Text = $s.Plan; $El.PubRun.Content = $s.RunText
+        $El.PubRun.IsEnabled = $s.CanRun; $El.PubPre.IsEnabled = $s.CanRun; $El.PubCancel.IsEnabled = $s.CanCancel
+        $o = $El["PubOpt$($s.Option)"]; if ($o -and -not $o.IsChecked) { $o.IsChecked = $true }
+        $El.PubOverallText.Text = if ($s.Overall) { $s.Overall } else { 'Overall' }
+        $El.PubOverall.Maximum = [Math]::Max(1, $s.OverallMax); Set-ProgressValue $El.PubOverall $s.OverallValue
+        $El.PubCurrentText.Text = if ($s.Current) { $s.Current } else { 'Ready' }; $El.PubCurrentText.ToolTip = $El.PubCurrentText.Text
+        $El.PubCurrent.IsIndeterminate = $s.CurrentBusy; if (-not $s.CurrentBusy) { Set-ProgressValue $El.PubCurrent $s.CurrentValue }
+        Set-PubWhen $El.PubAvailDate $El.PubAvailTime $El.PubAvailAsap $s.Avail $s.AvailAsap $s.When
+        Set-PubWhen $El.PubDeadDate $El.PubDeadTime $El.PubDeadAsap $s.Dead $s.DeadAsap $s.When
+        Set-PubCombo $El.PubNotify $s.Notify
+        if ($El.PubNotify.SelectedIndex -ne $s.NotifyIndex) { $El.PubNotify.SelectedIndex = $s.NotifyIndex }
+        if (-not $El.PubFolder.IsKeyboardFocusWithin -and -not $El.PubFolder.IsDropDownOpen) { Set-PubCombo $El.PubFolder $s.Folders; if ($El.PubFolder.Text -ne $s.Folder) { $El.PubFolder.Text = $s.Folder } }
+        if ($El.PubNoReboot.IsChecked -ne $s.NoReboot) { $El.PubNoReboot.IsChecked = $s.NoReboot }
+        $El.PubExtra.Text = $s.Extra; $El.PubExtra.Visibility = if ($s.Extra) { 'Visible' } else { 'Collapsed' }
+    } finally { $script:PubSync = $false }
+}
+$script:PubTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(600) }
+$script:PubTimer.Add_Tick({ if ($El.PagePublish.Visibility -eq 'Visible' -and $script:SccmModule -and $win.WindowState -ne 'Minimized') { Update-PubPage } })
+$El.PubFind.Add_TextChanged({ Update-PubGrid })
+foreach ($c in 'PubFAll', 'PubFUpd', 'PubFNotDl', 'PubFTicked') { $El[$c].Add_Checked({ if (-not $script:PubSync) { Update-PubGrid } }) }
+# Tick boxes: one row, or every row shown (the header box).
+$El.PubGrid.AddHandler([Windows.Controls.Primitives.ButtonBase]::ClickEvent, [Windows.RoutedEventHandler]{
+    param($s, $e)
+    $cb = $e.OriginalSource
+    if ($cb -isnot [Windows.Controls.CheckBox]) { return }
+    if ($cb.Tag -eq 'pubpick' -and $cb.DataContext) { Set-PubCells @($cb.DataContext.Key) 'Publish' ([bool]$cb.IsChecked) }
+    elseif ($cb.Tag -eq 'puball') { Set-PubCells @($script:PubShown | ForEach-Object Key) 'Publish' ([bool]$cb.IsChecked) }
+    else { return }
+    Update-PubPage
+})
+function Find-PubParent($From, [scriptblock]$Test) {
+    $d = $From
+    while ($d) {
+        if (& $Test $d) { return $d }
+        $d = if ($d -is [Windows.Media.Visual] -or $d -is [Windows.Media.Media3D.Visual3D]) { [Windows.Media.VisualTreeHelper]::GetParent($d) } else { [Windows.LogicalTreeHelper]::GetParent($d) }
+    }
+    $null
+}
+# One click on a Detection cell: its own window (how SCCM finds the app, preview, test on devices).
+function Show-PubDetection([string]$Key) {
+    Invoke-Sccm { param($k) $r = @($grid.Rows | Where-Object { [string]$_.Tag -eq $k })[0]; if ($r) { Show-DetectionDialog $r } } @($Key)
+    Update-PubPage
+}
+$El.PubGrid.AddHandler([Windows.UIElement]::MouseLeftButtonUpEvent, [Windows.Input.MouseButtonEventHandler]{
+    param($s, $e)
+    $b = Find-PubParent $e.OriginalSource { param($x) $x -is [Windows.FrameworkElement] -and $x.Tag -eq 'pubdet' }
+    if ($b -and $b.DataContext) { $script:PubDetKey = $b.DataContext.Key; $e.Handled = $true; [void]$win.Dispatcher.BeginInvoke([Action]{ Show-PubDetection $script:PubDetKey }) }
+}, $true)
+# Double-click: why a row failed, or its package settings.
+$El.PubGrid.Add_MouseDoubleClick({
+    param($s, $e)
+    $cell = Find-PubParent $e.OriginalSource { param($x) $x -is [Windows.Controls.DataGridCell] }
+    if (-not $cell -or -not $cell.DataContext -or -not $cell.DataContext.PSObject.Properties['Key']) { return }
+    $row = $cell.DataContext; $h = [string]$cell.Column.Header
+    if ($cell.Column.DisplayIndex -eq 0 -or $h -like 'Detection*') { return }
+    if ($h -eq 'Result' -and $row.Failed) { Show-Message "Why it failed:`n$($row.Reason)`n`nWhat to do:`n$($row.Fix)`n`nTechnical details:`n$($row.Detail)" "$($row.Product) failed" 'Warning'; return }
+    Show-PubRowEditor $row
+})
+# A small modern window over this one, with the theme of the main window.
+function New-PubWindow([string]$Title, [string]$Glyph, [string]$Heading, [string]$Sub, [double]$Width = 560) {
+    $w = New-Object Windows.Window -Property @{ Title = $Title; Width = $Width; SizeToContent = 'Height'; WindowStartupLocation = 'CenterOwner'; ResizeMode = 'NoResize'; ShowInTaskbar = $false; FontFamily = 'Segoe UI'; FontSize = 13 }
+    try { $w.Resources = $win.Resources } catch { $w.Resources.MergedDictionaries.Add($win.Resources) }
+    try { $w.Owner = $win } catch { }
+    $w.SetResourceReference([Windows.Controls.Control]::BackgroundProperty, 'Bg'); $w.SetResourceReference([Windows.Controls.Control]::ForegroundProperty, 'Text')
+    $root = New-Object Windows.Controls.DockPanel -Property @{ Margin = '20,18,20,18'; LastChildFill = $true }
+    $hd = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; Margin = '0,0,0,14' }
+    [Windows.Controls.DockPanel]::SetDock($hd, 'Top')
+    $ic = New-Object Windows.Controls.Border -Property @{ Width = 36; Height = 36; CornerRadius = 10; Margin = '0,0,12,0'; VerticalAlignment = 'Top' }
+    $ic.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'AccentSoft')
+    $gt = New-Object Windows.Controls.TextBlock -Property @{ Text = $Glyph; FontFamily = 'Segoe MDL2 Assets'; FontSize = 16; HorizontalAlignment = 'Center'; VerticalAlignment = 'Center' }
+    $gt.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'Accent'); $ic.Child = $gt
+    $tx = New-Object Windows.Controls.StackPanel
+    $h1 = New-Object Windows.Controls.TextBlock -Property @{ Text = $Heading; FontSize = 18; FontWeight = 'SemiBold'; TextWrapping = 'Wrap' }
+    [void]$tx.Children.Add($h1)
+    if ($Sub) { $sb = New-Object Windows.Controls.TextBlock -Property @{ Text = $Sub; FontSize = 12; TextWrapping = 'Wrap'; Margin = '0,2,0,0'; MaxWidth = ($Width - 110) }; $sb.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText'); [void]$tx.Children.Add($sb) }
+    [void]$hd.Children.Add($ic); [void]$hd.Children.Add($tx); [void]$root.Children.Add($hd)
+    $btns = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; HorizontalAlignment = 'Right'; Margin = '0,14,0,0' }
+    [Windows.Controls.DockPanel]::SetDock($btns, 'Bottom'); [void]$root.Children.Add($btns)
+    $card = New-Object Windows.Controls.Border; $card.Style = $win.FindResource('Card')
+    [void]$root.Children.Add($card)
+    $w.Content = $root
+    $w.Add_Loaded({ param($s) Start-PageEntrance $s.Content })
+    [pscustomobject]@{ W = $w; Card = $card; Buttons = $btns; Head = $h1 }
+}
+function Add-PubButton($P, [string]$Text, [switch]$Primary, [switch]$Cancel) {
+    $b = New-Object Windows.Controls.Button -Property @{ Content = $Text; MinWidth = 96; Margin = '8,0,0,0' }
+    if ($Primary) { $b.Style = $win.FindResource('Primary'); $b.IsDefault = $true }
+    if ($Cancel) { $b.IsCancel = $true }
+    [void]$P.Buttons.Children.Add($b); $b
+}
+# Double-click a row: its package settings (app name, how to create, existing app, supersede, collection, purpose, folder).
+function Show-PubRowEditor($Row) {
+    $lists = & $script:SccmModule { @{ Mode = @($colMode.Items | ForEach-Object { [string]$_ }); SourceApp = @($colSrc.Items | ForEach-Object { [string]$_ }); Collection = @($colCol.Items | ForEach-Object { [string]$_ }); Purpose = @($colPur.Items | ForEach-Object { [string]$_ }) } }
+    $p = New-PubWindow "$($Row.Product): package settings" ([string][char]0xE90F) "$($Row.Product)" "Package settings in SCCM for this app. Used by options 1 and 2 and kept with the settings."
+    $g = New-Object Windows.Controls.Grid
+    [void]$g.ColumnDefinitions.Add((New-Object Windows.Controls.ColumnDefinition -Property @{ Width = '200' })); [void]$g.ColumnDefinitions.Add((New-Object Windows.Controls.ColumnDefinition))
+    $boxes = [ordered]@{}; $i = 0
+    foreach ($f in @(@('AppName', 'App name in SCCM (version is added)', 'Text'), @('Mode', 'How to create', 'List'), @('SourceApp', 'Existing app (copy from / supersede)', 'Combo'), @('Supersede', 'Supersede the existing app', 'Check'), @('Collection', 'Target collection (option 2)', 'Combo'), @('Purpose', 'Purpose', 'List'), @('Folder', 'Console folder (empty = default)', 'Text'))) {
+        [void]$g.RowDefinitions.Add((New-Object Windows.Controls.RowDefinition -Property @{ Height = 'Auto' }))
+        $l = New-Object Windows.Controls.TextBlock -Property @{ Text = $f[1]; VerticalAlignment = 'Center'; Margin = '0,0,12,10'; TextWrapping = 'Wrap'; FontSize = 12 }
+        $l.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText')
+        $v = $Row.($f[0])
+        $b = switch ($f[2]) {
+            'Text' { New-Object Windows.Controls.TextBox -Property @{ Text = [string]$v } }
+            'Check' { New-Object Windows.Controls.CheckBox -Property @{ IsChecked = [bool]$v; VerticalAlignment = 'Center' } }
+            default {
+                $cb = New-Object Windows.Controls.ComboBox -Property @{ IsEditable = ($f[2] -eq 'Combo'); MaxDropDownHeight = 360 }
+                foreach ($it in @($lists[$f[0]])) { if ($it -ne $null) { [void]$cb.Items.Add($it) } }
+                if ($f[2] -eq 'List') { $cb.SelectedItem = [string]$v } else { $cb.Text = [string]$v }
+                $cb
+            }
+        }
+        $b.Margin = '0,0,0,10'
+        [Windows.Controls.Grid]::SetRow($l, $i); [Windows.Controls.Grid]::SetRow($b, $i); [Windows.Controls.Grid]::SetColumn($b, 1)
+        [void]$g.Children.Add($l); [void]$g.Children.Add($b); $boxes[$f[0]] = $b; $i++
+    }
+    $p.Card.Child = $g
+    [void](Add-PubButton $p 'Cancel' -Cancel)
+    $ok = Add-PubButton $p 'Save' -Primary
+    $ok.Add_Click({ param($s) [Windows.Window]::GetWindow($s).DialogResult = $true })
+    $r = if ($script:PubEditorProbe) { & $script:PubEditorProbe $p.W $boxes } else { $p.W.ShowDialog() }
+    if ($r -eq $true) {
+        $vals = @{}; foreach ($k in $boxes.Keys) { $b = $boxes[$k]; $vals[$k] = if ($b -is [Windows.Controls.CheckBox]) { [bool]$b.IsChecked } else { [string]$b.Text } }
+        & $script:SccmModule { param($k, $vals)
+            $grid.EndEdit() | Out-Null
+            $row = @($grid.Rows | Where-Object { [string]$_.Tag -eq $k })[0]; if (-not $row) { return }
+            foreach ($n in $vals.Keys) {
+                $nv = $vals[$n]; $col = $grid.Columns[$n]
+                if ($col -is [Windows.Forms.DataGridViewComboBoxColumn] -and $nv -and $col.Items -notcontains $nv) { [void]$col.Items.Add($nv) }
+                $row.Cells[$n].Value = $nv
+            }
+        } $Row.Key $vals
+        Update-PubPage -Force
+    }
+    $p.W.Close()
+}
+# Pre-flight: the same checks as the SCCM screen, shown here (nothing changes in SCCM).
+function Show-PubPreFlight {
+    if (-not (Initialize-Sccm)) { return }
+    $res = @(& $script:SccmModule { $r = @(Get-PreFlight); $bad = @($r | Where-Object Level -eq 'Bad').Count; $warn = @($r | Where-Object Level -eq 'Warn').Count
+        $script:PreFlightNote = "Pre-flight $(Get-Date -Format 'HH:mm'): $(@($r).Count - $bad - $warn) OK, $warn warning(s), $bad problem(s)."; Update-Plan; $r })
+    $bad = @($res | Where-Object Level -eq 'Bad').Count; $warn = @($res | Where-Object Level -eq 'Warn').Count; $okN = $res.Count - $bad - $warn
+    $p = New-PubWindow 'Pre-flight check' ([string][char]0xE9D5) $(if ($bad) { "$bad problem(s) to fix before you run" } elseif ($warn) { "Ready, with $warn warning(s)" } else { 'All checks passed: ready to run' }) 'Connection, account, source share, DP group, every ticked installer downloaded and signed, collections and deadline. Nothing was changed in SCCM.' 820
+    $sp = New-Object Windows.Controls.StackPanel
+    $strip = New-Object Windows.Controls.StackPanel -Property @{ Margin = '0,0,0,12' }; [void]$sp.Children.Add($strip)
+    $dg = New-Object Windows.Controls.DataGrid -Property @{ MaxHeight = 380; IsReadOnly = $true; HeadersVisibility = 'Column'; AutoGenerateColumns = $false }
+    $c1 = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = 'Result'; Width = 110; CellTemplate = $win.FindResource('StatusPill') }
+    $c2 = New-Object Windows.Controls.DataGridTextColumn -Property @{ Header = 'Check'; Width = 200; Binding = (New-Object Windows.Data.Binding 'Check') }
+    $c3 = New-Object Windows.Controls.DataGridTextColumn -Property @{ Header = 'Detail'; Width = (New-Object Windows.Controls.DataGridLength(1, 'Star')); Binding = (New-Object Windows.Data.Binding 'Detail') }
+    foreach ($c in $c1, $c2, $c3) { $dg.Columns.Add($c) }
+    $order = @{ Bad = 0; Warn = 1; Ok = 2 }
+    $dg.ItemsSource = @(foreach ($r in @($res | Sort-Object { $order[[string]$_.Level] })) { $o = [pscustomobject]@{ Check = $r.Check; Detail = $r.Detail }; Set-Pill $o $(switch ($r.Level) { 'Bad' { 'Problem' } 'Warn' { 'Warning' } default { 'OK' } }) $(switch ($r.Level) { 'Bad' { 'bad' } 'Warn' { 'warn' } default { 'good' } }); $o })
+    [void]$sp.Children.Add($dg); $p.Card.Child = $sp
+    Update-StackBar $strip @(@('good', 'OK', $okN), @('warn', 'Warning', $warn), @('bad', 'Problem', $bad)) "$($res.Count) check(s)"
+    if ($bad) { $p.Head.Foreground = ConvertTo-Brush (Get-PillColor 'bad')[1] } elseif ($warn) { $p.Head.Foreground = ConvertTo-Brush (Get-PillColor 'warn')[1] } else { $p.Head.Foreground = ConvertTo-Brush (Get-PillColor 'good')[1] }
+    $cl = Add-PubButton $p 'Close' -Primary -Cancel; $cl.Add_Click({ param($s) [Windows.Window]::GetWindow($s).Close() })
+    $script:PubPreRows = $res
+    if ($script:PubEditorProbe) { [void](& $script:PubEditorProbe $p.W $null) } else { [void]$p.W.ShowDialog() }
+    $p.W.Close()
+    Update-PubPage
+}
+# Settings on the right: written back to the SCCM screen as they change.
+function Read-PubTime($Date, $Time, [datetime]$Old) {
+    $d = if ($Date.SelectedDate) { ([datetime]$Date.SelectedDate).Date } else { $Old.Date }
+    $t = $Old.TimeOfDay; try { $t = ([datetime]::ParseExact($Time.Text.Trim(), 'H:mm', [Globalization.CultureInfo]::InvariantCulture)).TimeOfDay } catch { }
+    $d + $t
+}
+function Write-PubSchedule {
+    if ($script:PubSync -or -not $script:SccmModule -or -not $script:PubState) { return }
+    $a = Read-PubTime $El.PubAvailDate $El.PubAvailTime $script:PubState.Avail; $d = Read-PubTime $El.PubDeadDate $El.PubDeadTime $script:PubState.Dead
+    & $script:SccmModule { param($a, $aa, $d, $da) $dtAvail.Value = $a; $dtAvail.Asap.Checked = $aa; $dtDeadline.Value = $d; $dtDeadline.Asap.Checked = $da } $a ([bool]$El.PubAvailAsap.IsChecked) $d ([bool]$El.PubDeadAsap.IsChecked)
+    Update-PubPage
+}
+foreach ($c in 'PubAvailDate', 'PubDeadDate') { $El[$c].Add_SelectedDateChanged({ Write-PubSchedule }) }
+foreach ($c in 'PubAvailTime', 'PubDeadTime') { $El[$c].Add_LostFocus({ Write-PubSchedule }) }
+foreach ($c in 'PubAvailAsap', 'PubDeadAsap') { $El[$c].Add_Click({ Write-PubSchedule }) }
+foreach ($c in 'PubD1', 'PubD3', 'PubD7') {
+    $El[$c].Add_Click({ param($s) if ($script:SccmModule) { & $script:SccmModule { param($n) $dtDeadline.Asap.Checked = $false; $dtDeadline.Value = $dtAvail.Value.AddDays($n) } ([int]$s.Tag); Update-PubPage } })
+}
+$El.PubNotify.Add_SelectionChanged({ if (-not $script:PubSync -and $script:SccmModule -and $El.PubNotify.SelectedIndex -ge 0) { & $script:SccmModule { param($i) $cmbNotify.SelectedIndex = $i } $El.PubNotify.SelectedIndex; Update-PubPage } })
+function Write-PubFolder { if (-not $script:PubSync -and $script:SccmModule) { & $script:SccmModule { param($t) if ($cmbFolder.Text -ne $t) { $cmbFolder.Text = $t } } ([string]$El.PubFolder.Text) } }
+$El.PubFolder.Add_LostFocus({ Write-PubFolder })
+$El.PubFolder.Add_DropDownClosed({ Write-PubFolder })
+$El.PubNoReboot.Add_Click({ if ($script:SccmModule) { & $script:SccmModule { param($v) $chkNoReboot.Checked = $v } ([bool]$El.PubNoReboot.IsChecked); Update-PubPage } })
+$El.PubPilot.Add_Click({ Invoke-Sccm { Invoke-ButtonClick $btnRollouts } })
+foreach ($c in 'PubOpt1', 'PubOpt2', 'PubOpt3') {
+    $El[$c].Add_Checked({ param($s) if (-not $script:PubSync -and $script:SccmModule) { & $script:SccmModule { param($i) $script:OptButtons[$i - 1].Checked = $true } ([int]$s.Tag); Update-PubPage } })
+}
+$El.PubProfile.Add_SelectionChanged({ if (-not $script:PubSync -and $script:SccmModule -and $El.PubProfile.SelectedIndex -ge 0) { & $script:SccmModule { param($i) if ($cmbProfileTop.SelectedIndex -ne $i) { $cmbProfileTop.SelectedIndex = $i } } $El.PubProfile.SelectedIndex; Update-PubPage -Force } })
+$El.PubConn.Add_Click({ Invoke-Sccm { Show-ConnectionDialog }; Update-PubPage -Force })
+$El.PubSync.Add_Click({ Invoke-Sccm { Invoke-ButtonClick $btnSync; Update-AllStatus }; Update-PubPage -Force; Show-Toast 'Synced with the downloads' 'The downloaded versions were read again.' 'good' })
+$El.PubRun.Add_Click({ Write-PubFolder; Invoke-Sccm { Invoke-ButtonClick $btnRun }; Update-PubPage -Force })
+$El.PubPre.Add_Click({ Write-PubFolder; Show-PubPreFlight })
+$El.PubCancel.Add_Click({ Invoke-Sccm { Invoke-ButtonClick $btnCancel }; Update-PubPage })
+$El.PubSave.Add_Click({ Write-PubFolder; Invoke-Sccm { Invoke-ButtonClick $btnSave }; Show-Toast 'Settings saved' 'Publish to SCCM settings are saved.' 'good' })
+# Columns: show the rarely used ones (app name, existing app, supersede, console folder).
+$script:PubColMenu = New-Object Windows.Controls.ContextMenu
+foreach ($col in @($El.PubGrid.Columns | Select-Object -Skip 1)) {
+    $h = [string]$col.Header; if ($h -eq 'Product') { continue }
+    $mi = New-Object Windows.Controls.MenuItem -Property @{ Header = $h; IsCheckable = $true; IsChecked = ($col.Visibility -eq 'Visible'); Tag = $col }
+    $mi.Add_Click({ param($s) $s.Tag.Visibility = if ($s.IsChecked) { 'Visible' } else { 'Collapsed' } })
+    [void]$script:PubColMenu.Items.Add($mi)
+}
+$El.PubCols.Add_Click({ $script:PubColMenu.PlacementTarget = $El.PubCols; $script:PubColMenu.Placement = 'Bottom'; $script:PubColMenu.IsOpen = $true })
 
 # Pages that open the tool's windows: title, text, buttons, cards, an optional table and the steps.
 function New-Card([string]$Label, [string]$Value, [string]$Sub) {
@@ -1675,7 +1974,7 @@ function Save-ModernShot([string]$Name) {
     $enc = New-Object Windows.Media.Imaging.PngBitmapEncoder; $enc.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($rtb))
     $ms = New-Object IO.MemoryStream; $enc.Save($ms); $ms.Position = 0
     $bmp = New-Object Drawing.Bitmap($ms)
-    if ($El.PagePublish.Visibility -eq 'Visible' -and $script:SccmPanel) {
+    if ($El.PagePublish.Visibility -eq 'Visible' -and $script:SccmPanel -and $El.SccmHostBox.ActualHeight -gt 0) {
         $pt = $El.SccmHost.TransformToAncestor($c).Transform((New-Object Windows.Point(0, 0)))
         $pw = [int]$El.SccmHost.ActualWidth; $ph = [int]$El.SccmHost.ActualHeight
         if ($pw -gt 0 -and $ph -gt 0) {

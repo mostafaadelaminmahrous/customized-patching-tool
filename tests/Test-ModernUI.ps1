@@ -149,6 +149,41 @@ $script:ModernProbe = {
 
     Show-Page 'NavPublish'
     Check 'publish: the SCCM screen is hosted in the window' ([bool]$script:SccmModule -and $script:SccmPanel.Controls.Count -gt 0) $script:SccmError
+    # The modern page: sample versions so the statuses differ, then the page reads the SCCM screen.
+    & $script:SccmModule {
+        $i = 0
+        foreach ($r in $grid.Rows) {
+            $an = [string]$r.Cells['AppName'].Value
+            switch ($i % 4) { 0 { $r.Cells['Downloaded'].Value = '125.0.1'; $r.Cells['InSccm'].Value = "$an 124.0" } 1 { $r.Cells['Downloaded'].Value = '8.2'; $r.Cells['InSccm'].Value = "$an 8.2" } 2 { $r.Cells['Downloaded'].Value = '3.1'; $r.Cells['InSccm'].Value = '(none)' } default { } }
+            $r.Cells['Publish'].Value = ($i -lt 3)
+            if ($i -lt 3) { $r.Cells['Collection'].Value = 'All Workstations'; $r.Cells['Purpose'].Value = 'Required' }
+            $i++
+        }
+        Update-AllStatus
+    }
+    Update-PubPage -Force
+    $mRows = & $script:SccmModule { $grid.Rows.Count }
+    Check 'publish: the modern grid shows every row of the SCCM screen' ($mRows -gt 0 -and @($El.PubGrid.ItemsSource).Count -eq $mRows) "$(@($El.PubGrid.ItemsSource).Count) of $mRows"
+    Check 'publish: status pills and detection cells' (@($El.PubGrid.ItemsSource | Where-Object { $_.Pill -eq 'Update available' -and $_.PillBg }).Count -ge 1 -and @($El.PubGrid.ItemsSource | Where-Object { $_.Detection }).Count -eq $mRows)
+    Check 'publish: packages bar drawn' ($El.PubStrip.Children.Count -ge 2)
+    $k = @($El.PubGrid.ItemsSource)[3].Key
+    Set-PubCells @($k) 'Publish' $true; Update-PubPage
+    Check 'publish: a tick here ticks the row on the SCCM screen' ((& $script:SccmModule { param($k) @($grid.Rows | Where-Object { [string]$_.Tag -eq $k })[0].Cells['Publish'].Value } $k) -eq $true -and "$($El.PubRun.Content)" -like '*4 package*') "$($El.PubRun.Content)"
+    $El.PubOpt2.IsChecked = $true
+    Check 'publish: option 2 changes the Run button' ("$($El.PubRun.Content)" -like '*create + deploy 4*' -and $El.PubPlan.Text -like '*All Workstations*') "$($El.PubRun.Content)"
+    $El.PubFTicked.IsChecked = $true
+    Check 'publish: the Ticked chip filters the list' (@($El.PubGrid.ItemsSource).Count -eq 4) "$(@($El.PubGrid.ItemsSource).Count)"
+    $El.PubFAll.IsChecked = $true
+    $script:PubEditorProbe = { param($w, $boxes) $boxes['AppName'].Text = 'Probe App'; $boxes['Folder'].Text = 'Third-party\Probe'; $true }
+    Show-PubRowEditor (@($El.PubGrid.ItemsSource)[0])
+    $m = & $script:SccmModule { @($grid.Rows)[0] }
+    Check 'publish: the package settings window writes back' ([string]$m.Cells['AppName'].Value -eq 'Probe App' -and [string]$m.Cells['Folder'].Value -eq 'Third-party\Probe') "$($m.Cells['AppName'].Value)"
+    $script:PubEditorProbe = { param($w, $boxes) $null }
+    $pfErr = ''; try { Show-PubPreFlight } catch { $pfErr = $_.Exception.Message }
+    Check 'publish: pre-flight runs in a modern window' (-not $pfErr -and @($script:PubPreRows).Count -gt 0 -and $El.PubPlan.Text -like '*Pre-flight*') "$pfErr $(@($script:PubPreRows).Count)"
+    $script:PubEditorProbe = $null
+    & $script:SccmModule { $script:OptButtons[1].Checked = $true }
+    Update-PubPage -Force; $El.Toast.Visibility = 'Collapsed'
     Save-ModernShot 'modern-publish.png' | Out-Null
 
     # Updates to SCCM: Windows updates and applications as normal software updates
