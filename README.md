@@ -255,7 +255,7 @@ any other Microsoft update: update group, deployment package, distribution point
 4. The five steps at the top show where the run is. Every item gets its own result; one that fails does not stop the others,
    and a second run does not publish anything twice.
 
-One-time setup for **applications** (not needed for Windows updates): **Set up third-party updates** turns on third-party
+One-time setup for **applications** (not needed for Windows updates): **Set up...** (next to *Signing certificate*) turns on third-party
 updates for the software update point, lets SCCM create and manage the signing certificate, and turns on third-party updates
 in the default client settings so that clients trust it. Custom client settings are listed, not changed. On a
 software update point that is not on the site server, SCCM manages the certificate only when WSUS uses SSL.

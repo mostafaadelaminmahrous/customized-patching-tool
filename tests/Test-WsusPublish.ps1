@@ -56,6 +56,23 @@ function New-UpdateRulesControl { [pscustomobject]@{ Installed = '<lar:Not><bar:
 $real = ${function:New-UpdateRules}; ${function:New-UpdateRules} = ${function:New-UpdateRulesControl}
 $ctl = New-Sample '9.0'; $ctl.Key = 'control'; $ctl.Name = 'CPT Control'
 $ids['Control'] = (Publish-WsusPackage $local $ctl 'Updates' 'Important').Id; ${function:New-UpdateRules} = $real
+# PROBE: which rule form does Windows Update understand?
+$un = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'; $T = 'Key="HKEY_LOOP_TARGET" Subkey="\"'; $H = "Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un\CptSample`""
+$loop = { param($in, $x = '') "<bar:RegKeyLoop Key=`"HKEY_LOCAL_MACHINE`" Subkey=`"$un`"$x TrueIf=`"Any`">$in</bar:RegKeyLoop>" }
+$nm = { param($k, $c = 'BeginsWith', $d = 'CPT Sample App') "<bar:RegSz $k Value=`"DisplayName`" Comparison=`"$c`" Data=`"$d`"/>" }
+$vr = { param($k) "<bar:RegSzToVersion $k Value=`"DisplayVersion`" Comparison=`"LessThan`" Data=`"2.0.0.0`"/>" }
+$script:Probe = [ordered]@{
+    P01directName = & $nm $H; P02directVersion = & $vr $H; P03loopName = & $loop (& $nm $T); P04loopNameEqual = & $loop (& $nm $T 'EqualTo' 'CPT Sample App 1.5')
+    P05loopVersion = & $loop (& $vr $T); P06loopAnd = & $loop "<lar:And>$(& $nm $T)$(& $vr $T)</lar:And>"; P07loopAndVersionFirst = & $loop "<lar:And>$(& $vr $T)$(& $nm $T)</lar:And>"
+    P08orOneLoop = "<lar:Or>$(& $loop (& $nm $T))</lar:Or>"; P09orTwoLoops = "<lar:Or>$(& $loop (& $nm $T))$(& $loop (& $nm $T) ' RegType32=`"true`"')</lar:Or>"
+    P10exists = & $loop "<bar:RegValueExists $T Value=`"DisplayName`"/>"; P11contains = & $loop (& $nm $T 'Contains'); P12dot = & $loop (& $nm 'Key="HKEY_LOOP_TARGET" Subkey="."')
+    P13andProcessor = "<lar:And><bar:Processor Architecture=`"9`"/>$(& $loop (& $nm $T))</lar:And>"
+}
+foreach ($k in @($Probe.Keys)) {
+    $script:ProbeRule = $Probe[$k]; ${function:New-UpdateRules} = { [pscustomobject]@{ Installed = '<lar:Not><bar:Processor Architecture="9"/></lar:Not>'; Installable = $script:ProbeRule } }
+    $q = New-Sample '9.0'; $q.Key = $k; $q.Name = $k; try { $ids[$k] = (Publish-WsusPackage $local $q 'Updates' 'Important').Id } catch { Write-Host "      $($k): $_" }
+}
+${function:New-UpdateRules} = $real
 if ($ids['EXE 2.0']) { Check 'publish again: found, not published twice' ((Publish-WsusPackage $local (New-Sample '2.0') 'Security Updates' 'Important').Status -eq 'Already in WSUS') }
 $get = { param($id) $w.GetUpdate((New-Object Microsoft.UpdateServices.Administration.UpdateRevisionId ([guid]$id))) }
 if ($ids.Count -lt 4) { Write-Host 'Not all packages were published: the rest cannot be checked.'; exit 1 }
@@ -99,6 +116,7 @@ foreach ($hive in 'SOFTWARE', 'SOFTWARE\WOW6432Node') {
     $k = "HKLM:\$hive\Microsoft\Windows\CurrentVersion\Uninstall\CptSample"
     New-Item $k -Force | Out-Null; Set-ItemProperty $k DisplayName 'CPT Sample App 1.5'; Set-ItemProperty $k DisplayVersion '1.5.0'
     $r = & $scan 'IsInstalled=0'
+    Write-Host "      PROBE $($hive): $(($r | ForEach-Object Title | Sort-Object) -join ' | ')"
     Check "offered: version 1.5 in $hive" (@($r | Where-Object Title -eq 'CPT Sample App 2.0 (x64)').Count -eq 1) (($r | ForEach-Object Title) -join ' | ')
     if ($hive -like '*WOW*') { Remove-Item $k -Force } elseif (Test-Path $k) { Remove-Item $k -Force }
 }

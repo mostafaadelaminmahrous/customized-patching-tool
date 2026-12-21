@@ -606,6 +606,40 @@
 
       <!-- Updates to SCCM: Windows updates and applications in SCCM's Software Updates (SoftwareUpdates-Page.ps1) -->
       <Grid x:Name="PageSwUpd" Margin="28,22,28,16" Visibility="Collapsed">
+        <Grid.Resources>
+          <Style TargetType="ComboBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="Padding" Value="10,7"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+              <Border x:Name="b" CornerRadius="5" Background="Transparent" Padding="{TemplateBinding Padding}"><ContentPresenter/></Border>
+              <ControlTemplate.Triggers><Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource AccentSoft}"/></Trigger></ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+          </Style>
+          <Style TargetType="ComboBox">
+            <Setter Property="Foreground" Value="{DynamicResource Text}"/><Setter Property="MinHeight" Value="32"/><Setter Property="MaxDropDownHeight" Value="280"/>
+            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+              <Grid>
+                <Border x:Name="bd" CornerRadius="6" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"/>
+                <ToggleButton Focusable="False" ClickMode="Press" IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
+                  <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"><TextBlock Text="&#xE70D;" FontFamily="Segoe MDL2 Assets" FontSize="10" Foreground="{DynamicResource SubText}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,10,0"/></Border></ControlTemplate></ToggleButton.Template>
+                </ToggleButton>
+                <ContentPresenter x:Name="show" IsHitTestVisible="False" Margin="10,5,26,5" VerticalAlignment="Center" Content="{TemplateBinding SelectionBoxItem}" ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"/>
+                <TextBox x:Name="PART_EditableTextBox" Visibility="Collapsed" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Text}" CaretBrush="{DynamicResource Text}" Margin="4,1,26,1" Padding="4,4" VerticalContentAlignment="Center"/>
+                <Popup x:Name="PART_Popup" Placement="Bottom" AllowsTransparency="True" PopupAnimation="Slide" Focusable="False" IsOpen="{TemplateBinding IsDropDownOpen}">
+                  <Border Margin="0,4,8,8" Padding="4" CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}" MinWidth="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}">
+                    <Border.Effect><DropShadowEffect BlurRadius="10" ShadowDepth="2" Opacity="0.2"/></Border.Effect>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto"><ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/></ScrollViewer>
+                  </Border>
+                </Popup>
+              </Grid>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsEditable" Value="True"><Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/><Setter TargetName="show" Property="Visibility" Value="Collapsed"/></Trigger>
+                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="bd" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.5"/></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate></Setter.Value></Setter>
+          </Style>
+        </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
         <DockPanel>
           <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -622,7 +656,7 @@
           <StackPanel>
           <Grid>
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <StackPanel Grid.Column="0" Width="128">
+            <StackPanel Grid.Column="0" Width="122">
               <Grid Width="52" Height="52" HorizontalAlignment="Center">
                 <Ellipse x:Name="SwPulse1" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
                 <Border x:Name="SwNode1" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon1" Text="&#xE896;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
@@ -631,7 +665,7 @@
               <TextBlock Text="read the downloads" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
             </StackPanel>
             <Grid Grid.Column="1" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine1" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
-            <StackPanel Grid.Column="2" Width="128">
+            <StackPanel Grid.Column="2" Width="122">
               <Grid Width="52" Height="52" HorizontalAlignment="Center">
                 <Ellipse x:Name="SwPulse2" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
                 <Border x:Name="SwNode2" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon2" Text="&#xE753;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
@@ -640,7 +674,7 @@
               <TextBlock Text="import or publish" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
             </StackPanel>
             <Grid Grid.Column="3" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine2" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
-            <StackPanel Grid.Column="4" Width="128">
+            <StackPanel Grid.Column="4" Width="122">
               <Grid Width="52" Height="52" HorizontalAlignment="Center">
                 <Ellipse x:Name="SwPulse3" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
                 <Border x:Name="SwNode3" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon3" Text="&#xE895;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
@@ -649,7 +683,7 @@
               <TextBlock Text="appears in the list" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
             </StackPanel>
             <Grid Grid.Column="5" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine3" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
-            <StackPanel Grid.Column="6" Width="128">
+            <StackPanel Grid.Column="6" Width="122">
               <Grid Width="52" Height="52" HorizontalAlignment="Center">
                 <Ellipse x:Name="SwPulse4" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
                 <Border x:Name="SwNode4" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon4" Text="&#xE8B7;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
@@ -658,7 +692,7 @@
               <TextBlock Text="files to the DPs" Style="{StaticResource Sub}" FontSize="11" HorizontalAlignment="Center" TextAlignment="Center"/>
             </StackPanel>
             <Grid Grid.Column="7" Height="3" VerticalAlignment="Top" Margin="0,25,0,0"><Border Background="{DynamicResource Line}" CornerRadius="1"/><Border x:Name="SwLine4" Background="#2E7D32" CornerRadius="1" RenderTransformOrigin="0,0.5"><Border.RenderTransform><ScaleTransform ScaleX="0"/></Border.RenderTransform></Border></Grid>
-            <StackPanel Grid.Column="8" Width="128">
+            <StackPanel Grid.Column="8" Width="122">
               <Grid Width="52" Height="52" HorizontalAlignment="Center">
                 <Ellipse x:Name="SwPulse5" Width="40" Height="40" Fill="{DynamicResource Accent}" Opacity="0" RenderTransformOrigin="0.5,0.5"><Ellipse.RenderTransform><ScaleTransform/></Ellipse.RenderTransform></Ellipse>
                 <Border x:Name="SwNode5" Width="40" Height="40" CornerRadius="20" BorderThickness="2" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}"><TextBlock x:Name="SwIcon5" Text="&#xE724;" FontFamily="Segoe MDL2 Assets" FontSize="16" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource SubText}"/></Border>
@@ -670,14 +704,21 @@
           <TextBlock x:Name="SwStatus" Style="{StaticResource Sub}" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,8,0,0" Visibility="Collapsed"/>
           </StackPanel>
         </Border>
-        <DockPanel Grid.Row="2" Margin="0,0,0,4">
-          <Button x:Name="SwSetup" DockPanel.Dock="Right" Content="Set up third-party updates..." Visibility="Collapsed" VerticalAlignment="Top"/>
-          <WrapPanel>
-              <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,6"><StackPanel Orientation="Horizontal"><Ellipse x:Name="SwSupDot" Width="9" Height="9" Fill="#9AA0A6" VerticalAlignment="Center"/><TextBlock Text="Software update point" FontWeight="SemiBold" Margin="8,0,6,0"/><TextBlock x:Name="SwSupText" Text="not checked" Foreground="{DynamicResource SubText}" MaxWidth="230" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
-              <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,6"><StackPanel Orientation="Horizontal"><Ellipse x:Name="SwWsusDot" Width="9" Height="9" Fill="#9AA0A6" VerticalAlignment="Center"/><TextBlock Text="WSUS" FontWeight="SemiBold" Margin="8,0,6,0"/><TextBlock x:Name="SwWsusText" Text="not checked" Foreground="{DynamicResource SubText}" MaxWidth="230" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
-              <Border BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Padding="10,6" Margin="0,0,8,6"><StackPanel Orientation="Horizontal"><Ellipse x:Name="SwCertDot" Width="9" Height="9" Fill="#9AA0A6" VerticalAlignment="Center"/><TextBlock Text="Signing certificate" FontWeight="SemiBold" Margin="8,0,6,0"/><TextBlock x:Name="SwCertText" Text="not checked" Foreground="{DynamicResource SubText}" MaxWidth="230" TextTrimming="CharacterEllipsis"/></StackPanel></Border>
-          </WrapPanel>
-        </DockPanel>
+        <UniformGrid Grid.Row="2" Columns="3" Margin="0,0,0,2">
+          <Border Style="{StaticResource Card}" Padding="12,9" Margin="0,0,10,6"><DockPanel>
+            <Grid Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center"><Ellipse x:Name="SwSupDot" Fill="#9AA0A6"/><TextBlock Text="&#xE753;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Software update point" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="SwSupText" Text="not checked" Style="{StaticResource Sub}" TextWrapping="Wrap"/></StackPanel>
+          </DockPanel></Border>
+          <Border Style="{StaticResource Card}" Padding="12,9" Margin="0,0,10,6"><DockPanel>
+            <Grid Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center"><Ellipse x:Name="SwWsusDot" Fill="#9AA0A6"/><TextBlock Text="&#xE968;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="WSUS" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="SwWsusText" Text="not checked" Style="{StaticResource Sub}" TextWrapping="Wrap"/></StackPanel>
+          </DockPanel></Border>
+          <Border Style="{StaticResource Card}" Padding="12,9" Margin="0,0,0,6"><DockPanel>
+            <Grid Width="32" Height="32" Margin="0,0,10,0" VerticalAlignment="Center"><Ellipse x:Name="SwCertDot" Fill="#9AA0A6"/><TextBlock Text="&#xE72E;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid>
+            <Button x:Name="SwSetup" DockPanel.Dock="Right" Content="Set up..." ToolTip="Turns on third-party updates in SCCM, once. Needed for applications only." Visibility="Collapsed" VerticalAlignment="Center" Margin="6,0,0,0"/>
+            <StackPanel VerticalAlignment="Center"><TextBlock Text="Signing certificate" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock x:Name="SwCertText" Text="not checked" Style="{StaticResource Sub}" TextWrapping="Wrap"/></StackPanel>
+          </DockPanel></Border>
+        </UniformGrid>
         <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,4,0,8">
           <RadioButton x:Name="SwTabWin" Style="{StaticResource Tab}" GroupName="swtab" IsChecked="True" Content="Windows updates"/>
           <RadioButton x:Name="SwTabApps" Style="{StaticResource Tab}" GroupName="swtab" Content="Applications"/>
@@ -687,20 +728,20 @@
           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
           <Border Style="{StaticResource Card}" Padding="0">
             <Grid>
-              <DataGrid x:Name="SwGrid">
+              <DataGrid x:Name="SwGrid" HorizontalScrollBarVisibility="Disabled">
                 <DataGrid.Columns>
                   <DataGridTemplateColumn Width="44" MinWidth="44" CellTemplate="{StaticResource PickBox}"><DataGridTemplateColumn.Header><CheckBox x:Name="SwPickAll" Tag="all"/></DataGridTemplateColumn.Header></DataGridTemplateColumn>
-                  <DataGridTextColumn Header="Update" Binding="{Binding Title}" Width="*" MinWidth="170" FontWeight="SemiBold"/>
-                  <DataGridTextColumn Header="KB / version" Binding="{Binding Key}" Width="120" MinWidth="100"/>
-                  <DataGridTemplateColumn Header="In SCCM" Width="150" MinWidth="130" CellTemplate="{StaticResource StatusPill}" SortMemberPath="Pill"/>
+                  <DataGridTextColumn Header="Update" Binding="{Binding Title}" Width="*" MinWidth="120" FontWeight="SemiBold"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,0"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+                  <DataGridTextColumn Header="KB / version" Binding="{Binding Key}" Width="96" MinWidth="80"/>
+                  <DataGridTemplateColumn Header="In SCCM" Width="122" MinWidth="110" CellTemplate="{StaticResource StatusPill}" SortMemberPath="Pill"/>
                 </DataGrid.Columns>
                 <DataGrid.RowStyle><Style TargetType="DataGridRow"><Setter Property="ToolTip" Value="{Binding Tip}"/></Style></DataGrid.RowStyle>
               </DataGrid>
-              <DataGrid x:Name="SwResult" Visibility="Collapsed" RowHeight="NaN" MinRowHeight="38">
+              <DataGrid x:Name="SwResult" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed" RowHeight="NaN" MinRowHeight="38">
                 <DataGrid.Columns>
-                  <DataGridTextColumn Header="Item" Binding="{Binding Title}" Width="210" MinWidth="150" FontWeight="SemiBold"/>
-                  <DataGridTemplateColumn Header="Status" Width="170" MinWidth="130" CellTemplate="{StaticResource StatusPill}"/>
-                  <DataGridTemplateColumn Header="Details" Width="*" MinWidth="200"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Detail}" TextWrapping="Wrap" TextTrimming="None" Margin="0,8"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+                  <DataGridTextColumn Header="Item" Binding="{Binding Title}" Width="1.1*" MinWidth="110" FontWeight="SemiBold"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="VerticalAlignment" Value="Center"/><Setter Property="Margin" Value="4,0"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+                  <DataGridTemplateColumn Header="Status" Width="158" MinWidth="150" CellTemplate="{StaticResource StatusPill}"/>
+                  <DataGridTemplateColumn Header="Details" Width="1.4*" MinWidth="120"><DataGridTemplateColumn.CellTemplate><DataTemplate><TextBlock Text="{Binding Detail}" TextWrapping="Wrap" TextTrimming="None" Margin="0,8"/></DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
                 </DataGrid.Columns>
               </DataGrid>
               <StackPanel x:Name="SwEmpty" Visibility="Collapsed" HorizontalAlignment="Center" Margin="20,60,20,0" MaxWidth="420">
@@ -709,7 +750,7 @@
               </StackPanel>
             </Grid>
           </Border>
-          <Border Grid.Column="1" Style="{StaticResource Card}" Width="312" Margin="12,0,0,0" Padding="14,12,6,12">
+          <Border Grid.Column="1" Style="{StaticResource Card}" Width="296" Margin="12,0,0,0" Padding="14,12,6,12">
             <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="0,0,10,0">
               <TextBlock Text="Software update group" Style="{StaticResource Sub}"/>
               <TextBox x:Name="SwSug" Margin="0,3,0,8"/>

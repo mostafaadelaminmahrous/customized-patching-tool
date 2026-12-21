@@ -124,7 +124,7 @@ $script:ModernProbe = {
     Save-ModernShot 'modern-publish.png' | Out-Null
 
     # Updates to SCCM: Windows updates and applications as normal software updates
-    Show-Page 'NavWinToSccm'
+    $El.Toast.Visibility = 'Collapsed'; Show-Page 'NavWinToSccm'
     Check 'updates to SCCM: its own page, 4 Windows updates listed, 3 ticked' ($El.PageSwUpd.Visibility -eq 'Visible' -and @($El.SwGrid.ItemsSource).Count -eq 4 -and $El.SwPublish.Content -eq 'Publish 3 to Software Updates') "$($El.PageSwUpd.Visibility) $(@($El.SwGrid.ItemsSource).Count) $($El.SwPublish.Content)"
     Check 'updates to SCCM: an item without a KB number says why it cannot go' (@($script:SwWinRows | Where-Object { -not $_.Ok -and $_.Tip }).Count -eq 1)
     Check 'updates to SCCM: names with the month' ($El.SwSug.Text -match '^Security updates \d{4}-\d\d$' -and $El.SwPkg.Text -match '^Security updates \d{4}$') "$($El.SwSug.Text) / $($El.SwPkg.Text)"
@@ -153,7 +153,7 @@ $script:ModernProbe = {
         [pscustomobject]@{ Product = 'Third-party updates 2026-12'; Result = 'Update group created'; Detail = '1 update(s)'; Reason = '' }, [pscustomobject]@{ Product = 'Third-party updates 2026-12'; Result = 'Deployed'; Detail = "to 'Pilot devices' as Required"; Reason = '' })
     & $script:SwTick
     Check 'updates to SCCM: the result tab lists every step, one failed' ($El.SwResult.Visibility -eq 'Visible' -and @($El.SwResult.ItemsSource).Count -eq 4 -and $El.SwStatus.Text -like '1 item(s) failed*' -and -not $script:SwJob) $El.SwStatus.Text
-    Save-ModernShot 'modern-wintosccm.png' | Out-Null
+    $El.Toast.Visibility = 'Collapsed'; Save-ModernShot 'modern-wintosccm.png' | Out-Null
     $El.SwTabWin.IsChecked = $true
     foreach ($n in 'NavScan', 'NavStatus', 'NavPilot', 'NavMembers', 'NavVuln', 'NavScripts', 'NavSchedule') {
         Show-Page $n

@@ -504,7 +504,7 @@ function Publish-SccmSoftwareUpdates($Session, $Cfg, $Spec) {
 function Get-SwUpdError($Err) {
     $t = if ($Err -is [Management.Automation.ErrorRecord]) { $Err.Exception.Message } else { [string]$Err }
     $fix = switch -Regex ($t) {
-        'No WSUS signing certificate' { 'Third-party updates are not set up yet: click "Set up third-party updates" (once), wait for the synchronization to finish, then publish again.'; break }
+        'No WSUS signing certificate' { 'Third-party updates are not set up yet: click "Set up..." next to Signing certificate (once), wait for the synchronization to finish, then publish again.'; break }
         'certificate expired' { 'Renew it: Administration > Site Configuration > Sites > Configure Site Components > Software Update Point > Third-Party Updates.'; break }
         'verification of file signature|signature.*(fail|invalid)' { 'The WSUS server does not trust its own signing certificate. Put it in Trusted Root and Trusted Publishers of the WSUS server (Local Computer).'; break }
         'WSUS server connection failed' { 'Turn on PowerShell remoting on the WSUS server (Enable-PSRemoting) and use an account that is a local administrator there.'; break }

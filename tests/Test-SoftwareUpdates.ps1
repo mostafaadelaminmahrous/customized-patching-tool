@@ -138,7 +138,7 @@ Check 'applications: a second run publishes and synchronizes nothing twice' ($sc
 
 Reset-Site; $script:Cert = $false
 $rows = @(Publish-SccmSoftwareUpdates $session $cfg (New-Spec @((New-Win $newId 'KB2')) @('7Zip')))
-Check 'without a signing certificate: Windows updates still work, the application says what to do' (@($script:Site.Groups['SUG']).Count -eq 1 -and @($rows | Where-Object { $_.Status -eq 'FAILED' -and $_.Detail -like '*Set up third-party updates*' }).Count -eq 1)
+Check 'without a signing certificate: Windows updates still work, the application says what to do' (@($script:Site.Groups['SUG']).Count -eq 1 -and @($rows | Where-Object { $_.Status -eq 'FAILED' -and $_.Detail -like '*Set up...*' }).Count -eq 1)
 $script:Cert = $true
 Reset-Site; $spec = New-Spec @((New-Win $newId 'KB2')) @(); $spec.AllowCategories = $false
 $rows = @(Publish-SccmSoftwareUpdates $session $cfg $spec)
