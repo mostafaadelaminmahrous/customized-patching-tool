@@ -158,9 +158,9 @@ $script:ModernProbe = {
     Show-Page 'NavHealth'
     Check 'client health: the section is hosted in the window' ([bool]$script:HealthModule -and $El.HealthHost.Child.Controls.Count -gt 0)
     Check 'agent health: opens on the All agents tab' ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 0)
-    & $script:HealthModule { $script:AgRows = @([pscustomobject]@{ Name = 'PC1'; Level = 'Ok'; Issues = @() }, [pscustomobject]@{ Name = 'PC2'; Level = 'Ok'; Issues = @() }, [pscustomobject]@{ Name = 'PC3'; Level = 'Bad'; Issues = @([pscustomobject]@{ Status = 'No agent' }) }) }
+    & $script:HealthModule { $script:AgRows = @([pscustomobject]@{ Name = 'PC1'; Level = 'Ok'; Status = 'Healthy'; Issues = @(); OS = 'Windows Server 2022'; Online = 'Yes' }, [pscustomobject]@{ Name = 'PC2'; Level = 'Ok'; Status = 'Healthy'; Issues = @(); OS = 'Windows 11'; Online = 'Yes' }, [pscustomobject]@{ Name = 'PC3'; Level = 'Bad'; Status = 'No agent'; Fix = 'Install the SCCM client, then check the ports'; Issues = @([pscustomobject]@{ Status = 'No agent' }) }) }
     Update-HealthStrip; Update-HealthAgents
-    Check 'agent health: modern All agents view with ring, chart and list' ($El.HealthAgents.Visibility -eq 'Visible' -and $El.HealthHostBox.Visibility -eq 'Collapsed' -and $El.AgDonut.Children.Count -eq 3 -and $El.AgChart.ColumnDefinitions.Count -eq 5 -and @($El.AgGrid.ItemsSource).Count -eq 1 -and $El.AgTotal.Text -eq '3') "$(@($El.AgGrid.ItemsSource).Count) / $($El.AgTotal.Text)"
+    Check 'agent health: modern All agents view with ring, chart and list' ($El.HealthAgents.Visibility -eq 'Visible' -and $El.HealthHostBox.Visibility -eq 'Collapsed' -and $El.AgDonut.Children.Count -eq 3 -and $El.AgChart.Children.Count -eq 5 -and @($El.AgGrid.ItemsSource).Count -eq 1 -and $El.AgTotal.Text -eq '3') "$(@($El.AgGrid.ItemsSource).Count) / $($El.AgTotal.Text)"
     $El.AgProblemsOnly.IsChecked = $false; Update-HealthAgents
     Check 'agent health: Problems only off shows every agent' (@($El.AgGrid.ItemsSource).Count -eq 3 -and $El.AgShown.Text -eq 'Agents (3 of 3 shown)') $El.AgShown.Text
     Check 'agent health: site settings copied into the modern form' ($El.AgPolicy.Text -match '^\d+$' -and $El.AgAccount.Text -like 'Account:*')

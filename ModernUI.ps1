@@ -381,11 +381,11 @@ function Update-HealthAgents {
     if ($c -and $c.Total) {
         Update-DonutChart $El.AgDonut ($c.Healthy / $c.Total) "$([int][Math]::Round(100 * $c.Healthy / $c.Total))%" 'healthy' $good 112 12
         Set-CountUp $El.AgTotal $c.Total; $El.AgSource.Text = $src
-        Update-BarChart $El.AgChart @([double]$c.NoAgent, $c.Inactive, $c.CheckFailed, $c.Stale, $c.OldVersion) @('No agent', 'Inactive', 'Check failed', 'Stale', 'Old version') (ConvertTo-Brush (Get-PillColor 'bad')[0]) (ConvertTo-Brush (Get-PillColor 'bad')[1]) 70
+        Update-RowBars $El.AgChart @(@('No agent', $c.NoAgent, 'bad'), @('Inactive', $c.Inactive, 'bad'), @('Check failed', $c.CheckFailed, 'bad'), @('Stale', $c.Stale, 'warn'), @('Old version', $c.OldVersion, 'warn'))
     } else {
         Update-DonutChart $El.AgDonut 0 '-' 'not read yet' $good 112 12
         $El.AgTotal.Text = '-'; $El.AgSource.Text = 'Read from SCCM to see them'
-        Update-BarChart $El.AgChart @(0, 0, 0, 0, 0) @('No agent', 'Inactive', 'Check failed', 'Stale', 'Old version') 'Hover' $null 70
+        Update-RowBars $El.AgChart @(@('No agent', 0, 'bad'), @('Inactive', 0, 'bad'), @('Check failed', 0, 'bad'), @('Stale', 0, 'warn'), @('Old version', 0, 'warn'))
     }
     $find = $El.AgFind.Text.Trim(); $order = @{ Bad = 0; Warn = 1; Ok = 2 }
     $rows = @($(foreach ($r in @($all | Sort-Object { $order[[string]$_.Level] }, Name)) {

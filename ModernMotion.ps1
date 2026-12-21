@@ -194,3 +194,27 @@ function Update-StackBar($Panel, $Segments, [string]$Caption = '') {
     }
     [void]$Panel.Children.Add($legend)
 }
+
+# Horizontal bars, one row per item (label, bar, number): fits a narrow card better than columns.
+# Items: @(@('No agent', 3, 'bad'), ...). Bars grow from the left, one after the other.
+function Update-RowBars($Panel, $Items) {
+    $Panel.Children.Clear()
+    $max = [Math]::Max(1.0, (@($Items | ForEach-Object { [double]$_[1] }) | Measure-Object -Maximum).Maximum)
+    $motion = Test-Motion; $i = 0
+    foreach ($it in $Items) {
+        $row = New-Object Windows.Controls.Grid -Property @{ Margin = '0,3,0,3' }
+        foreach ($w in @((New-Object Windows.GridLength(92)), (New-Object Windows.GridLength(1, 'Star')), (New-Object Windows.GridLength(36)))) { $row.ColumnDefinitions.Add((New-Object Windows.Controls.ColumnDefinition -Property @{ Width = $w })) }
+        $l = New-Object Windows.Controls.TextBlock -Property @{ Text = $it[0]; FontSize = 12; VerticalAlignment = 'Center' }; $l.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText'); [void]$row.Children.Add($l)
+        $track = New-Object Windows.Controls.Border -Property @{ Height = 8; CornerRadius = 4; VerticalAlignment = 'Center' }; $track.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Hover')
+        $bar = New-Object Windows.Controls.Border -Property @{ Height = 8; CornerRadius = 4; HorizontalAlignment = 'Left'; Background = (ConvertTo-Brush (Get-PillColor $it[2])[1]) }
+        $g = New-Object Windows.Controls.Grid; [void]$g.Children.Add($track); [void]$g.Children.Add($bar)
+        [Windows.Controls.Grid]::SetColumn($g, 1); [void]$row.Children.Add($g)
+        $share = [double]$it[1] / $max
+        $bar.Tag = $share
+        $g.Add_SizeChanged({ param($s, $e) $b = $s.Children[1]; $b.Width = [Math]::Max(0, $e.NewSize.Width * [double]$b.Tag) })
+        if ($motion -and $share -gt 0) { $sc = New-Object Windows.Media.ScaleTransform(0, 1); $bar.RenderTransform = $sc; Start-CptAnimation $sc ([Windows.Media.ScaleTransform]::ScaleXProperty) 0 1 600 (60 * $i) }
+        $n = New-Object Windows.Controls.TextBlock -Property @{ FontSize = 12; FontWeight = 'SemiBold'; HorizontalAlignment = 'Right'; VerticalAlignment = 'Center' }; Set-CountUp $n ([string][int]$it[1])
+        [Windows.Controls.Grid]::SetColumn($n, 2); [void]$row.Children.Add($n)
+        [void]$Panel.Children.Add($row); $i++
+    }
+}
