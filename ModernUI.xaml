@@ -213,6 +213,7 @@
             <RadioButton x:Name="NavPublish" Style="{StaticResource Nav}" Tag="&#xE898;" Content="Publish to SCCM"/>
             <TextBlock Text="SCCM TOOLS" Style="{StaticResource NavGroup}"/>
             <RadioButton x:Name="NavScan" Style="{StaticResource Nav}" Tag="&#xE721;" Content="Version scan"/>
+            <RadioButton x:Name="NavDetect" Style="{StaticResource Nav}" Tag="&#xE9F5;" Content="Detection check" ToolTip="Check and fix the detection methods of the applications in SCCM"/>
             <RadioButton x:Name="NavStatus" Style="{StaticResource Nav}" Tag="&#xE9D9;" Content="Deployment status"/>
             <RadioButton x:Name="NavPilot" Style="{StaticResource Nav}" Tag="&#xE7C1;" Content="Pilot rollouts"/>
             <RadioButton x:Name="NavMembers" Style="{StaticResource Nav}" Tag="&#xE716;" Content="Collection members"/>

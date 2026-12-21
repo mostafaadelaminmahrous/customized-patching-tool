@@ -68,6 +68,11 @@ jobs:
         shell: cmd
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-ClientHealth.ps1
 
+      - name: Detection methods - rules, SCCM XML, test on this PC, windows (offline, Windows PowerShell 5.1)
+        if: always()
+        shell: cmd
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File .\tests\Test-Detection.ps1 -Print
+
       - name: Publish to SCCM screen layout (offline, Windows PowerShell 5.1)
         if: always()
         shell: cmd

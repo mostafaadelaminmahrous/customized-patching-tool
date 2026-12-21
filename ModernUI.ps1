@@ -290,7 +290,7 @@ $El.SetClassic.Add_Click({
 # ---------------------------------------------------------------- navigation
 $script:Pages = [ordered]@{
     NavDashboard = 'PageDashboard'; NavWinUpd = 'PageWinUpd'; NavApps = 'PageApps'; NavPublish = 'PagePublish'; NavCve = 'PageCve'
-    NavScan = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavWinToSccm = 'PageTool'; NavSccmLog = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
+    NavScan = 'PageTool'; NavDetect = 'PageTool'; NavStatus = 'PageTool'; NavPilot = 'PageTool'; NavMembers = 'PageTool'; NavWinToSccm = 'PageTool'; NavSccmLog = 'PageTool'; NavVuln = 'PageTool'; NavHealth = 'PageHealth'; NavHealthPorts = 'PageHealth'; NavScripts = 'PageTool'; NavSchedule = 'PageTool'; NavSettings = 'PageSettings'
 }
 $script:CurrentNav = 'NavDashboard'
 function Show-Page([string]$Nav) {
@@ -412,6 +412,9 @@ $script:ToolPages = [ordered]@{
     NavScan = @{ Title = 'Version scan'; Sub = 'Find the devices in SCCM that still run an older version of an application you downloaded, then make a collection of them (fixed list or automatic) and deploy the new version to it.'
         Buttons = @(, @('Open Version scan...', { Invoke-Sccm { Show-VersionScanDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page (once per session).', 'Open Version scan and pick an application: the tool reads the SCCM hardware inventory and shows each device with its installed version.', 'Red rows run an older version than the one downloaded. Leave servers out if you want.', 'Create a collection: a fixed list of these devices, or an automatic one (installed version lower than the latest).', 'Optionally create and deploy the package to that collection in the same step.') }
+    NavDetect = @{ Title = 'Detection check'; Sub = 'How SCCM knows an application is installed. Most wrong installs and endless reinstalls come from a wrong detection method: find them, test them on a device and fix them.'
+        Buttons = @(@('Open Detection check...', { Invoke-Sccm { Show-DetectionCheckDialog } }, $true), @('Choose detection per app (Publish to SCCM)', { Show-Page 'NavPublish' }, $false))
+        Steps = @('Connect and load the lists on the Publish to SCCM page (once per session).', 'New packages: on Publish to SCCM, click the Detection cell of an app to choose the rule (MSI product code, file version, file exists, registry, Programs and Features or a script), fill it from the installer or from a device, and Test now on a device that has the app and one that does not.', 'Apps already in SCCM: open Detection check, read the apps (all or one console folder), and give a test device that has them.', 'Rows in red have a known problem (product code on a self-updating app, exact version, no version check, 32-bit path...). Not detected on the device = the rule is wrong for that app.', 'Tick the suggested fixes (or Change the selected... for your own rule) and Apply: only the detection method changes; the old rules are saved next to the log.') }
     NavStatus = @{ Title = 'Deployment status'; Sub = 'How each deployment is doing: installed, in progress, failed, with the failed devices and their error.'
         Buttons = @(, @('Open deployment status...', { Invoke-Sccm { Show-DeploymentStatusDialog } }, $true))
         Steps = @('Connect and load the lists on the Publish to SCCM page.', 'Open Deployment status and pick an application or a collection.', 'Failed devices are listed with the error message, ready to export to CSV.') }
@@ -491,6 +494,14 @@ function Show-ToolPage([string]$Nav) {
                 Set-Pill $o $v.Severity $(switch -Regex ($v.Severity) { 'Critical|High' { 'bad' } 'Medium' { 'warn' } default { 'none' } }) -Sev
                 Set-Pill $o $v.Status $(if ($v.Status -eq 'Approved') { 'good' } elseif ($v.Status -eq 'Rejected') { 'none' } else { 'warn' }); $o }
             $table = @('Reviewed vulnerabilities', @(@('Plugin', 'Id', 80), @('Vulnerability', 'Name', '*'), @('Severity', 'sev', 110), @('Status', 'pill', 110), @('By', 'By', 230)), @($rows))
+        }
+        'NavDetect' {
+            $dr = Read-JsonFile (Join-Path $script:CptData 'detection-rules.json')
+            $all = @(if ($dr) { $dr.PSObject.Properties | ForEach-Object { [pscustomobject]@{ App = $_.Name; Rule = $_.Value } } })
+            $own = @($all | Where-Object { $_.Rule.Type -and $_.Rule.Type -ne 'Auto' })
+            $sc = $null; if ($script:SccmModule) { try { $sc = & $script:SccmModule { [pscustomobject]@{ Server = [string]$cfg.Server; Loaded = [bool]$script:Lists } } } catch { } }
+            $cards = @(@('Apps with your own rule', $own.Count, 'chosen in the Detection column'), @('Tested on a device', @($all | Where-Object { $_.Rule.LastTest }).Count, 'with Test now'),
+                       @('SCCM', $(if ($sc.Loaded) { 'Connected' } elseif ($sc.Server) { 'Not loaded' } else { 'Not connected' }), $(if ($sc.Server) { $sc.Server } else { 'Connect on the Publish to SCCM page' })))
         }
         'NavScripts' {
             $user = @(Get-ChildItem -LiteralPath (Join-Path $script:CptData 'script-library') -Filter *.json -ErrorAction SilentlyContinue).Count
@@ -1225,7 +1236,7 @@ Update-Dashboard
 
 # ---------------------------------------------------------------- requests from the SCCM console
 $script:ConsolePages = @{ Dashboard = 'NavDashboard'; WinUpd = 'NavWinUpd'; Apps = 'NavApps'; Publish = 'NavPublish'; Scan = 'NavScan'; Status = 'NavStatus'
-    Pilot = 'NavPilot'; Members = 'NavMembers'; Vuln = 'NavVuln'; Scripts = 'NavScripts'; Schedule = 'NavSchedule'; Settings = 'NavSettings' }
+    Pilot = 'NavPilot'; Detect = 'NavDetect'; Members = 'NavMembers'; Vuln = 'NavVuln'; Scripts = 'NavScripts'; Schedule = 'NavSchedule'; Settings = 'NavSettings' }
 function Invoke-ConsoleRequest($Req) {
     if (-not $Req) { return }
     $nav = $script:ConsolePages[[string]$Req.Page]
