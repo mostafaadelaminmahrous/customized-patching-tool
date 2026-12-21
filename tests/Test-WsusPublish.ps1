@@ -28,7 +28,7 @@ Check 'info: WSUS answers, no signing certificate yet' ($i.Version -and -not $i.
 $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=CPT WSUS test' -CertStoreLocation Cert:\LocalMachine\My -KeyExportPolicy Exportable -KeyLength 2048 -HashAlgorithm SHA256
 $pfx = Join-Path $work 'sign.pfx'; $cer = Join-Path $work 'sign.cer'
 Export-PfxCertificate -Cert $c -FilePath $pfx -Password (ConvertTo-SecureString 'x' -AsPlainText -Force) | Out-Null; Export-Certificate -Cert $c -FilePath $cer | Out-Null
-$conf.SetSigningCertificate($pfx, 'x'); $conf.Save()
+$conf.SetSigningCertificate($pfx, 'x'); for ($n = 1; ; $n++) { try { $conf.Save(); break } catch { if ($n -ge 24) { throw }; Start-Sleep 5 } }
 Write-Host "      Cert:\LocalMachine\WSUS: $((Get-ChildItem Cert:\LocalMachine\WSUS -ErrorAction SilentlyContinue | ForEach-Object Subject) -join ', ')"
 foreach ($s in 'Root', 'TrustedPublisher') { Import-Certificate -FilePath $cer -CertStoreLocation "Cert:\LocalMachine\$s" | Out-Null }
 $i = Invoke-Wsus $local $script:WsusInfoRemote

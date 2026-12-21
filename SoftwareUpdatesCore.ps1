@@ -215,7 +215,9 @@ $script:WsusPublishRemote = {
     $mb = [int][Math]::Ceiling((Get-Item -LiteralPath $file).Length / 1MB) + 20
     $conf = $w.GetConfiguration()
     if ($conf.LocalPublishingMaxCabSize -lt $mb) {
-        $old = $conf.LocalPublishingMaxCabSize; $conf.LocalPublishingMaxCabSize = $mb; $conf.Save()
+        $old = $conf.LocalPublishingMaxCabSize; $conf.LocalPublishingMaxCabSize = $mb
+        # WSUS refuses a change while it still works on the previous one (SCCM changes settings too): wait for it.
+        for ($n = 1; ; $n++) { try { $conf.Save(); break } catch { if ($n -ge 24 -or "$_" -notmatch 'still processing') { throw }; Start-Sleep -Seconds 5 } }
         $notes += "WSUS publishing size limit raised from $old MB to $mb MB"
     }
 
