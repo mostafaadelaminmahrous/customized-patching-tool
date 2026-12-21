@@ -77,6 +77,7 @@ class SetupWindow : Window {
     public static bool ScreensOnly;
     readonly string installedCode, installedVersion, oldFolder;
     string installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "CustomizedPatchingTool");
+    string menuText = "";
     bool shortcuts = true, consoleMenu, openTool = true, cancel, busy;
     bool maintenance;   // this very version is installed: repair or remove
     int step;
@@ -106,7 +107,7 @@ class SetupWindow : Window {
             maintenance = installedCode.Equals(productCode, StringComparison.OrdinalIgnoreCase);
             if (maintenance && oldFolder.Length > 0) installDir = oldFolder;
         }
-        consoleFound = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SMS_ADMIN_UI_PATH"));
+        consoleFound = FindConsole();
         consoleMenu = consoleFound;
 
         Title = "Customized Patching Tool Setup";
@@ -270,7 +271,7 @@ class SetupWindow : Window {
         var cb1 = new CheckBox { Content = "Add Start menu shortcuts", IsChecked = shortcuts };
         cb1.Click += (s, e) => shortcuts = cb1.IsChecked == true;
         c.Children.Add(cb1);
-        var cb2 = new CheckBox { Content = consoleFound ? "Add the menu to the SCCM console" : "Add the menu to the SCCM console (no console on this PC)", IsChecked = consoleMenu, IsEnabled = consoleFound };
+        var cb2 = new CheckBox { Content = consoleFound ? "Add the menu to the SCCM console" : "Add the menu to the SCCM console (no console on this PC: run Setup where you open it)", IsChecked = consoleMenu, IsEnabled = consoleFound };
         cb2.Click += (s, e) => consoleMenu = cb2.IsChecked == true;
         c.Children.Add(cb2);
         page.Children.Add(Card(c));
@@ -309,6 +310,7 @@ class SetupWindow : Window {
             : cancelled ? "Nothing was changed." : resultText;
         if (result == 3010) text += " Restart the computer to finish.";
         page.Children.Add(P(text));
+        if (ok && menuText.Length > 0) page.Children.Add(Card(P(menuText)));
         if (!ok && !cancelled) page.Children.Add(new TextBlock { Text = "Setup log: " + LogFile, Foreground = Muted, Margin = new Thickness(0, 10, 0, 0), TextWrapping = TextWrapping.Wrap });
         CheckBox open = null;
         if (ok && mode != "remove") { open = new CheckBox { Content = "Open the Customized Patching Tool now", IsChecked = openTool, Margin = new Thickness(0, 18, 0, 0) }; page.Children.Add(open); }
@@ -346,6 +348,7 @@ class SetupWindow : Window {
             try { Directory.CreateDirectory(System.IO.Path.GetDirectoryName(LogFile)); Msi.MsiEnableLog(0x7FFF /* all but extra debug */, LogFile, 0); } catch { }
             Msi.MsiSetInternalUI(2 /* none */, IntPtr.Zero);
             Msi.MsiSetExternalUI(handler, 0x7AF /* fatal, error, warning, user, files in use, out of disk, action start, action data, progress */, IntPtr.Zero);
+            if (mode == "remove" && consoleFound) RunConsoleMenu(dir, " -Uninstall");
             if (mode == "remove") result = Msi.MsiConfigureProductEx(installedCode, 0, 2 /* absent */, "REBOOT=ReallySuppress");
             else if (mode == "repair") result = Msi.MsiInstallProduct(msiPath, "REINSTALL=ALL REINSTALLMODE=amus " + props);
             else result = Msi.MsiInstallProduct(msiPath, "INSTALLDIR=\"" + dir + "\" " + props);
@@ -356,16 +359,33 @@ class SetupWindow : Window {
     }
 
     void AddConsoleMenu(string dir) {
+        Dispatcher.Invoke(new Action(() => AddLog("\u2022", Muted, "Adding the menu to the SCCM console\u2026")));
+        int code = RunConsoleMenu(dir, "");
+        menuText = code == 0
+            ? MenuAdded
+            : "The menu was NOT added to the SCCM console (code " + code + "). Open the tool > Settings > Add to SCCM console to see why.";
+    }
+
+    const string MenuAdded = "The menu was added to the SCCM console. Close and reopen the console, then right-click a device collection > Customized Patching Tool.\n\nNo menu there? The site only allows approved extensions: in Administration > Sites > Hierarchy Settings, untick \"Only allow console extensions that are approved for the hierarchy\", or import the extension file (tool > Settings > Console extension file).";
+    static bool FindConsole() {
+        if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SMS_ADMIN_UI_PATH"))) return true;
+        foreach (string pf in new[] { Environment.GetEnvironmentVariable("ProgramFiles(x86)"), Environment.GetEnvironmentVariable("ProgramW6432"), Environment.GetEnvironmentVariable("ProgramFiles") })
+            foreach (string n in new[] { "Microsoft Endpoint Manager", "Microsoft Configuration Manager Console", "Microsoft Configuration Manager" })
+                if (!string.IsNullOrEmpty(pf) && Directory.Exists(Path.Combine(pf, n + @"\AdminConsole\XmlStorage"))) return true;
+        return false;
+    }
+
+    // Install-ConsoleExtension.ps1: 0 = done, 2 = no console, 3 = no permission, -1 = could not run.
+    static int RunConsoleMenu(string dir, string extra) {
         try {
             string ps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe");
             string script = Path.Combine(dir, "Install-ConsoleExtension.ps1");
-            if (!File.Exists(script)) return;
-            Dispatcher.Invoke(new Action(() => AddLog("\u2022", Muted, "Adding the menu to the SCCM console\u2026")));
+            if (!File.Exists(script)) return -1;
             // Same arguments the tool uses itself: -ExecutionPolicy Bypass only for an unsigned copy.
             string sig = File.ReadAllText(script).Contains("# SIG # Begin signature block") ? "" : "-ExecutionPolicy Bypass ";
-            var psi = new ProcessStartInfo(ps, "-NoProfile " + sig + "-File \"" + script + "\" -Quiet") { UseShellExecute = false, CreateNoWindow = true };
-            using (var p = Process.Start(psi)) { p.WaitForExit(120000); }
-        } catch { }
+            var psi = new ProcessStartInfo(ps, "-NoProfile " + sig + "-File \"" + script + "\" -Quiet" + extra) { UseShellExecute = false, CreateNoWindow = true };
+            using (var p = Process.Start(psi)) { return p.WaitForExit(120000) ? p.ExitCode : -1; }
+        } catch { return -1; }
     }
 
     void Finish() {
@@ -441,7 +461,7 @@ class SetupWindow : Window {
         Show(0); shot("setup-1-welcome");
         Show(1); shot("setup-2-location");
         Show(2); bar.Value = 64; pct.Text = "64%"; AddLog("\u2713", Ok, "Replacing version 1.0.0 (C:\\CustomizedPatchingTool)"); AddLog("\u2713", Ok, "Your settings are kept"); AddLog("\u2022", Muted, "Copying files\u2026"); shot("setup-3-installing");
-        result = 0; Show(3); shot("setup-4-done");
+        result = 0; menuText = MenuAdded; Show(3); shot("setup-4-done"); menuText = "";
         maintenance = true; steps[0] = "Repair or remove"; Show(0); shot("setup-5-maintenance");
     }
 }

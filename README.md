@@ -193,17 +193,25 @@ Main window > **Schedule...**: run the tool **once**, **daily** or **weekly** (p
 ## SCCM console menu (right-click)
 
 `Install-ConsoleExtension.ps1` adds a **Customized Patching Tool** menu to the Configuration Manager console (also on the
-Home ribbon). Run it once on each PC or server with the console, as administrator, then restart the console
-(or modern window > Settings > **Add to SCCM console...**).
+Home ribbon). **Install the tool on each PC or server where the SCCM console is opened**: Setup.exe finds the console and
+adds the menu (or modern window > Settings > **Add to SCCM console...**, or run the script as administrator). Then close
+and reopen the console.
 
-- Right-click an **application**: *Version scan: who needs this update* (the application is picked for you),
-  *Deployment status* (filtered on it), *Open Customized Patching Tool*.
-- Right-click a **device collection**: *Add or remove devices* (Collection members with that collection), *Deployment status*, *Open Customized Patching Tool*.
+- Right-click a **device collection**: *Add or remove devices*, *Deployment status* (that collection is filled in), and the
+  Publish, Windows updates, Third-party applications, SCCM agent health and Dashboard pages.
+- Right-click an **application**: *Version scan: who needs this update*, *Deployment status*, Publish, Third-party applications, Dashboard.
+- Also on **devices**, **software updates**, **software update groups**, and the Device Collections, Applications and Software Updates nodes.
 - The modern window opens on that page. If it is already open, that window is used. If the SCCM lists are not
   loaded yet, it connects with the saved profile first. A new tool with no server set takes the console's site server and site code.
-- `-Uninstall` removes the menu. The files are `XmlStorage\Extensions\Actions\<node>\CustomizedPatchingTool.xml`
-  in the console folder; nothing is installed on the site server. Sites that only allow approved console
-  extensions must allow it (Administration > Updates and Servicing > Console Extensions).
+- `-Check` says if the menu is in place, `-Uninstall` removes it. The files are
+  `XmlStorage\Extensions\Actions\<node>\CustomizedPatchingTool.xml` in the console folder; nothing is installed on the site.
+
+**The menu does not show?** Sites installed from version 2103 or later only allow approved console extensions, and hide
+others without a message. Either untick *Only allow console extensions that are approved for the hierarchy*
+(Administration > Site Configuration > Sites > Hierarchy Settings > General), or keep it and import the menu as an approved extension:
+modern window > Settings > **Console extension file...** makes `CustomizedPatchingTool-ConsoleExtension.cab`; import it in
+Administration > Updates and Servicing > Console Extensions (version 2111 or later; the file is not signed, so tick
+*Hierarchy approved console extensions can be unsigned* in Hierarchy Settings), then Approve Installation and Install.
 
 ## Deploy step (SCCM screen)
 

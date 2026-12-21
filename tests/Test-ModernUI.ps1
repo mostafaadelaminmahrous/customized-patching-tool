@@ -155,7 +155,8 @@ $script:ModernProbe = {
     Check 'console: the request opens its page' ($script:CurrentNav -eq 'NavPilot' -and $El.ToolTitle.Text -eq 'Pilot rollouts')
     Invoke-ConsoleRequest ([pscustomobject]@{ Page = 'Dashboard' })
     Check 'console: dashboard request' ($script:CurrentNav -eq 'NavDashboard')
-    Check 'settings: Add to SCCM console button' ($El.SetConsole -and $El.SetConsole.Content -eq 'Add to SCCM console...')
+    Check 'settings: Add to SCCM console button' ($El.SetConsole -and $El.SetConsole.Content -eq 'Add to SCCM console...' -and $El.SetConsoleCab)
+    foreach ($pg in 'Health', 'Cve', 'WinUpd', 'Apps') { Check "console: page $pg is known" ($script:Pages.Contains($script:ConsolePages[$pg])) }
 
     Save-Settings
     $saved = Get-Content -LiteralPath $SettingsFile.Save -Raw | ConvertFrom-Json

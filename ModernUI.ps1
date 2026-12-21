@@ -10,7 +10,7 @@
 .PARAMETER Probe
     Tests only: a folder. The window opens off screen, saves a PNG of every page there and closes.
 .PARAMETER Page
-    Open on this page: Dashboard, WinUpd, Apps, Publish, Scan, Status, Pilot, Members, Vuln, Schedule or Settings.
+    Open on this page: Dashboard, WinUpd, Apps, Publish, Scan, Status, Pilot, Members, Vuln, Schedule, Settings, Health or Cve.
     Scan, Status and Members also open their window (the SCCM console's right-click menu uses this,
     see Install-ConsoleExtension.ps1). If the tool is already open, that window is used.
 .PARAMETER App
@@ -1225,7 +1225,8 @@ Update-Dashboard
 
 # ---------------------------------------------------------------- requests from the SCCM console
 $script:ConsolePages = @{ Dashboard = 'NavDashboard'; WinUpd = 'NavWinUpd'; Apps = 'NavApps'; Publish = 'NavPublish'; Scan = 'NavScan'; Status = 'NavStatus'
-    Pilot = 'NavPilot'; Members = 'NavMembers'; Vuln = 'NavVuln'; Scripts = 'NavScripts'; Schedule = 'NavSchedule'; Settings = 'NavSettings' }
+    Pilot = 'NavPilot'; Members = 'NavMembers'; Vuln = 'NavVuln'; Scripts = 'NavScripts'; Schedule = 'NavSchedule'; Settings = 'NavSettings'
+    Health = 'NavHealth'; Cve = 'NavCve' }
 function Invoke-ConsoleRequest($Req) {
     if (-not $Req) { return }
     $nav = $script:ConsolePages[[string]$Req.Page]
@@ -1255,12 +1256,28 @@ function Invoke-ConsoleRequest($Req) {
 }
 $script:ConsoleTimer = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromSeconds(1) }
 $script:ConsoleTimer.Add_Tick({ $r = Read-ConsoleRequest; if ($r) { Invoke-ConsoleRequest $r } })
+# Is the menu in the SCCM console on this PC? NoConsole, None, Old or Installed.
+function Get-ConsoleMenuState {
+    try { (& (Join-Path $Root 'Install-ConsoleExtension.ps1') -Check -PassThru -Quiet).State } catch { 'NoConsole' }
+}
 $El.SetConsole.Add_Click({
     $inst = Join-Path $Root 'Install-ConsoleExtension.ps1'
+    if ((Get-ConsoleMenuState) -eq 'NoConsole') {
+        $El.SetMsg.Text = "The SCCM console is not installed on this PC ($env:COMPUTERNAME). Install the tool with Setup.exe on the PC or server where you open the SCCM console, and add the menu there."
+        return
+    }
     try {
         Start-Process powershell.exe -Verb RunAs -ArgumentList ((ConvertTo-CptArgumentString (@(Get-CptPowerShellArgs) + '-NoExit')) + " -File `"$inst`"")
-        $El.SetMsg.Text = 'Adding the menu to the SCCM console (as administrator). Restart the console when it is done.'
+        $El.SetMsg.Text = 'Adding the menu to the SCCM console (as administrator). Close and reopen the console when it is done.'
     } catch { $El.SetMsg.Text = "Not added: $($_.Exception.Message)" }
+})
+$El.SetConsoleCab.Add_Click({
+    try {
+        $d = Get-CptDataFolder 'ConsoleExtension'
+        & (Join-Path $Root 'Install-ConsoleExtension.ps1') -ExportCab $d -Quiet
+        $El.SetMsg.Text = "Made CustomizedPatchingTool-ConsoleExtension.cab in $d. In the SCCM console: Administration > Updates and Servicing > Console Extensions > Import Console Extension (tick Allow extension to be unsigned), then Approve Installation and Install."
+        if (-not $Probe) { Open-Folder $d }
+    } catch { $El.SetMsg.Text = "Not made: $($_.Exception.Message)" }
 })
 
 # Tests: save a picture of each page (the SCCM screen is WinForms inside the window, drawn on top).
@@ -1308,7 +1325,11 @@ if ($Probe) {
 }
 $script:WindowStarted = $true
 [void](Read-ConsoleRequest)   # an old request left over from before this window: ignore it
-$win.Add_ContentRendered({ $script:ConsoleTimer.Start(); if ($script:ConsoleReq) { $r = $script:ConsoleReq; $script:ConsoleReq = $null; Invoke-ConsoleRequest $r } })
+$win.Add_ContentRendered({
+    $script:ConsoleTimer.Start()
+    if ($script:ConsoleReq) { $r = $script:ConsoleReq; $script:ConsoleReq = $null; Invoke-ConsoleRequest $r }
+    elseif ((Get-ConsoleMenuState) -in 'None', 'Old') { Show-Toast 'Use this tool inside the SCCM console' 'This PC has the console, but the right-click menu is missing or out of date. Settings > Add to SCCM console.' 'info' }
+})
 if (Get-Command Set-CptWindowIdentity -ErrorAction SilentlyContinue) { Set-CptWindowIdentity $win }   # tool icon in the taskbar
 [void]$win.ShowDialog()
 if ($script:OpenClassic) {
