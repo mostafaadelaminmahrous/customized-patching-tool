@@ -1059,13 +1059,14 @@ function Show-PtRows {
     $ptLblSum.ForeColor = if ($bad) { $script:Red } elseif ($off) { $script:Amber } else { $script:Green }
     $ptTxtTicket.Text = (New-PortTicketText $script:PtRows $script:PtPorts) -replace "`r?`n", "`r`n"
     $ptBtnCopy.Enabled = $ptBtnExport.Enabled = [bool]@($script:PtRows).Count
+    if ($script:PtHook) { try { & $script:PtHook } catch { } }   # the modern window redraws its port view
 }
 
 # The scan runs in one background runspace, in batches of 25 clients, so the window stays responsive
 # and shows progress. From the SCCM server: one remoting session for all batches.
 $script:PtSync = $null
 $script:PtTimer = New-Object Windows.Forms.Timer -Property @{ Interval = 300 }
-$ptBtnRun.Add_Click({
+function Start-PtCheck {
     if ($script:PtSync -and -not $script:PtSync.Done) { return }
     $hosts = @(ConvertTo-HostList $ptTxtHosts.Text)
     if (-not $hosts.Count) { Set-ChStatus 'Paste or import at least one client on the left.' 'Bad'; return }
@@ -1111,7 +1112,8 @@ $ptBtnRun.Add_Click({
     $ptBtnRun.Enabled = $false
     Set-ChStatus "Checking $($hosts.Count) client(s) from $(if ($servers[0]) { $servers -join ', ' } else { $env:COMPUTERNAME })..."
     $script:PtTimer.Start()
-})
+}
+$ptBtnRun.Add_Click({ Start-PtCheck })
 $script:PtTimer.Add_Tick({
     $s = $script:PtSync; if (-not $s) { $script:PtTimer.Stop(); return }
     $sec = [int]((Get-Date) - $s.Started).TotalSeconds
@@ -1127,13 +1129,14 @@ $script:PtTimer.Add_Tick({
     else { Set-ChStatus "Port check done in $sec s." 'Ok' }
 })
 $ptChkClosed.Add_CheckedChanged({ Show-PtRows })
-$ptBtnCopy.Add_Click({
+function Copy-PtTicket {
     $ok = $false
     for ($i = 0; $i -lt 5 -and -not $ok; $i++) { try { [Windows.Forms.Clipboard]::SetText($ptTxtTicket.Text); $ok = $true } catch { Start-Sleep -Milliseconds 150 } }
     if ($ok) { Set-ChStatus 'Ticket text copied. Paste it into the ticket for the security team.' 'Ok' }
     else { $ptTxtTicket.Focus(); $ptTxtTicket.SelectAll(); Set-ChStatus 'Another program holds the clipboard: the text is selected, press Ctrl+C.' 'Bad' }
-})
-$ptBtnExport.Add_Click({
+}
+$ptBtnCopy.Add_Click({ Copy-PtTicket })
+function Export-PtReport {
     $d = New-Object Windows.Forms.SaveFileDialog -Property @{ Filter = 'HTML report (*.html)|*.html'; FileName = "SCCM-port-check-$(Get-Date -Format 'yyyyMMdd-HHmm').html"; Title = 'Save the port report (a CSV and the ticket text are saved next to it)' }
     if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
     $b = Get-ChBrand
@@ -1142,8 +1145,9 @@ $ptBtnExport.Add_Click({
     [IO.File]::WriteAllText([IO.Path]::ChangeExtension($d.FileName, '.txt'), $ptTxtTicket.Text, (New-Object Text.UTF8Encoding($true)))
     Set-ChStatus "Saved $($d.FileName) (+ .csv and .txt)." 'Ok'
     try { Start-Process $d.FileName } catch { }
-})
-$ptBtnClient.Add_Click({
+}
+$ptBtnExport.Add_Click({ Export-PtReport })
+function Copy-PtClientTool {
     $d = New-Object Windows.Forms.FolderBrowserDialog -Property @{ Description = 'Copy the SCCM Port Checker (client-side tool) to this folder or share. Run SccmPortChecker.cmd on the client.' }
     if ($d.ShowDialog((Get-ChOwner)) -ne 'OK') { return }
     try {
@@ -1154,7 +1158,8 @@ $ptBtnClient.Add_Click({
         Set-ChStatus "SCCM Port Checker copied to $($d.SelectedPath). On the client, run SccmPortChecker.cmd and enter the SCCM servers." 'Ok'
         try { Start-Process explorer.exe $d.SelectedPath } catch { }
     } catch { Set-ChStatus "Copy failed: $($_.Exception.Message)" 'Bad' }
-})
+}
+$ptBtnClient.Add_Click({ Copy-PtClientTool })
 
 # Layout: the left columns keep their width; everything else follows the window.
 $hp.Dock = 'Fill'; $pp.Dock = 'Fill'; $ap.Dock = 'Fill'; $chTabs.Dock = 'Fill'

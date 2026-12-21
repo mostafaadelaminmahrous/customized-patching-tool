@@ -358,15 +358,17 @@ function Show-HealthView {
     $i = if ($script:HealthModule) { try { & $script:HealthModule { $chTabs.SelectedIndex } } catch { 0 } } else { -1 }
     $El.HealthAgents.Visibility = if ($i -eq 0) { 'Visible' } else { 'Collapsed' }
     $El.HealthLive.Visibility = if ($i -eq 1) { 'Visible' } else { 'Collapsed' }
-    $El.HealthHostBox.Visibility = if ($i -in 0, 1) { 'Collapsed' } else { 'Visible' }
+    $El.HealthPorts.Visibility = if ($i -eq 2) { 'Visible' } else { 'Collapsed' }
+    $El.HealthHostBox.Visibility = if ($i -lt 0) { 'Visible' } else { 'Collapsed' }
     if ($i -eq 1) { Sync-LiveForm; Update-HealthLive }
+    if ($i -eq 2) { Sync-PortForm; Update-HealthPorts }
     $chip = switch ($i) { 1 { 'HTabLive' } 2 { 'HTabPorts' } default { 'HTabAgents' } }
     if (-not $El[$chip].IsChecked) { $script:HealthChipSync = $true; $El[$chip].IsChecked = $true; $script:HealthChipSync = $false }
     $El.HTabAgents.Parent.Visibility = if ($script:HealthModule) { 'Visible' } else { 'Collapsed' }
 }
 foreach ($c in @(@('HTabAgents', 'Agents'), @('HTabLive', 'Live'), @('HTabPorts', 'Ports'))) {
     $El[$c[0]].Tag = $c[1]
-    $El[$c[0]].Add_Checked({ param($s) if (-not $script:HealthChipSync) { Sync-LiveForm -ToModule; Select-HealthTab $s.Tag; foreach ($v in 'HealthAgents', 'HealthLive') { if ($El[$v].Visibility -eq 'Visible') { Start-PageEntrance $El[$v] } } } })
+    $El[$c[0]].Add_Checked({ param($s) if (-not $script:HealthChipSync) { Sync-LiveForm -ToModule; Sync-PortForm -ToModule; Select-HealthTab $s.Tag; foreach ($v in 'HealthAgents', 'HealthLive', 'HealthPorts') { if ($El[$v].Visibility -eq 'Visible') { Start-PageEntrance $El[$v] } } } })
 }
 function ConvertTo-AgDate($d) { if ($d) { try { $x = [datetime]$d; if ($x.Date -eq (Get-Date).Date) { 'Today ' + $x.ToString('HH:mm') } else { $x.ToString('d MMM yyyy') } } catch { '-' } } else { '-' } }
 # The All agents view: ring, problems by kind, the list.
@@ -457,6 +459,87 @@ foreach ($a in @(@('LiveStart', 'StartService', 'Start the SCCM agent service (C
 $El.LiveCopy.Add_Click({ & $script:HealthModule { Copy-ChProblems }; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
 $El.LivePorts.Add_Click({ & $script:HealthModule { Send-ChToPorts }; Show-HealthView })
 $El.LiveExport.Add_Click({ & $script:HealthModule { Export-ChReport }; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
+# The port check view: summary bar, a heat grid (one colored cell per port) and the ticket text.
+function Update-HealthPorts {
+    if (-not $script:HealthModule) { return }
+    $st = & $script:HealthModule { @(@($script:PtRows), @($script:PtPorts), [bool]($script:PtSync -and -not $script:PtSync.Done), $(if ($script:PtSync) { $script:PtSync.Count } else { 0 }), $(if ($script:PtSync) { $script:PtSync.Total } else { 0 }), $ptTxtTicket.Text, $chStatus.Text) }
+    $rows = @($st[0]); $ports = @($st[1]); $busy = $st[2]
+    $vs = @(& $script:HealthModule { foreach ($r in @($script:PtRows)) { Get-PortScanVerdict $r $script:PtPorts } })
+    $pairs = @(for ($i = 0; $i -lt $rows.Count; $i++) { [pscustomobject]@{ R = $rows[$i]; V = $vs[$i] } })
+    $bad = @($pairs | Where-Object { $_.V.Level -eq 'Bad' }).Count
+    $off = @($pairs | Where-Object { $_.V.Level -in 'Offline', 'Unknown' }).Count
+    Update-StackBar $El.PortStrip @(@('good', 'All open', ($rows.Count - $bad - $off)), @('bad', 'Closed ports', $bad), @('none', 'Offline or not found', $off)) $(if ($rows) { "$($rows.Count) check(s)$(if (@($rows | ForEach-Object From | Select-Object -Unique).Count) { ' from ' + (@($rows | ForEach-Object From | Select-Object -Unique) -join ', ') })" } else { 'Nothing checked yet' })
+    # Columns: machine, IP (and the server when several), one per port, the result.
+    $g = $El.PortGrid; $g.Columns.Clear()
+    $multi = @($rows | ForEach-Object From | Select-Object -Unique).Count -gt 1
+    $text = { param($h, $b, $w) $c = New-Object Windows.Controls.DataGridTextColumn -Property @{ Header = $h; Binding = (New-Object Windows.Data.Binding($b)); Width = $w }; $g.Columns.Add($c) }
+    if ($multi) { & $text 'From' 'From' 110 }
+    & $text 'Machine' 'Name' 130; & $text 'IP' 'IP' 100
+    $cell = { param($h, $k, $w, $tip)
+        $x = "<DataTemplate xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'><Border Background='{Binding ${k}Bg}' CornerRadius='9' Padding='8,1' HorizontalAlignment='Center' ToolTip='{Binding ${k}Tip}'><TextBlock Text='{Binding $k}' Foreground='{Binding ${k}Fg}' FontSize='11' FontWeight='SemiBold'/></Border></DataTemplate>"
+        $c = New-Object Windows.Controls.DataGridTemplateColumn -Property @{ Header = $h; Width = $w; CellTemplate = [Windows.Markup.XamlReader]::Parse($x) }
+        if ($tip) { $hs = New-Object Windows.Controls.TextBlock -Property @{ Text = $h; ToolTip = $tip }; $c.Header = $hs }
+        $g.Columns.Add($c) }
+    $keys = @{}; $i = 0
+    foreach ($p in $ports) { $k = "P$i"; $keys[$p.Key] = $k; $i++; & $cell $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { [string]$p.Port }) $k 74 "$($p.Label): $($p.Purpose)" }
+    & $cell 'Result' 'Res' 170 ''
+    $out = @(foreach ($pr in @($pairs | Sort-Object { $_.R.Name }, { $_.R.From })) {
+        $r = $pr.R; $v = $pr.V
+        if ($El.PortClosedOnly.IsChecked -and $v.Level -eq 'Ok') { continue }
+        $h = [ordered]@{ From = $r.From; Name = $r.Name; IP = $(if ($r.IP) { $r.IP } else { '-' }) }
+        foreach ($p in $ports) {
+            $k = $keys[$p.Key]; $s = $r.Ports[$p.Key]
+            $t = if (-not $s) { '-' } elseif ($s.Status -eq 'Open') { 'Open' } elseif ($s.Status -eq 'Closed') { 'Closed' } else { '?' }
+            $kind = if ($t -eq 'Open') { 'good' } elseif ($t -eq 'Closed' -and $v.Level -ne 'Offline') { 'bad' } else { 'none' }
+            $c = Get-PillColor $kind; $h[$k] = $t; $h["${k}Bg"] = $c[0]; $h["${k}Fg"] = $c[1]; $h["${k}Tip"] = $(if ($s) { "$($p.Label) $($p.Name): $($s.Detail)" } else { '' })
+        }
+        $c = Get-PillColor $(switch ($v.Level) { 'Ok' { 'good' } 'Bad' { 'bad' } default { 'none' } })
+        $h.Res = $v.Text; $h.ResBg = $c[0]; $h.ResFg = $c[1]; $h.ResTip = ''
+        [pscustomobject]$h })
+    $g.ItemsSource = @($out)
+    $El.PortEmpty.Visibility = if ($out) { 'Collapsed' } else { 'Visible' }
+    if ($rows -and -not $out) { $El.PortEmpty.Text = 'Every port is open. Untick Closed only to see them.' }
+    $El.PortTicket.Text = $st[5]
+    $El.PortCopy.IsEnabled = $El.PortExport.IsEnabled = [bool]$rows
+    $El.PortRun.IsEnabled = -not $busy
+    $El.PortBusy.Visibility = if ($busy) { 'Visible' } else { 'Collapsed' }
+    if ($busy -and $st[4]) { Set-ProgressValue $El.PortBusy (100.0 * $st[3] / $st[4]) }
+    $El.PortStatus.Text = $st[6]
+}
+function Update-PortCount { $c = @(($El.PortHosts.Text -split '[\r\n,;]+') | Where-Object { $_.Trim() }).Count; $El.PortCount.Text = "$c client(s)" }
+# Copies the port check settings between this view and that screen (which keeps and saves them).
+function Sync-PortForm([switch]$ToModule) {
+    if (-not $script:HealthModule) { return }
+    if ($ToModule) {
+        if (-not $script:PortLoaded) { return }
+        $on = @($El.PortList.Children | Where-Object IsChecked | ForEach-Object Tag)
+        & $script:HealthModule { param($h, $srv, $fromSrv, $t, $on)
+            $ptTxtHosts.Text = $h; $ptTxtServer.Text = $srv; $ptRadServer.Checked = $fromSrv; $ptRadLocal.Checked = -not $fromSrv
+            if ($ptNumTimeout.Value -ne $t) { $ptNumTimeout.Value = $t }
+            for ($i = 0; $i -lt $ptPorts.Items.Count; $i++) { $ptPorts.SetItemChecked($i, ($on -contains $script:ServerToClientPorts[$i].Key)) }
+        } ($El.PortHosts.Text -replace '\r?\n', "`r`n") ($El.PortServers.Text -replace '\r?\n', "`r`n") ([bool]$El.PortFromServer.IsChecked) (Get-AgDays $El.PortTimeout.Text 10000 2000) $on
+    } else {
+        $v = & $script:HealthModule { @($ptTxtHosts.Text, $ptTxtServer.Text, $ptRadServer.Checked, [int]$ptNumTimeout.Value, @($script:ServerToClientPorts), @(for ($i = 0; $i -lt $ptPorts.Items.Count; $i++) { $ptPorts.GetItemChecked($i) })) }
+        $El.PortHosts.Text = $v[0]; $El.PortServers.Text = $v[1]; $El.PortFromServer.IsChecked = $v[2]; $El.PortFromLocal.IsChecked = -not $v[2]; $El.PortTimeout.Text = [string]$v[3]
+        $El.PortFromLocal.Content = "This computer ($env:COMPUTERNAME)"
+        $El.PortList.Children.Clear(); $i = 0
+        foreach ($p in @($v[4])) {
+            $cb = New-Object Windows.Controls.CheckBox -Property @{ Content = $(if ($p.Kind -eq 'Wmi') { 'RPC dyn.' } elseif ($p.Kind -eq 'Icmp') { 'Ping' } else { "$($p.Port)" }); Tag = $p.Key; IsChecked = [bool]@($v[5])[$i]; Margin = '0,0,12,6'; ToolTip = "$($p.Label) $($p.Name): $($p.Purpose)" }
+            [void]$El.PortList.Children.Add($cb); $i++
+        }
+        Update-PortCount
+        $script:PortLoaded = $true
+    }
+}
+$El.PortHosts.Add_TextChanged({ Update-PortCount })
+foreach ($t in 'PortHosts', 'PortServers', 'PortTimeout') { $El[$t].Add_LostFocus({ Sync-PortForm -ToModule }) }
+$El.PortRun.Add_Click({ Sync-PortForm -ToModule; & $script:HealthModule { Start-PtCheck }; Update-HealthPorts })
+$El.PortImport.Add_Click({ Sync-PortForm -ToModule; & $script:HealthModule { Import-HostsInto $ptTxtHosts }; Sync-PortForm; $El.PortStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.PortClear.Add_Click({ $El.PortHosts.Clear(); [void]$El.PortHosts.Focus() })
+$El.PortClosedOnly.Add_Click({ Update-HealthPorts })
+$El.PortCopy.Add_Click({ try { [Windows.Clipboard]::SetText($El.PortTicket.Text); Show-Toast 'Ticket text copied' 'Paste it into the ticket for the security team.' 'good' } catch { $El.PortTicket.SelectAll(); [void]$El.PortTicket.Focus(); Show-Toast 'Another program holds the clipboard' 'The text is selected: press Ctrl+C.' 'warn' } })
+$El.PortExport.Add_Click({ & $script:HealthModule { Export-PtReport }; $El.PortStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.PortClient.Add_Click({ & $script:HealthModule { Copy-PtClientTool }; $El.PortStatus.Text = & $script:HealthModule { $chStatus.Text } })
 # Selected rows, else every row with a problem.
 function Get-AgViewTargets {
     $sel = @($El.AgGrid.SelectedItems | ForEach-Object { $_.Row })
@@ -517,6 +600,11 @@ function Initialize-Health {
         }
         & $script:HealthModule { param($h) $script:AgHook = $h } { Update-HealthStrip; Update-HealthAgents }
         & $script:HealthModule { param($h) $script:ChHook = $h } { if ($El.HealthLive.Visibility -eq 'Visible') { Update-HealthLive } }
+        & $script:HealthModule { param($h) $script:PtHook = $h } { if ($El.HealthPorts.Visibility -eq 'Visible') { Update-HealthPorts } }
+        # Progress of a running port check (its own timer only writes the status line).
+        $script:PortPoll = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(400) }
+        $script:PortPoll.Add_Tick({ if ($El.HealthPorts.Visibility -eq 'Visible' -and (& $script:HealthModule { [bool]($script:PtSync -and -not $script:PtSync.Done) })) { Update-HealthPorts } elseif ($El.HealthLive.Visibility -eq 'Visible') { $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } } })
+        $script:PortPoll.Start()
         Update-HealthAgents
     } catch {
         $script:HealthModule = $false

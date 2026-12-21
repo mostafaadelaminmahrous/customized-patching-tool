@@ -163,14 +163,15 @@
                       <GradientStop Color="#00FFFFFF" Offset="0.3"/><GradientStop Color="#66FFFFFF" Offset="0.5"/><GradientStop Color="#00FFFFFF" Offset="0.7"/>
                     </LinearGradientBrush>
                   </Border.Background>
+                  <!-- On the element itself (no TargetName): a template's own Loaded trigger cannot always find it. -->
+                  <Border.Triggers>
+                    <EventTrigger RoutedEvent="FrameworkElement.Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever">
+                      <DoubleAnimation Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)" From="-1" To="1" Duration="0:0:1.6"/>
+                    </Storyboard></BeginStoryboard></EventTrigger>
+                  </Border.Triggers>
                 </Border>
               </Border>
             </Grid>
-            <ControlTemplate.Triggers>
-              <EventTrigger RoutedEvent="Loaded"><BeginStoryboard><Storyboard RepeatBehavior="Forever">
-                <DoubleAnimation Storyboard.TargetName="Shine" Storyboard.TargetProperty="(Border.Background).(LinearGradientBrush.RelativeTransform).(TranslateTransform.X)" From="-1" To="1" Duration="0:0:1.6"/>
-              </Storyboard></BeginStoryboard></EventTrigger>
-            </ControlTemplate.Triggers>
           </ControlTemplate>
         </Setter.Value>
       </Setter>
@@ -849,7 +850,74 @@
             </WrapPanel>
           </Grid>
         </Grid>
-        <!-- Port check: its screen, hosted. -->
+        <!-- Port check: from the SCCM servers (or this PC) to the clients, as a heat grid. -->
+        <Grid x:Name="HealthPorts" Grid.Row="2" Margin="28,0,28,16" Visibility="Collapsed">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+          <Border Style="{StaticResource Card}" Margin="0,0,14,0">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+              <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                  <Border Width="28" Height="28" CornerRadius="8" Background="{DynamicResource AccentSoft}" Margin="0,0,10,0"><TextBlock Text="&#xE968;" FontFamily="Segoe MDL2 Assets" FontSize="14" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
+                  <TextBlock Text="Clients to check" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                </StackPanel>
+                <TextBox x:Name="PortHosts" Height="120" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" VerticalContentAlignment="Top" TextWrapping="NoWrap" ToolTip="Name or IP, one per line"/>
+                <DockPanel Margin="0,6,0,12">
+                  <TextBlock x:Name="PortCount" DockPanel.Dock="Right" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                  <Button x:Name="PortImport" Content="Import file..."/>
+                  <Button x:Name="PortClear" Content="Clear"/>
+                </DockPanel>
+                <TextBlock Text="Test from" FontWeight="SemiBold"/>
+                <RadioButton x:Name="PortFromServer" GroupName="ptfrom" Content="SCCM servers, one per line (IP or name)" Margin="0,6,0,4" ToolTip="The check runs ON each SCCM server, so it tests exactly the paths the firewall team must open. Needs WinRM to each server."/>
+                <TextBox x:Name="PortServers" Height="48" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="18,0,0,6" VerticalContentAlignment="Top"/>
+                <RadioButton x:Name="PortFromLocal" GroupName="ptfrom" Margin="0,0,0,12"/>
+                <TextBlock Text="Ports (SCCM server to client)" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <WrapPanel x:Name="PortList" Margin="0,0,0,8"/>
+                <DockPanel Margin="0,0,0,10">
+                  <TextBox x:Name="PortTimeout" DockPanel.Dock="Right" Width="70" ToolTip="500 to 10000"/>
+                  <TextBlock Text="Timeout (ms)" Style="{StaticResource Sub}" FontSize="12" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Button x:Name="PortRun" Content="Check ports" Style="{StaticResource Primary}" Margin="0,0,0,8"/>
+                <ProgressBar x:Name="PortBusy" Height="6" Visibility="Collapsed" Margin="0,0,0,8"/>
+                <TextBlock x:Name="PortStatus" Style="{StaticResource Sub}" FontSize="12"/>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
+          <Grid Grid.Column="1">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border Style="{StaticResource Card}" Margin="0,0,0,14">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Result of the port check" Style="{StaticResource H2}" Margin="0,0,0,8"/>
+                <StackPanel x:Name="PortStrip"/>
+              </DockPanel>
+            </Border>
+            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="16,12,16,8">
+                  <CheckBox x:Name="PortClosedOnly" DockPanel.Dock="Right" Content="Closed only" VerticalAlignment="Center"/>
+                  <TextBlock Text="Port by port" Style="{StaticResource H2}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <Grid>
+                  <DataGrid x:Name="PortGrid"/>
+                  <TextBlock x:Name="PortEmpty" Text="Paste clients on the left, then click Check ports. Closed ports turn red." Style="{StaticResource Sub}" Margin="16,60,16,0" HorizontalAlignment="Center"/>
+                </Grid>
+              </DockPanel>
+            </Border>
+            <Border Grid.Row="2" Style="{StaticResource Card}" Margin="0,14,0,0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <Button x:Name="PortClient" DockPanel.Dock="Right" Content="Client-side checker..." ToolTip="Copy the small SCCM Port Checker (agent to SCCM) to a folder or share, to run on a client"/>
+                  <StackPanel Orientation="Horizontal">
+                    <Button x:Name="PortCopy" Content="Copy ticket text" IsEnabled="False"/>
+                    <Button x:Name="PortExport" Content="Export report..." Style="{StaticResource Primary}" IsEnabled="False"/>
+                  </StackPanel>
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="Ticket text for the security team" Style="{StaticResource H2}" Margin="0,0,0,6"/>
+                <TextBox x:Name="PortTicket" Height="96" IsReadOnly="True" FontFamily="Consolas" FontSize="12" TextWrapping="NoWrap" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" VerticalContentAlignment="Top"/>
+              </DockPanel>
+            </Border>
+          </Grid>
+        </Grid>
+        <!-- Fallback: the hosted screen, shown only if the modern views cannot load it. -->
         <Border x:Name="HealthHostBox" Grid.Row="2" Margin="28,0,28,16" BorderBrush="{DynamicResource Line}" BorderThickness="1" CornerRadius="8" Background="White" Visibility="Collapsed">
           <wfi:WindowsFormsHost x:Name="HealthHost"/>
         </Border>
