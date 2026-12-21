@@ -802,8 +802,6 @@
                   <RadioButton x:Name="PubOpt2" Style="{StaticResource Chip}" GroupName="pubopt" Tag="2" Content="2 - Create + deploy to collection" Margin="0,0,0,6" HorizontalAlignment="Left" ToolTip="Create the applications and deploy each one to its Target collection"/>
                   <RadioButton x:Name="PubOpt3" Style="{StaticResource Chip}" GroupName="pubopt" Tag="3" Content="3 - Deploy existing package" Margin="0,0,0,10" HorizontalAlignment="Left" ToolTip="Deploy applications that are already in SCCM"/>
                   <TextBlock x:Name="PubPlan" Style="{StaticResource Sub}" FontSize="12" Margin="0,0,0,10"/>
-                  <Button x:Name="PubPre" Content="Pre-flight check" Margin="0,0,0,6" HorizontalAlignment="Stretch" ToolTip="Checks before you run: connection, account, source share, DP group, every ticked installer downloaded and signed, collections, deadline. Nothing changes in SCCM."/>
-                  <Button x:Name="PubRun" Style="{StaticResource Primary}" Content="Run" Height="40" HorizontalAlignment="Stretch" Margin="0"/>
                 </StackPanel>
               </Border>
             </StackPanel>
@@ -823,7 +821,9 @@
             </StackPanel>
             <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="12,0,0,0" VerticalAlignment="Center">
               <Button x:Name="PubCancel" Content="Cancel" IsEnabled="False"/>
-              <Button x:Name="PubSave" Content="Save settings" Margin="0"/>
+              <Button x:Name="PubSave" Content="Save settings"/>
+              <Button x:Name="PubPre" Content="Pre-flight check" ToolTip="Checks before you run: connection, account, source share, DP group, every ticked installer downloaded and signed, collections, deadline. Nothing changes in SCCM."/>
+              <Button x:Name="PubRun" Style="{StaticResource Primary}" Content="Run" MinWidth="200" Height="36" Margin="0"/>
             </StackPanel>
           </Grid>
         </Border>
