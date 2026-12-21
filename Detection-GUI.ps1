@@ -176,7 +176,15 @@ function New-DetWindow([string]$File) {
     try { $o = Get-OwnerForm; if ($o -and $o.Handle -ne [IntPtr]::Zero) { (New-Object Windows.Interop.WindowInteropHelper $w).Owner = $o.Handle } else { $w.WindowStartupLocation = 'CenterScreen' } } catch { $w.WindowStartupLocation = 'CenterScreen' }
     $el
 }
-function Test-DetMotion { -not $script:DetNoMotion -and [Windows.SystemParameters]::ClientAreaAnimation }
+# Motion is off in tests, when the Motion switch of the modern window's Settings is off, or when Windows animations are off.
+function Test-DetMotion {
+    if ($script:DetNoMotion -or $env:SPT_TEST) { return $false }
+    if ($null -eq $script:DetMotionPref) {
+        $script:DetMotionPref = $true
+        try { $f = Join-Path (Get-CptDataFolder) 'modern-ui.json'; if (Test-Path -LiteralPath $f) { $j = Get-Content -LiteralPath $f -Raw | ConvertFrom-Json; if ($j.PSObject.Properties['Motion'] -and $j.Motion -eq $false) { $script:DetMotionPref = $false } } } catch { }
+    }
+    $script:DetMotionPref -and [Windows.SystemParameters]::ClientAreaAnimation
+}
 function Start-DetAnim($Target, $Property, $From, [double]$To, [int]$Ms, [int]$Delay = 0, [switch]$Forever, [switch]$Reverse, [switch]$Linear) {
     $a = New-Object Windows.Media.Animation.DoubleAnimation
     if ($null -ne $From) { $a.From = [double]$From }

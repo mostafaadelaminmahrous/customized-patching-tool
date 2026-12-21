@@ -118,7 +118,9 @@ function Set-PrefValue([string]$Name, $Value) { $Pref | Add-Member -NoteProperty
 $xamlText = [IO.File]::ReadAllText((Join-Path $Root 'ModernUI.xaml'))
 $win = [Windows.Markup.XamlReader]::Parse($xamlText)
 $El = @{}
-foreach ($m in [regex]::Matches($xamlText, 'x:Name="(\w+)"')) { $n = $m.Groups[1].Value; if ($n -ne 'b') { $El[$n] = $win.FindName($n) } }
+foreach ($m in [regex]::Matches($xamlText, 'x:Name="(\w+)"')) { $n = $m.Groups[1].Value; if ($n -notin 'b', 'bar', 'Shine', 'PART_Track', 'PART_Indicator') { $El[$n] = $win.FindName($n) } }   # names inside templates are not window elements
+. (Join-Path $Root 'ModernMotion.ps1')   # Test-Motion, Start-PageEntrance, Set-CountUp, Update-DonutChart, Update-BarChart
+$script:CardStyle = $win.Resources['Card']
 # WinForms windows opened from here (schedule, SCCM tools, Tenable) use this window as their owner.
 $script:Owner = New-Object Windows.Forms.NativeWindow
 $form = $script:Owner | Add-Member -NotePropertyName Font -NotePropertyValue (New-Object Drawing.Font('Segoe UI', 9)) -PassThru
@@ -280,6 +282,11 @@ $El.SetSave.Add_Click({
         Show-Toast 'Settings saved' '' 'good'
     } catch { $El.SetMsg.Text = "Not saved: $($_.Exception.Message)" }
 })
+# Motion: pages slide in, numbers count up, charts grow, progress bars shine. Off here or when Windows animations are off.
+$El.SetMotion.IsChecked = (Get-PrefValue 'Motion' $true) -ne $false
+function Set-MotionLook { $win.Resources['ShineOpacity'] = [double]$(if (Test-Motion) { 1 } else { 0 }) }
+$El.SetMotion.Add_Click({ Set-PrefValue 'Motion' ([bool]$El.SetMotion.IsChecked); Save-Pref; Set-MotionLook; if ($El.SetMotion.IsChecked) { Start-PageEntrance $El.PageSettings } })
+Set-MotionLook
 $El.SetReports.Add_Click({ Show-NotifyDialog })
 $El.SetClassic.Add_Click({
     if ($script:sync -and -not $script:sync.Done) { Show-Toast 'A run is still going' 'Wait until it finishes, then open the classic window.' 'warn'; return }
@@ -298,12 +305,15 @@ function Show-Page([string]$Nav) {
     if ($prev -eq 'NavPublish' -and $Nav -ne 'NavPublish') { Read-FromSccm }
     foreach ($p in @($script:Pages.Values | Select-Object -Unique)) { $El[$p].Visibility = 'Collapsed' }
     $El[$script:Pages[$Nav]].Visibility = 'Visible'
+    Start-PageEntrance $El[$script:Pages[$Nav]]
     if (-not $El[$Nav].IsChecked) { $El[$Nav].IsChecked = $true }
     switch ($Nav) {
         'NavDashboard' { Update-Dashboard }
         'NavPublish' { if (Initialize-Sccm) { Save-Settings; try { & $script:SccmModule { Sync-FromDownloads } } catch { } } }
         'NavSettings' { $El.SetMsg.Text = '' }
-        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents' }
+        'NavWinUpd' { Update-WinStrip }
+        'NavApps' { Update-AppsStrip }
+        'NavHealth' { Initialize-Health; Select-HealthTab 'Agents'; Update-HealthStrip; Update-HealthAgents }
         'NavHealthPorts' { Initialize-Health; Select-HealthTab 'Ports' }
         default { if ($script:Pages[$Nav] -eq 'PageTool') { Show-ToolPage $Nav } }
     }
@@ -339,9 +349,156 @@ function Initialize-Sccm {
 # "Agent health" and its sub-item "Port check" in the menu open the same page on another tab.
 $script:HealthModule = $null
 function Select-HealthTab([string]$Name) {
-    if (-not $script:HealthModule) { return }
+    if (-not $script:HealthModule) { Show-HealthView; return }
     try { & $script:HealthModule { param($n) Select-ChTab $n } $Name } catch { }
+    Show-HealthView
 }
+# All agents is drawn here (WPF); the live check and the port check are their screens, hosted.
+function Show-HealthView {
+    $i = if ($script:HealthModule) { try { & $script:HealthModule { $chTabs.SelectedIndex } } catch { 0 } } else { -1 }
+    $El.HealthAgents.Visibility = if ($i -eq 0) { 'Visible' } else { 'Collapsed' }
+    $El.HealthLive.Visibility = if ($i -eq 1) { 'Visible' } else { 'Collapsed' }
+    $El.HealthHostBox.Visibility = if ($i -in 0, 1) { 'Collapsed' } else { 'Visible' }
+    if ($i -eq 1) { Sync-LiveForm; Update-HealthLive }
+    $chip = switch ($i) { 1 { 'HTabLive' } 2 { 'HTabPorts' } default { 'HTabAgents' } }
+    if (-not $El[$chip].IsChecked) { $script:HealthChipSync = $true; $El[$chip].IsChecked = $true; $script:HealthChipSync = $false }
+    $El.HTabAgents.Parent.Visibility = if ($script:HealthModule) { 'Visible' } else { 'Collapsed' }
+}
+foreach ($c in @(@('HTabAgents', 'Agents'), @('HTabLive', 'Live'), @('HTabPorts', 'Ports'))) {
+    $El[$c[0]].Tag = $c[1]
+    $El[$c[0]].Add_Checked({ param($s) if (-not $script:HealthChipSync) { Sync-LiveForm -ToModule; Select-HealthTab $s.Tag; foreach ($v in 'HealthAgents', 'HealthLive') { if ($El[$v].Visibility -eq 'Visible') { Start-PageEntrance $El[$v] } } } })
+}
+function ConvertTo-AgDate($d) { if ($d) { try { $x = [datetime]$d; if ($x.Date -eq (Get-Date).Date) { 'Today ' + $x.ToString('HH:mm') } else { $x.ToString('d MMM yyyy') } } catch { '-' } } else { '-' } }
+# The All agents view: ring, problems by kind, the list.
+function Update-HealthAgents {
+    if (-not $script:HealthModule) { return }
+    $all = @(& $script:HealthModule { @($script:AgRows) })
+    $src = & $script:HealthModule { $script:AgSource }
+    $c = if ($all.Count) { & $script:HealthModule { Get-SccmAgentCounts $script:AgRows } } else { $null }
+    $good = ConvertTo-Brush (Get-PillColor 'good')[1]
+    if ($c -and $c.Total) {
+        Update-DonutChart $El.AgDonut ($c.Healthy / $c.Total) "$([int][Math]::Round(100 * $c.Healthy / $c.Total))%" 'healthy' $good 112 12
+        Set-CountUp $El.AgTotal $c.Total; $El.AgSource.Text = $src
+        Update-BarChart $El.AgChart @([double]$c.NoAgent, $c.Inactive, $c.CheckFailed, $c.Stale, $c.OldVersion) @('No agent', 'Inactive', 'Check failed', 'Stale', 'Old version') (ConvertTo-Brush (Get-PillColor 'bad')[0]) (ConvertTo-Brush (Get-PillColor 'bad')[1]) 70
+    } else {
+        Update-DonutChart $El.AgDonut 0 '-' 'not read yet' $good 112 12
+        $El.AgTotal.Text = '-'; $El.AgSource.Text = 'Read from SCCM to see them'
+        Update-BarChart $El.AgChart @(0, 0, 0, 0, 0) @('No agent', 'Inactive', 'Check failed', 'Stale', 'Old version') 'Hover' $null 70
+    }
+    $find = $El.AgFind.Text.Trim(); $order = @{ Bad = 0; Warn = 1; Ok = 2 }
+    $rows = @($(foreach ($r in @($all | Sort-Object { $order[[string]$_.Level] }, Name)) {
+        if ($El.AgProblemsOnly.IsChecked -and $r.Level -eq 'Ok') { continue }
+        if ($find -and $r.Name -notlike "*$find*" -and $r.Status -notlike "*$find*" -and $r.OS -notlike "*$find*") { continue }
+        $st = [string]$r.Status; if (@($r.Issues).Count -gt 1) { $st += " (+$(@($r.Issues).Count - 1))" }
+        $o = [pscustomobject]@{ Name = $r.Name; Fix = $r.Fix; Version = $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }); Contact = (ConvertTo-AgDate $r.LastActive); Online = $r.Online; OS = $r.OS; Row = $r }
+        Set-Pill $o $st $(switch ([string]$r.Level) { 'Bad' { 'bad' } 'Warn' { 'warn' } default { 'good' } }); $o
+    }) | Select-Object -First 5000)
+    $script:AgViewRows = $rows
+    $El.AgGrid.ItemsSource = @($rows)
+    $El.AgShown.Text = if ($all.Count) { "Agents ($($rows.Count) of $($all.Count) shown)" } else { 'Agents' }
+    $El.AgEmpty.Visibility = if ($rows) { 'Collapsed' } else { 'Visible' }
+    if ($all.Count -and -not $rows) { $El.AgEmpty.Text = 'No agent matches. Untick Problems only or clear the search.' }
+    foreach ($b in 'AgLive', 'AgPorts', 'AgCopy', 'AgExport') { $El[$b].IsEnabled = [bool]$all.Count }
+}
+# The live check view: summary bar and the machines checked so far.
+function Update-HealthLive {
+    if (-not $script:HealthModule) { return }
+    $st = & $script:HealthModule { @(@($script:ChItems.ToArray()), [bool]$script:ChJob, $(if ($script:ChJob) { @($script:ChJob.Jobs).Count } else { 0 }), $(if ($script:ChJob) { @($script:ChJob.Jobs | Where-Object Done).Count } else { 0 })) }
+    $items = @($st[0]); $busy = $st[1]
+    $n = @{ Ok = 0; Bad = 0; Warn = 0; Offline = 0 }; foreach ($it in $items) { $n[[string]$it.Verdict.Level]++ }
+    Update-StackBar $El.LiveStrip @(@('good', 'Healthy', $n.Ok), @('warn', 'Warning', $n.Warn), @('bad', 'Broken', $n.Bad), @('none', 'Offline', $n.Offline)) $(if ($items) { "$($items.Count) machine(s) checked" } else { 'Nothing checked yet' })
+    $order = @{ Bad = 0; Offline = 1; Warn = 2; Ok = 3 }
+    $rows = @(foreach ($it in @($items | Sort-Object { $order[[string]$_.Verdict.Level] }, { $_.Raw.Name })) {
+        $r = $it.Raw; $v = $it.Verdict
+        if ($El.LiveProblemsOnly.IsChecked -and $v.Level -eq 'Ok') { continue }
+        $stt = [string]$v.Status; if (@($v.Issues).Count -gt 1) { $stt += " (+$(@($v.Issues).Count - 1))" }
+        $o = [pscustomobject]@{ Name = $r.Name; IP = $r.IP; Fix = (@($v.Issues | ForEach-Object Fix) -join '  |  '); Version = $(if ($r.ClientVersion) { $r.ClientVersion } else { '-' }); Site = $(if ($r.SiteCode) { $r.SiteCode } else { '-' })
+            Policy = (ConvertTo-AgDate $r.LastPolicy); Wmi = $(if ($null -eq $r.CcmWmiOk) { '-' } elseif ($r.CcmWmiOk) { 'OK' } else { 'Broken' }); Mp = $(if ($null -eq $r.MpPing) { '-' } elseif ($r.MpPing) { 'OK' } else { 'Fail' })
+            Disk = $(if ($null -ne $r.DiskFreePercent) { "$($r.DiskFreeGB) GB ($($r.DiskFreePercent)%)" } else { '-' }); Reboot = $(if ($null -eq $r.RebootPending) { '-' } elseif ($r.RebootPending) { 'Yes' } else { 'No' }); Item = $it }
+        Set-Pill $o $stt $(switch ([string]$v.Level) { 'Bad' { 'bad' } 'Warn' { 'warn' } 'Offline' { 'none' } default { 'good' } }); $o })
+    $El.LiveGrid.ItemsSource = @($rows)
+    $El.LiveEmpty.Visibility = if ($rows) { 'Collapsed' } else { 'Visible' }
+    if ($items -and -not $rows) { $El.LiveEmpty.Text = 'Every machine is healthy. Untick Problems only to see them.' }
+    foreach ($b in 'LiveStart', 'LiveRepair', 'LivePolicy', 'LiveCopy', 'LivePorts', 'LiveExport') { $El[$b].IsEnabled = [bool]$items -and -not $busy }
+    $El.LiveRun.IsEnabled = -not $busy; $El.LiveStop.IsEnabled = $busy
+    $El.LiveBusy.Visibility = if ($busy) { 'Visible' } else { 'Collapsed' }
+    if ($busy -and $st[2]) { Set-ProgressValue $El.LiveBusy (100.0 * $st[3] / $st[2]) }
+    $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text }
+}
+function Update-LiveCount { $c = @(($El.LiveHosts.Text -split '[\r\n,;]+') | Where-Object { $_.Trim() }).Count; $El.LiveCount.Text = "$c machine(s)" }
+# Copies the live check settings between this view and that screen (which keeps and saves them).
+function Sync-LiveForm([switch]$ToModule) {
+    if (-not $script:HealthModule) { return }
+    if ($ToModule) {
+        if (-not $script:LiveLoaded) { return }   # never overwrite the saved list with an empty box
+        & $script:HealthModule { param($h, $s, $d) $chTxtHosts.Text = $h; $chTxtSite.Text = $s; if ($chNumDays.Value -ne $d) { $chNumDays.Value = $d } } ($El.LiveHosts.Text -replace '\r?\n', "`r`n") $El.LiveSite.Text.Trim() (Get-AgDays $El.LiveDays.Text 90 7)
+    } else {
+        $v = & $script:HealthModule { @($chTxtHosts.Text, $chTxtSite.Text, [int]$chNumDays.Value, $chLblRunAs.Text) }
+        $El.LiveHosts.Text = $v[0]; $El.LiveSite.Text = $v[1]; $El.LiveDays.Text = [string]$v[2]; $El.LiveAccount.Text = $v[3]; Update-LiveCount
+        $script:LiveLoaded = $true
+    }
+}
+$El.LiveHosts.Add_TextChanged({ Update-LiveCount })
+foreach ($t in 'LiveHosts', 'LiveSite', 'LiveDays') { $El[$t].Add_LostFocus({ Sync-LiveForm -ToModule }) }
+$El.LiveRun.Add_Click({ Sync-LiveForm -ToModule; & $script:HealthModule { Start-ChCheck }; Update-HealthLive })
+$El.LiveStop.Add_Click({ & $script:HealthModule { Stop-ChPool; Set-ChStatus 'Stopped.' }; Update-HealthLive })
+$El.LiveRunAs.Add_Click({ & $script:HealthModule { & $script:ChRunAs }; Sync-LiveForm; Sync-AgForm })
+$El.LiveImport.Add_Click({ Sync-LiveForm -ToModule; & $script:HealthModule { Import-HostsInto $chTxtHosts }; Sync-LiveForm; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.LiveClear.Add_Click({ $El.LiveHosts.Clear(); [void]$El.LiveHosts.Focus() })
+$El.LiveProblemsOnly.Add_Click({ Update-HealthLive })
+foreach ($a in @(@('LiveStart', 'StartService', 'Start the SCCM agent service (CcmExec) on these machines?'), @('LiveRepair', 'Repair', 'Repair the SCCM client on these machines? It takes 10-20 minutes; check again afterwards.'), @('LivePolicy', 'Policy', 'Trigger machine policy, policy evaluation and hardware inventory on these machines?'))) {
+    $El[$a[0]].Tag = $a
+    $El[$a[0]].Add_Click({ param($s)
+        $sel = @($El.LiveGrid.SelectedItems | ForEach-Object { $_.Item })
+        & $script:HealthModule { param($act, $q, $items) Invoke-ChAction $act $q $items } $s.Tag[1] $s.Tag[2] $sel
+        Update-HealthLive
+    })
+}
+$El.LiveCopy.Add_Click({ & $script:HealthModule { Copy-ChProblems }; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
+$El.LivePorts.Add_Click({ & $script:HealthModule { Send-ChToPorts }; Show-HealthView })
+$El.LiveExport.Add_Click({ & $script:HealthModule { Export-ChReport }; $El.LiveStatus.Text = & $script:HealthModule { $chStatus.Text } })
+# Selected rows, else every row with a problem.
+function Get-AgViewTargets {
+    $sel = @($El.AgGrid.SelectedItems | ForEach-Object { $_.Row })
+    if ($sel.Count -gt 1) { return $sel }
+    @(& $script:HealthModule { @($script:AgRows) } | Where-Object Level -ne 'Ok')
+}
+function Get-AgDays([string]$Text, [int]$Max, [int]$Default) { $n = 0; if ([int]::TryParse($Text.Trim(), [ref]$n)) { [Math]::Max(1, [Math]::Min($Max, $n)) } else { $Default } }
+# Copies the site settings between this view and the agent health screen (which keeps and saves them).
+function Sync-AgForm([switch]$ToModule) {
+    if (-not $script:HealthModule) { return }
+    if ($ToModule) {
+        & $script:HealthModule { param($s, $c, $co, $p, $i) $agTxtServer.Text = $s; $agTxtSite.Text = $c; $agTxtColl.Text = $co; if ($agNumPolicy.Value -ne $p) { $agNumPolicy.Value = $p }; if ($agNumInv.Value -ne $i) { $agNumInv.Value = $i } } `
+            $El.AgServer.Text.Trim() $El.AgSite.Text.Trim() $El.AgColl.Text.Trim() (Get-AgDays $El.AgPolicy.Text 90 7) (Get-AgDays $El.AgInv.Text 180 14)
+    } else {
+        $v = & $script:HealthModule { @($agTxtServer.Text, $agTxtSite.Text, $agTxtColl.Text, [int]$agNumPolicy.Value, [int]$agNumInv.Value, $agLblRunAs.Text) }
+        $El.AgServer.Text = $v[0]; $El.AgSite.Text = $v[1]; $El.AgColl.Text = $v[2]; $El.AgPolicy.Text = [string]$v[3]; $El.AgInv.Text = [string]$v[4]; $El.AgAccount.Text = $v[5]
+    }
+}
+$script:AgPoll = New-Object Windows.Threading.DispatcherTimer -Property @{ Interval = [TimeSpan]::FromMilliseconds(300) }
+$script:AgPoll.Add_Tick({
+    $st = & $script:HealthModule { @(($script:AgSync -and -not $script:AgSync.Done), $chStatus.Text) }
+    $El.AgStatus.Text = $st[1]
+    if (-not $st[0]) { $script:AgPoll.Stop(); $El.AgBusy.Visibility = 'Collapsed'; $El.AgRead.IsEnabled = $true }
+})
+$El.AgRead.Add_Click({
+    Sync-AgForm -ToModule
+    & $script:HealthModule { Start-AgRead }
+    $El.AgStatus.Text = & $script:HealthModule { $chStatus.Text }
+    if (& $script:HealthModule { $script:AgSync -and -not $script:AgSync.Done }) { $El.AgBusy.Visibility = 'Visible'; $El.AgRead.IsEnabled = $false; $script:AgPoll.Start() }
+})
+$El.AgRunAs.Add_Click({ & $script:HealthModule { & $script:ChRunAs }; Sync-AgForm })
+foreach ($t in 'AgPolicy', 'AgInv') { $El[$t].Add_LostFocus({ Sync-AgForm -ToModule }) }
+$El.AgFind.Add_TextChanged({ Update-HealthAgents })
+$El.AgProblemsOnly.Add_Click({ Update-HealthAgents })
+$El.AgLive.Add_Click({ & $script:HealthModule { param($n) Send-AgToLive $n } @(Get-AgViewTargets | Where-Object IsClient | ForEach-Object Name); Show-HealthView })
+$El.AgPorts.Add_Click({ & $script:HealthModule { param($n) Send-AgToPorts $n } @(Get-AgViewTargets | ForEach-Object Name); Show-HealthView })
+$El.AgCopy.Add_Click({
+    $n = @(Get-AgViewTargets | ForEach-Object Name)
+    if (-not $n.Count) { Show-Toast 'No machines with problems' '' 'good'; return }
+    try { [Windows.Clipboard]::SetText($n -join "`r`n"); Show-Toast "$($n.Count) name(s) copied" '' 'good' } catch { Show-Toast 'Another program holds the clipboard' 'Try again.' 'warn' }
+})
+$El.AgExport.Add_Click({ & $script:HealthModule { Export-AgReport }; $El.AgStatus.Text = & $script:HealthModule { $chStatus.Text } })
 function Initialize-Health {
     if ($null -ne $script:HealthModule) { return }
     try {
@@ -349,16 +506,32 @@ function Initialize-Health {
         $El.HealthHost.Child = $panel
         $script:HealthModule = New-Module -Name CptHealthModern -ArgumentList (Join-Path $Root 'ClientHealth-GUI.ps1'), $panel -ScriptBlock { param($Path, $Page) . $Path -HostPage $Page }
         [void](Set-UiScale $panel); Set-ModernTheme $panel
+        # The tab headers of that screen are the chips above it here.
+        & $script:HealthModule { $chTabs.Appearance = 'FlatButtons'; $chTabs.SizeMode = 'Fixed'; $chTabs.ItemSize = New-Object Drawing.Size(0, 1) }
+        Sync-AgForm
         # Opening the Port check tab by hand lights up its menu item (and back).
         & $script:HealthModule { param($h) $chTabs.Add_SelectedIndexChanged($h) } {
             $n = if ((& $script:HealthModule { $chTabs.SelectedIndex }) -eq 2) { 'NavHealthPorts' } else { 'NavHealth' }
             if ($script:CurrentNav -in 'NavHealth', 'NavHealthPorts' -and $script:CurrentNav -ne $n) { $script:CurrentNav = $n; $El[$n].IsChecked = $true }
+            Show-HealthView
         }
+        & $script:HealthModule { param($h) $script:AgHook = $h } { Update-HealthStrip; Update-HealthAgents }
+        & $script:HealthModule { param($h) $script:ChHook = $h } { if ($El.HealthLive.Visibility -eq 'Visible') { Update-HealthLive } }
+        Update-HealthAgents
     } catch {
         $script:HealthModule = $false
         $El.HealthHost.Child = New-Object Windows.Forms.Label -Property @{ Dock = 'Fill'; ForeColor = 'Red'; Padding = '20,20,20,20'
             Text = "The SCCM client health section could not be loaded here:`n$($_.Exception.Message)`n`nYou can still open it on its own with CustomizedPatchingTool-ClientHealth.cmd." }
     }
+}
+# Graphic in the header: the agents read from SCCM, healthy or not.
+function Update-HealthStrip {
+    $c = $null
+    if ($script:HealthModule) { try { $c = & $script:HealthModule { if (@($script:AgRows).Count) { Get-SccmAgentCounts $script:AgRows | Add-Member -NotePropertyName Warn -NotePropertyValue @($script:AgRows | Where-Object Level -eq 'Warn').Count -PassThru } } } catch { } }
+    $El.HealthStrip.Visibility = if ($c -and $c.Total) { 'Visible' } else { 'Collapsed' }
+    if (-not ($c -and $c.Total)) { return }
+    $parts = @(@(@('no agent', $c.NoAgent), @('inactive', $c.Inactive), @('check failed', $c.CheckFailed), @('stale', $c.Stale), @('old version', $c.OldVersion)) | Where-Object { $_[1] } | ForEach-Object { "$($_[1]) $($_[0])" })
+    Update-StackBar $El.HealthStrip @(@('good', 'Healthy', $c.Healthy), @('warn', 'Warning', $c.Warn), @('bad', 'Needs a fix', ($c.Problems - $c.Warn))) "$($c.Total) device(s)$(if ($parts) { ': ' + ($parts -join ', ') })"
 }
 function Invoke-Sccm([scriptblock]$Block, [object[]]$ArgList = @()) {
     if (-not (Initialize-Sccm)) { Show-Toast 'The SCCM screen is not available' $script:SccmError 'bad'; return }
@@ -388,7 +561,9 @@ function New-Card([string]$Label, [string]$Value, [string]$Sub) {
     $b = New-Object Windows.Controls.Border -Property @{ Margin = '0,0,12,12' }; $b.Style = $win.FindResource('Card')
     $sp = New-Object Windows.Controls.StackPanel
     [void]$sp.Children.Add((New-TextBlock $Label 'Sub'))
-    $v = New-TextBlock $Value '' 26; $v.FontWeight = 'SemiBold'; $v.Margin = '0,6,0,2'; [void]$sp.Children.Add($v)
+    $v = New-TextBlock '' '' 26; $v.FontWeight = 'SemiBold'; $v.Margin = '0,6,0,2'; [void]$sp.Children.Add($v); Set-CountUp $v $Value
+    $bar = New-Object Windows.Controls.Border -Property @{ Width = 28; Height = 3; CornerRadius = 2; HorizontalAlignment = 'Left'; Margin = '0,0,0,8' }
+    $bar.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Accent'); $sp.Children.Insert(0, $bar)
     if ($Sub) { [void]$sp.Children.Add((New-TextBlock $Sub 'Sub' 12)) }
     $b.Child = $sp; $b
 }
@@ -462,7 +637,7 @@ function Show-ToolPage([string]$Nav) {
         foreach ($f in $d.Flow) {
             $n++
             if ($n -gt 1) { $a = New-TextBlock ([string][char]0xE72A) ''; $a.FontFamily = 'Segoe MDL2 Assets'; $a.FontSize = 14; $a.VerticalAlignment = 'Center'; $a.Margin = '4,0,4,10'; $a.Foreground = $win.FindResource('SubText'); [void]$El.ToolFlow.Children.Add($a) }
-            $box = New-Object Windows.Controls.Border -Property @{ Width = 190; MinHeight = 150; CornerRadius = 8; BorderThickness = 1; Padding = '12,10,12,10'; Margin = '0,0,0,10' }
+            $box = New-Object Windows.Controls.Border -Property @{ Width = 190; MinHeight = 150; CornerRadius = 8; BorderThickness = 1; Padding = '12,10,12,10'; Margin = '0,0,0,10'; Tag = 'Rise' }
             $box.BorderBrush = $win.FindResource('Line'); $box.Background = $win.FindResource('AccentSoft')
             $sp = New-Object Windows.Controls.StackPanel
             $head = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal' }
@@ -651,6 +826,15 @@ function Show-WinUpdItems($List) {
     $script:WinItems = @($List)
     $script:WinRows = @(foreach ($i in $script:WinItems) { ConvertTo-WinRow $i })
     Update-WinGrid
+    Update-WinStrip
+}
+# Graphic over the list: the updates found, by severity, and how many are downloaded.
+function Update-WinStrip {
+    $r = @($script:WinRows)
+    $El.WinStrip.Visibility = if ($r) { 'Visible' } else { 'Collapsed' }
+    if (-not $r) { return }
+    $done = @($r | Where-Object { $_.Item.Downloaded }).Count
+    Update-StackBar $El.WinStrip @(@('bad', 'Critical or exploited', @($r | Where-Object SevKind -eq 'bad').Count), @('warn', 'Important', @($r | Where-Object SevKind -eq 'warn').Count), @('info', 'Other', @($r | Where-Object { $_.SevKind -notin 'bad', 'warn' }).Count)) "$($r.Count) update(s) found, $done downloaded"
 }
 function Update-WinGrid {
     $q = $El.WinFind.Text.Trim()
@@ -759,6 +943,16 @@ $El.ListAdd.Add_Click({
     Update-ListGrid; Update-AppsTabs
 })
 $El.ListGrid.Add_MouseDoubleClick({ $i = $El.ListGrid.SelectedItem; if ($i) { $before = $script:Added.Count; Add-CatalogApp $i.Item; if ($script:Added.Count -gt $before) { Show-Toast "$($i.Name) added" '' 'good' }; Update-ListGrid } })
+# Graphic under the title: the applications by their last check.
+function Update-AppsStrip {
+    $all = @(@($script:StdRows) + @($script:Added))
+    $checked = @($all | Where-Object Result)
+    $El.AppsStrip.Visibility = if ($checked) { 'Visible' } else { 'Collapsed' }
+    if (-not $checked) { return }
+    $new = @($checked | Where-Object { $_.Result.Result -in 'Update available', 'Not downloaded' }).Count
+    $bad = @($checked | Where-Object { $_.Result.Result -like 'FAILED*' }).Count
+    Update-StackBar $El.AppsStrip @(@('good', 'Up to date', ($checked.Count - $new - $bad)), @('warn', 'New version', $new), @('bad', 'Failed', $bad), @('none', 'Not checked', ($all.Count - $checked.Count))) "Last check: $($checked.Count) of $($all.Count) application(s)"
+}
 function Update-AppsTabs {
     $list = [bool]$El.TabList.IsChecked; $added = [bool]$El.TabAdded.IsChecked
     $El.ListPanel.Visibility = if ($list) { 'Visible' } else { 'Collapsed' }
@@ -772,6 +966,7 @@ function Update-AppsTabs {
     }
     $El.TabAdded.Content = "Added by you ($($script:Added.Count))"
     Update-AppsSelection
+    Update-AppsStrip
 }
 function Update-AppsSelection {
     $n = @(@($script:StdRows) + @($script:Added) | Where-Object Pick).Count
@@ -890,6 +1085,13 @@ function Show-CveResult($Result, $Items) {
     $El.CveEmpty.Visibility = if ($script:CveRows) { 'Collapsed' } else { 'Visible' }
     $apps = @($script:CveRows | Where-Object App).Count
     $El.CveInfo.Text = if (-not $script:CveRows) { '' } else { "$($script:CveRows.Count) CVE(s): $(@($script:CveRows | Where-Object { $_.Info.Kbs }).Count) fixed by Microsoft updates ($(@($script:CveItems).Count) download(s)), $apps by an application this tool downloads, $(@($script:CveRows | Where-Object { $_.Info.Exploited }).Count) exploited in the wild." }
+    $El.CveStrip.Visibility = if ($script:CveRows) { 'Visible' } else { 'Collapsed' }
+    if ($script:CveRows) {
+        $ex = @($script:CveRows | Where-Object { $_.Info.Exploited }).Count
+        $hi = @($script:CveRows | Where-Object { -not $_.Info.Exploited -and [string]$_.Info.Severity -in 'Critical', 'High', 'Important' }).Count
+        $fix = @($script:CveRows | Where-Object { $_.Info.Kbs -or $_.App }).Count
+        Update-StackBar $El.CveStrip @(@('bad', 'Exploited', $ex), @('warn', 'Critical or high', $hi), @('info', 'Other', ($script:CveRows.Count - $ex - $hi))) "$($script:CveRows.Count) CVE(s), $fix can be fixed from this tool"
+    }
     $El.CveWin.IsEnabled = [bool]@($script:CveItems).Count
     $El.CveApps.IsEnabled = [bool]$apps
     if ($script:CveRows) { $El.CveGrid.SelectedIndex = 0 }
@@ -1158,16 +1360,41 @@ function Update-Dashboard {
     $newApps = @(@($script:StdRows) + @($script:Added) | Where-Object { $_.Result -and $_.Result.Result -in 'Update available', 'Not downloaded' }).Count
     $newWin = @($script:WinRows | Where-Object { -not $_.Item.Downloaded }).Count
     $checked = [bool](@(@($script:StdRows) + @($script:Added) | Where-Object Result)) -or $script:WinChecked
-    $El.CardNew.Text = if ($checked) { [string]($newApps + $newWin) } else { '-' }
+    Set-CountUp $El.CardNew $(if ($checked) { [string]($newApps + $newWin) } else { '-' })
     $El.CardNewSub.Text = if ($checked) { "$newApps app(s), $newWin Windows update(s)" } else { 'Not checked in this session' }
     $repRows = @($reports | ForEach-Object { $_.Rows })
     $pub = @($repRows | Where-Object { $_.Result -in 'Published', 'Deployed', 'Update group created', 'Update group updated', 'Promoted' }).Count
     $fail = @($repRows | Where-Object { $_.Result -like 'FAILED*' -or $_.Result -eq 'Held' }).Count
-    $El.CardPub.Text = [string]$pub; $El.CardPubSub.Text = 'last 30 days (reports)'
-    $El.CardFail.Text = [string]$fail; $El.CardFailSub.Text = if ($fail) { 'last 30 days: see the reports' } else { 'last 30 days' }
+    Set-CountUp $El.CardPub $pub; $El.CardPubSub.Text = 'last 30 days (reports)'
+    Set-CountUp $El.CardFail $fail; $El.CardFailSub.Text = if ($fail) { 'last 30 days: see the reports' } else { 'last 30 days' }
     $El.CardFail.Foreground = if ($fail) { ConvertTo-Brush (Get-PillColor 'bad')[1] } else { $win.Resources['Text'] }
     $wait = @($ro | Where-Object Status -eq 'Waiting').Count; $held = @($ro | Where-Object Status -eq 'Held').Count
-    $El.CardPilot.Text = [string]$wait; $El.CardPilotSub.Text = if ($held) { "$held held" } else { 'promoted when healthy' }
+    Set-CountUp $El.CardPilot $wait; $El.CardPilotSub.Text = if ($held) { "$held held" } else { 'promoted when healthy' }
+    # Ring: share of the checked apps and Windows updates that need nothing.
+    $appRows = @(@($script:StdRows) + @($script:Added) | Where-Object Result)
+    $appNew = @($appRows | Where-Object { $_.Result.Result -in 'Update available', 'Not downloaded' }).Count
+    $appFail = @($appRows | Where-Object { $_.Result.Result -eq 'FAILED' }).Count
+    $winAll = @($script:WinRows).Count
+    $total = $appRows.Count + $winAll
+    $okCount = [Math]::Max(0, $total - $appNew - $appFail - $newWin)
+    $good = ConvertTo-Brush (Get-PillColor 'good')[1]
+    if ($checked -and $total) {
+        Update-DonutChart $El.DashDonut ($okCount / $total) "$([int][Math]::Round(100 * $okCount / $total))%" 'up to date' $good
+    } else { Update-DonutChart $El.DashDonut 0 '-' 'not checked' $good }
+    $El.DashDonutLegend.Children.Clear()
+    foreach ($l in @(@('good', 'Up to date', $okCount), @('warn', 'To download', ($appNew + $newWin)), @('bad', 'Failed', $appFail))) {
+        $row = New-Object Windows.Controls.StackPanel -Property @{ Orientation = 'Horizontal'; Margin = '0,4,0,4' }
+        [void]$row.Children.Add((New-Object Windows.Shapes.Ellipse -Property @{ Width = 10; Height = 10; Margin = '0,0,8,0'; Fill = (ConvertTo-Brush (Get-PillColor $l[0])[1]) }))
+        [void]$row.Children.Add((New-TextBlock "$($l[1])  "))
+        $num = New-TextBlock '' ; $num.FontWeight = 'SemiBold'; Set-CountUp $num $(if ($checked) { $l[2] } else { '-' }); [void]$row.Children.Add($num)
+        [void]$El.DashDonutLegend.Children.Add($row)
+    }
+    # Columns: what was published to SCCM on each of the last 14 days (from the run reports).
+    $days = @(13..0 | ForEach-Object { (Get-Date).Date.AddDays(-$_) })
+    $perDay = @(foreach ($d in $days) { [double]@($reports | Where-Object { $_.Time.Date -eq $d } | ForEach-Object { $_.Rows } | Where-Object { $_.Result -in 'Published', 'Deployed', 'Update group created', 'Update group updated', 'Promoted' }).Count })
+    Update-BarChart $El.DashChart $perDay @($days | ForEach-Object { $_.ToString('dd') }) 'AccentSoft' 'Accent' 96
+    $sum14 = ($perDay | Measure-Object -Sum).Sum
+    $El.DashChartSum.Text = if ($sum14) { "$sum14 item(s) in total" } else { 'Nothing published in the last 14 days' }
     # Schedule
     $sch = $null; try { $sch = Get-ToolSchedule $Root } catch { }
     $El.DashScheduleText.Text = if ($sch) {
