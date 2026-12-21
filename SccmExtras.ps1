@@ -12,7 +12,7 @@
 # Every block that talks to SCCM runs through Invoke-Sccm, so it works with the SCCM console on this PC
 # or with PowerShell remoting to the server, exactly like publishing.
 
-$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback', 'VulnMwCheck', 'RunScript', 'RunScriptStatus', 'SwUpdCheck', 'SwUpdSetup')
+$script:SccmExtraActions = @('Members', 'WinUpd', 'Status', 'FailedDevices', 'Rollouts', 'VerScan', 'VerCollection', 'VulnMatch', 'VulnDeploy', 'VulnStatus', 'VulnPromote', 'VulnRollback', 'VulnMwCheck', 'RunScript', 'RunScriptStatus', 'SwUpdCheck', 'SwUpdSetup', 'DetectRead', 'DetectFix')
 # Saved files (settings, sign-ins, branding, libraries) live in %ProgramData%\CustomizedPatchingTool (ToolHost.ps1),
 # so the tool's own folder can be Program Files. A copy without ToolHost.ps1 keeps them next to its scripts.
 if (-not (Get-Command Get-CptDataFolder -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'ToolHost.ps1'))) { . (Join-Path $PSScriptRoot 'ToolHost.ps1') }
@@ -628,6 +628,15 @@ function Invoke-SccmExtra($Session, $Cfg, [string]$Action, $Spec) {
         }
         'VulnRollback' {
             $r = @(Invoke-VulnRollback $Session $Cfg $Spec)
+            $script:Sync.Result = $r
+            $r
+        }
+        'DetectRead' {
+            $r = @(Invoke-DetectionRead $Session $Spec)
+            $script:Sync.Result = $r
+        }
+        'DetectFix' {
+            $r = @(Invoke-DetectionFix $Session $Cfg $Spec)
             $script:Sync.Result = $r
             $r
         }
