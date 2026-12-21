@@ -745,6 +745,7 @@ function Set-AgRaw($Raw) {
     $script:AgSource = "site $($Raw.SiteCode) ($($Raw.Server))$(if ($Raw.Collection) { ", collection $($Raw.Collection)" })"
     $script:AgRaw = $Raw
     Show-AgRows
+    if ($script:AgHook) { try { & $script:AgHook } catch { } }   # the modern window draws its health bar
 }
 $agChkProblems.Add_CheckedChanged({ Show-AgRows })
 $agTxtFind.Add_TextChanged({ Show-AgRows })
