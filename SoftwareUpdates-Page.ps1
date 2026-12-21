@@ -11,7 +11,7 @@ foreach ($x in 'Security Updates', 'Critical Updates', 'Updates') { [void]$El.Sw
 $El.SwDeadline.SelectedIndex = 3; $El.SwPurpose.SelectedIndex = 0; $El.SwClass.SelectedIndex = 0
 
 # ---------------------------------------------------------------- motion
-$script:SwMotion = [bool][Windows.SystemParameters]::ClientAreaAnimation -and -not $Probe
+# The page entrance is the shared one (ModernMotion.ps1); here only the steps pulse and their lines grow.
 function New-SwAnimation([double]$From, [double]$To, [int]$Ms, [switch]$Loop) {
     $a = New-Object Windows.Media.Animation.DoubleAnimation($From, $To, (New-Object Windows.Duration([TimeSpan]::FromMilliseconds($Ms))))
     $a.EasingFunction = New-Object Windows.Media.Animation.CubicEase -Property @{ EasingMode = 'EaseOut' }
@@ -30,20 +30,14 @@ function Set-SwPipeline([int]$Active, [string]$Problem = '') {
         elseif ($i -eq $Active -and $Problem) { $node.Background = ConvertTo-Brush '#C62828'; $node.BorderBrush = $node.Background; $icon.Foreground = [Windows.Media.Brushes]::White }
         elseif ($i -eq $Active) {
             $node.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Accent'); $node.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, 'Accent'); $icon.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'AccentText')
-            if ($script:SwMotion) { foreach ($s in $scale) { $pulse.RenderTransform.BeginAnimation($s, (New-SwAnimation 1 1.7 1300 -Loop)) }; $pulse.BeginAnimation([Windows.UIElement]::OpacityProperty, (New-SwAnimation 0.45 0 1300 -Loop)) }
+            if (Test-Motion) { foreach ($s in $scale) { $pulse.RenderTransform.BeginAnimation($s, (New-SwAnimation 1 1.7 1300 -Loop)) }; $pulse.BeginAnimation([Windows.UIElement]::OpacityProperty, (New-SwAnimation 0.45 0 1300 -Loop)) }
         } else { $node.SetResourceReference([Windows.Controls.Border]::BackgroundProperty, 'Surface'); $node.SetResourceReference([Windows.Controls.Border]::BorderBrushProperty, 'Line'); $icon.SetResourceReference([Windows.Controls.TextBlock]::ForegroundProperty, 'SubText') }
         if ($i -lt 5) {
             $line = $El["SwLine$i"].RenderTransform; $to = if ($i -lt $Active) { 1.0 } else { 0.0 }
             $from = $line.ScaleX; $line.BeginAnimation([Windows.Media.ScaleTransform]::ScaleXProperty, $null); $line.ScaleX = $to
-            if ($script:SwMotion -and $from -ne $to) { $line.BeginAnimation([Windows.Media.ScaleTransform]::ScaleXProperty, (New-SwAnimation $from $to 600)) }
+            if ((Test-Motion) -and $from -ne $to) { $line.BeginAnimation([Windows.Media.ScaleTransform]::ScaleXProperty, (New-SwAnimation $from $to 600)) }
         }
     }
-}
-function Start-SwEntrance {
-    if (-not $script:SwMotion) { return }
-    $t = New-Object Windows.Media.TranslateTransform; $El.PageSwUpd.RenderTransform = $t
-    $t.BeginAnimation([Windows.Media.TranslateTransform]::YProperty, (New-SwAnimation 14 0 320))
-    $El.PageSwUpd.BeginAnimation([Windows.UIElement]::OpacityProperty, (New-SwAnimation 0 1 320))
 }
 
 # ---------------------------------------------------------------- lists
@@ -136,7 +130,6 @@ function Show-SwUpdPage {
     }
     Update-SwRows
     if (-not $script:SwJob) { Set-SwPipeline -1 }
-    Start-SwEntrance
 }
 
 # ---------------------------------------------------------------- the readiness line
